@@ -195,3 +195,5 @@ test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
 ```
+
+GREEN: debug/release H4 10/10 each, all-features crate 230 passed / 15 ignored, exit 0.

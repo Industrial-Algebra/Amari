@@ -73,6 +73,12 @@ impl LeeEncoderConfig {
         carrier_angle: f32,
     ) -> Result<Self, OpticalError> {
         field_area(dimensions)?;
+        if !carrier_frequency.is_finite() || !carrier_angle.is_finite() {
+            return Err(OpticalError::NonFinite);
+        }
+        if !(0.0..=0.5).contains(&carrier_frequency) {
+            return Err(OpticalError::InvalidCarrier);
+        }
         Ok(Self {
             carrier_frequency,
             carrier_angle,
@@ -106,6 +112,11 @@ impl LeeEncoderConfig {
 /// `exp(iφ) sin(πD)/π`. Amplitude mode selects the narrow duty arc
 /// `D=asin(A)/π`; duty mode takes that width directly. One order's ideal
 /// power is relative to unit incident intensity, not transmitted power.
+///
+/// This is an encoder, not a decoder. For a positive horizontal carrier `f`
+/// and baseband half-width `W`, even avoiding DC and Nyquist requires
+/// `W < min(f, 0.5-f)`. Finite apertures, binary harmonics, DC modulation,
+/// off-bin or oblique carriers and aliasing can still mix the orders.
 #[derive(Debug)]
 pub struct GeometricLeeEncoder {
     config: LeeEncoderConfig,
