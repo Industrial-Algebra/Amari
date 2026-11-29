@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_hash": "7782488ffac3b8b1397ae173cfa7320a2260ff01b1a234c313106c76d4a59961",
+  "source_hash": "d56587ff393eec0824c6b52bce082653a713bd20f8b36973a47f21b5dd823823",
   "description": "153 classes, 30 functions, 2 enums, 1 interfaces, 2 type aliases",
   "classes": [
     {
@@ -1220,6 +1220,12 @@
         }
       ],
       "static_methods": [
+        {
+          "name": "fromPacked",
+          "doc": "Admit already bit-packed bytes.\n\nBits are LSB-first in row-major order; unused high bits of the final\nbyte must be zero.",
+          "signature": "(data: Uint8Array | number[], width: number, height: number): WasmBinaryHologram",
+          "is_static": true
+        },
         {
           "name": "ones",
           "doc": "Create an all-ones hologram.",
@@ -3204,21 +3210,33 @@
       "constructor_signature": "(width: number, height: number, carrier_frequency: number, carrier_angle: number);",
       "methods": [
         {
-          "name": "encode",
-          "doc": "Encode a rotor field to binary hologram.",
+          "name": "encodeAmplitude",
+          "doc": "Encode normalized field amplitude, with positive-order gain 1/π.",
           "signature": "(field: WasmOpticalRotorField): WasmBinaryHologram",
+          "is_static": false
+        },
+        {
+          "name": "encodeDuty",
+          "doc": "Encode independent pulse widths; the phase field's envelope is ignored.",
+          "signature": "(phase: WasmOpticalRotorField, duty: Float32Array | number[]): WasmBinaryHologram",
+          "is_static": false
+        },
+        {
+          "name": "idealOrderPowerAmplitude",
+          "doc": "Pixel mean of local ideal one-order power relative to incident intensity.",
+          "signature": "(field: WasmOpticalRotorField): number",
+          "is_static": false
+        },
+        {
+          "name": "idealOrderPowerDuty",
+          "doc": "Local ideal one-order power averaged across widths, not measured bin power.",
+          "signature": "(duty: Float32Array | number[]): number",
           "is_static": false
         },
         {
           "name": "modulate",
           "doc": "Compute the modulated rotor field (before thresholding).",
           "signature": "(field: WasmOpticalRotorField): WasmOpticalRotorField",
-          "is_static": false
-        },
-        {
-          "name": "theoreticalEfficiency",
-          "doc": "Theoretical diffraction efficiency for the given field.",
-          "signature": "(field: WasmOpticalRotorField): number",
           "is_static": false
         }
       ],
@@ -5577,7 +5595,7 @@
     },
     {
       "name": "WasmOpticalFieldAlgebra",
-      "doc": "WASM wrapper for OpticalFieldAlgebra.\n\nProvides VSA operations on rotor fields: bind, bundle, similarity, inverse.",
+      "doc": "WASM wrapper for OpticalFieldAlgebra.\n\nProvides VSA operations on rotor fields: bind, bundle, similarity, and\ncertified reciprocal unbinding.",
       "private_constructor": false,
       "constructor_signature": "(width: number, height: number);",
       "methods": [
@@ -5589,13 +5607,13 @@
         },
         {
           "name": "bind",
-          "doc": "Bind two fields (pointwise rotor product).\n\nCreates an association: bound = A ⊗ B.\nUnbind with: B ≈ inverse(A) ⊗ bound.",
+          "doc": "Bind two fields (pointwise rotor product).\n\nCreates an association: bound = A ⊗ B.\nUnbind with: B ≈ unbind(A, bound).",
           "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
           "is_static": false
         },
         {
           "name": "bundle",
-          "doc": "Bundle multiple fields (weighted superposition).\n\n# Arguments\n* `fields` - Flattened array of field data (scalars, bivectors, amplitudes for each field)\n* `weights` - Weights for each field\n* `field_count` - Number of fields",
+          "doc": "Bundle multiple fields (weighted superposition).\n\n# Arguments\n* `fields` - Fields to bundle\n* `weights` - Weights for each field",
           "signature": "(fields: WasmOpticalRotorField[], weights: Float32Array | number[]): WasmOpticalRotorField",
           "is_static": false
         },
@@ -5606,15 +5624,21 @@
           "is_static": false
         },
         {
-          "name": "identity",
-          "doc": "Create identity field (phase = 0, amplitude = 1).",
-          "signature": "(): WasmOpticalRotorField",
+          "name": "checkedInverse",
+          "doc": "Certified reciprocal: conjugate direction and invert the envelope.",
+          "signature": "(field: WasmOpticalRotorField): WasmOpticalRotorField",
           "is_static": false
         },
         {
-          "name": "inverse",
-          "doc": "Compute inverse field (rotor reverse).\n\nFor rotors: R^(-1) = R^† = cos(φ) - sin(φ)·e₁₂",
+          "name": "conjugate",
+          "doc": "Conjugate a field (rotor reverse / phase negation).\n\nThe envelope is unchanged. This is an adjoint, not a reciprocal.",
           "signature": "(field: WasmOpticalRotorField): WasmOpticalRotorField",
+          "is_static": false
+        },
+        {
+          "name": "identity",
+          "doc": "Create identity field (phase = 0, amplitude = 1).",
+          "signature": "(): WasmOpticalRotorField",
           "is_static": false
         },
         {
@@ -5649,7 +5673,7 @@
         },
         {
           "name": "unbind",
-          "doc": "Unbind operation: retrieve associated value.\n\nGiven `bound = bind(key, value)`, calling `unbind(key, bound)`\nreturns (approximately) `value`.",
+          "doc": "Unbind operation: retrieve an associated value.\n\nGiven `bound = bind(key, value)`, calling `unbind(key, bound)`\nreturns (approximately) `value`.",
           "signature": "(key: WasmOpticalRotorField, bound: WasmOpticalRotorField): WasmOpticalRotorField",
           "is_static": false
         }
@@ -5670,7 +5694,7 @@
     },
     {
       "name": "WasmOpticalRotorField",
-      "doc": "WASM wrapper for OpticalRotorField.\n\nRepresents an optical wavefront as a grid of rotors in Cl(2,0).\nEach point has phase (rotor angle) and amplitude components.",
+      "doc": "WASM wrapper for OpticalRotorField.\n\nRepresents an optical wavefront as a grid of rotors in Cl(2,0).\nEach point has phase (rotor angle) and a nonnegative amplitude envelope.",
       "private_constructor": false,
       "constructor_signature": "(phase: Float32Array | number[], amplitude: Float32Array | number[], width: number, height: number);",
       "methods": [
@@ -5717,8 +5741,14 @@
           "is_static": false
         },
         {
+          "name": "setPixel",
+          "doc": "Write the phase and envelope of a single pixel.\n\nA rejected write leaves every stored component unchanged.",
+          "signature": "(x: number, y: number, phase: number, amplitude: number): void",
+          "is_static": false
+        },
+        {
           "name": "totalEnergy",
-          "doc": "Compute total energy (sum of squared amplitudes).",
+          "doc": "Compute total energy (sum of squared amplitudes) in f64.",
           "signature": "(): number",
           "is_static": false
         }
@@ -8436,7 +8466,7 @@
       "methods": [
         {
           "name": "attractorConverge",
-          "doc": "Iterate attractor dynamics until convergence.\n\n# Arguments\n* `initial` - Starting state\n* `attractors` - Set of attractor fields\n* `max_iterations` - Maximum iterations\n* `tolerance` - Convergence tolerance\n\nReturns (final_state, iterations_taken).",
+          "doc": "Iterate attractor dynamics until convergence.\n\n# Arguments\n* `initial` - Starting state\n* `attractors` - Set of attractor fields\n* `max_iterations` - Maximum iterations\n* `tolerance` - Convergence tolerance\n\nReturns the final state.",
           "signature": "(initial: WasmOpticalRotorField, attractors: WasmOpticalRotorField[], max_iterations: number, tolerance: number): WasmOpticalRotorField",
           "is_static": false
         },
@@ -10367,12 +10397,16 @@
           "type_signature": "readonly wasmbinaryhologram_fillFactor: (a: number) => number"
         },
         {
+          "name": "wasmbinaryhologram_fromPacked",
+          "type_signature": "readonly wasmbinaryhologram_fromPacked: (a: number, b: number, c: number, d: number) => [number, number, number]"
+        },
+        {
           "name": "wasmbinaryhologram_get",
-          "type_signature": "readonly wasmbinaryhologram_get: (a: number, b: number, c: number) => number"
+          "type_signature": "readonly wasmbinaryhologram_get: (a: number, b: number, c: number) => [number, number, number]"
         },
         {
           "name": "wasmbinaryhologram_hammingDistance",
-          "type_signature": "readonly wasmbinaryhologram_hammingDistance: (a: number, b: number) => number"
+          "type_signature": "readonly wasmbinaryhologram_hammingDistance: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmbinaryhologram_height",
@@ -10392,11 +10426,11 @@
         },
         {
           "name": "wasmbinaryhologram_normalizedHammingDistance",
-          "type_signature": "readonly wasmbinaryhologram_normalizedHammingDistance: (a: number, b: number) => number"
+          "type_signature": "readonly wasmbinaryhologram_normalizedHammingDistance: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmbinaryhologram_ones",
-          "type_signature": "readonly wasmbinaryhologram_ones: (a: number, b: number) => number"
+          "type_signature": "readonly wasmbinaryhologram_ones: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmbinaryhologram_popcount",
@@ -10404,7 +10438,7 @@
         },
         {
           "name": "wasmbinaryhologram_set",
-          "type_signature": "readonly wasmbinaryhologram_set: (a: number, b: number, c: number, d: number) => void"
+          "type_signature": "readonly wasmbinaryhologram_set: (a: number, b: number, c: number, d: number) => [number, number]"
         },
         {
           "name": "wasmbinaryhologram_toBools",
@@ -10412,7 +10446,7 @@
         },
         {
           "name": "wasmbinaryhologram_toggle",
-          "type_signature": "readonly wasmbinaryhologram_toggle: (a: number, b: number, c: number) => void"
+          "type_signature": "readonly wasmbinaryhologram_toggle: (a: number, b: number, c: number) => [number, number]"
         },
         {
           "name": "wasmbinaryhologram_width",
@@ -10420,11 +10454,11 @@
         },
         {
           "name": "wasmbinaryhologram_xor",
-          "type_signature": "readonly wasmbinaryhologram_xor: (a: number, b: number) => number"
+          "type_signature": "readonly wasmbinaryhologram_xor: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmbinaryhologram_zeros",
-          "type_signature": "readonly wasmbinaryhologram_zeros: (a: number, b: number) => number"
+          "type_signature": "readonly wasmbinaryhologram_zeros: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmbinarymultivector_add",
@@ -11459,24 +11493,32 @@
           "type_signature": "readonly wasmgeometricleeencoder_carrierFrequency: (a: number) => number"
         },
         {
-          "name": "wasmgeometricleeencoder_encode",
-          "type_signature": "readonly wasmgeometricleeencoder_encode: (a: number, b: number) => number"
+          "name": "wasmgeometricleeencoder_encodeAmplitude",
+          "type_signature": "readonly wasmgeometricleeencoder_encodeAmplitude: (a: number, b: number) => [number, number, number]"
+        },
+        {
+          "name": "wasmgeometricleeencoder_encodeDuty",
+          "type_signature": "readonly wasmgeometricleeencoder_encodeDuty: (a: number, b: number, c: number, d: number) => [number, number, number]"
         },
         {
           "name": "wasmgeometricleeencoder_height",
           "type_signature": "readonly wasmgeometricleeencoder_height: (a: number) => number"
         },
         {
+          "name": "wasmgeometricleeencoder_idealOrderPowerAmplitude",
+          "type_signature": "readonly wasmgeometricleeencoder_idealOrderPowerAmplitude: (a: number, b: number) => [number, number, number]"
+        },
+        {
+          "name": "wasmgeometricleeencoder_idealOrderPowerDuty",
+          "type_signature": "readonly wasmgeometricleeencoder_idealOrderPowerDuty: (a: number, b: number, c: number) => [number, number, number]"
+        },
+        {
           "name": "wasmgeometricleeencoder_modulate",
-          "type_signature": "readonly wasmgeometricleeencoder_modulate: (a: number, b: number) => number"
+          "type_signature": "readonly wasmgeometricleeencoder_modulate: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmgeometricleeencoder_new",
-          "type_signature": "readonly wasmgeometricleeencoder_new: (a: number, b: number, c: number, d: number) => number"
-        },
-        {
-          "name": "wasmgeometricleeencoder_theoreticalEfficiency",
-          "type_signature": "readonly wasmgeometricleeencoder_theoreticalEfficiency: (a: number, b: number) => number"
+          "type_signature": "readonly wasmgeometricleeencoder_new: (a: number, b: number, c: number, d: number) => [number, number, number]"
         },
         {
           "name": "wasmgeometricleeencoder_width",
@@ -11484,7 +11526,7 @@
         },
         {
           "name": "wasmgeometricleeencoder_withFrequency",
-          "type_signature": "readonly wasmgeometricleeencoder_withFrequency: (a: number, b: number, c: number) => number"
+          "type_signature": "readonly wasmgeometricleeencoder_withFrequency: (a: number, b: number, c: number) => [number, number, number]"
         },
         {
           "name": "wasmgeometricnetwork_addEdge",
@@ -12964,7 +13006,7 @@
         },
         {
           "name": "wasmopticalcodebook_new",
-          "type_signature": "readonly wasmopticalcodebook_new: (a: number, b: number, c: bigint) => number"
+          "type_signature": "readonly wasmopticalcodebook_new: (a: number, b: number, c: bigint) => [number, number, number]"
         },
         {
           "name": "wasmopticalcodebook_register",
@@ -12988,7 +13030,7 @@
         },
         {
           "name": "wasmopticalfieldalgebra_addPhase",
-          "type_signature": "readonly wasmopticalfieldalgebra_addPhase: (a: number, b: number, c: number) => number"
+          "type_signature": "readonly wasmopticalfieldalgebra_addPhase: (a: number, b: number, c: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalfieldalgebra_bind",
@@ -13003,6 +13045,14 @@
           "type_signature": "readonly wasmopticalfieldalgebra_bundleUniform: (a: number, b: number, c: number) => [number, number, number]"
         },
         {
+          "name": "wasmopticalfieldalgebra_checkedInverse",
+          "type_signature": "readonly wasmopticalfieldalgebra_checkedInverse: (a: number, b: number) => [number, number, number]"
+        },
+        {
+          "name": "wasmopticalfieldalgebra_conjugate",
+          "type_signature": "readonly wasmopticalfieldalgebra_conjugate: (a: number, b: number) => [number, number, number]"
+        },
+        {
           "name": "wasmopticalfieldalgebra_height",
           "type_signature": "readonly wasmopticalfieldalgebra_height: (a: number) => number"
         },
@@ -13011,20 +13061,16 @@
           "type_signature": "readonly wasmopticalfieldalgebra_identity: (a: number) => number"
         },
         {
-          "name": "wasmopticalfieldalgebra_inverse",
-          "type_signature": "readonly wasmopticalfieldalgebra_inverse: (a: number, b: number) => number"
-        },
-        {
           "name": "wasmopticalfieldalgebra_meanPhase",
-          "type_signature": "readonly wasmopticalfieldalgebra_meanPhase: (a: number, b: number) => number"
+          "type_signature": "readonly wasmopticalfieldalgebra_meanPhase: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalfieldalgebra_new",
-          "type_signature": "readonly wasmopticalfieldalgebra_new: (a: number, b: number) => number"
+          "type_signature": "readonly wasmopticalfieldalgebra_new: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalfieldalgebra_phaseVariance",
-          "type_signature": "readonly wasmopticalfieldalgebra_phaseVariance: (a: number, b: number) => number"
+          "type_signature": "readonly wasmopticalfieldalgebra_phaseVariance: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalfieldalgebra_random",
@@ -13032,7 +13078,7 @@
         },
         {
           "name": "wasmopticalfieldalgebra_scale",
-          "type_signature": "readonly wasmopticalfieldalgebra_scale: (a: number, b: number, c: number) => number"
+          "type_signature": "readonly wasmopticalfieldalgebra_scale: (a: number, b: number, c: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalfieldalgebra_similarity",
@@ -13048,7 +13094,7 @@
         },
         {
           "name": "wasmopticalrotorfield_amplitudeAt",
-          "type_signature": "readonly wasmopticalrotorfield_amplitudeAt: (a: number, b: number, c: number) => number"
+          "type_signature": "readonly wasmopticalrotorfield_amplitudeAt: (a: number, b: number, c: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalrotorfield_clone",
@@ -13076,7 +13122,7 @@
         },
         {
           "name": "wasmopticalrotorfield_identity",
-          "type_signature": "readonly wasmopticalrotorfield_identity: (a: number, b: number) => number"
+          "type_signature": "readonly wasmopticalrotorfield_identity: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalrotorfield_length",
@@ -13088,15 +13134,19 @@
         },
         {
           "name": "wasmopticalrotorfield_normalized",
-          "type_signature": "readonly wasmopticalrotorfield_normalized: (a: number) => number"
+          "type_signature": "readonly wasmopticalrotorfield_normalized: (a: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalrotorfield_phaseAt",
-          "type_signature": "readonly wasmopticalrotorfield_phaseAt: (a: number, b: number, c: number) => number"
+          "type_signature": "readonly wasmopticalrotorfield_phaseAt: (a: number, b: number, c: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalrotorfield_random",
-          "type_signature": "readonly wasmopticalrotorfield_random: (a: number, b: number, c: bigint) => number"
+          "type_signature": "readonly wasmopticalrotorfield_random: (a: number, b: number, c: bigint) => [number, number, number]"
+        },
+        {
+          "name": "wasmopticalrotorfield_setPixel",
+          "type_signature": "readonly wasmopticalrotorfield_setPixel: (a: number, b: number, c: number, d: number, e: number) => [number, number]"
         },
         {
           "name": "wasmopticalrotorfield_totalEnergy",
@@ -13104,7 +13154,7 @@
         },
         {
           "name": "wasmopticalrotorfield_uniform",
-          "type_signature": "readonly wasmopticalrotorfield_uniform: (a: number, b: number, c: number, d: number) => number"
+          "type_signature": "readonly wasmopticalrotorfield_uniform: (a: number, b: number, c: number, d: number) => [number, number, number]"
         },
         {
           "name": "wasmopticalrotorfield_width",
@@ -14608,7 +14658,7 @@
         },
         {
           "name": "wasmtropicalopticalalgebra_new",
-          "type_signature": "readonly wasmtropicalopticalalgebra_new: (a: number, b: number) => number"
+          "type_signature": "readonly wasmtropicalopticalalgebra_new: (a: number, b: number) => [number, number, number]"
         },
         {
           "name": "wasmtropicalopticalalgebra_normalizedPhaseDistance",

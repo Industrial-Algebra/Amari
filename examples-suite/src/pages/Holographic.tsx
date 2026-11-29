@@ -490,11 +490,11 @@ const field = WasmOpticalRotorField.uniform(0.0, 0.5, 64, 64);
 // Create encoder with carrier frequency
 const encoder = WasmGeometricLeeEncoder.withFrequency(64, 64, 0.25);
 
-// Encode to binary hologram
-const hologram = encoder.encode(field);
+// Encode normalized amplitude in [0, 1] to a binary hologram.
+const hologram = encoder.encodeAmplitude(field);
 
 console.log(\`Fill factor: \${hologram.fillFactor()}\`);
-console.log(\`Efficiency: \${encoder.theoreticalEfficiency(field)}\`);
+console.log(\`Ideal order power: \${encoder.idealOrderPowerAmplitude(field)}\`);
 
 // Get binary data for DMD hardware
 const binaryData = hologram.asBytes();`,
@@ -503,22 +503,17 @@ const binaryData = hologram.asBytes();`,
         const carrierFreq = 0.25;  // cycles per pixel
         const amplitude = 0.5;
 
-        // Simulate Lee encoding
+        // Narrow pulse arc: duty D = asin(A)/π over one carrier period.
+        const duty = Math.asin(amplitude) / Math.PI;
+        const threshold = Math.cos(Math.PI * duty);
         let onPixels = 0;
-        for (let y = 0; y < height; y++) {
-          for (let x = 0; x < width; x++) {
-            // Carrier wave
-            const carrier = Math.cos(2 * Math.PI * carrierFreq * x);
-            // Modulated by amplitude
-            const modulated = amplitude * carrier;
-            // Threshold to binary
-            if (modulated > 0) onPixels++;
-          }
+        for (let x = 0; x < width; x++) {
+          if (Math.cos(2 * Math.PI * carrierFreq * x) > threshold) onPixels += height;
         }
 
         const fillFactor = onPixels / (width * height);
-        // First-order efficiency for Lee hologram
-        const efficiency = (2 * amplitude / Math.PI) ** 2;
+        // Pixel mean of local ideal one-order power, relative to incident light.
+        const idealPower = amplitude ** 2 / Math.PI ** 2;
 
         return [
           "Lee Hologram Encoding",
@@ -528,11 +523,12 @@ const binaryData = hologram.asBytes();`,
           "",
           "Lee encoding principle:",
           "  1. Modulate field with carrier wave",
-          "  2. Threshold to binary pattern",
-          "  3. First diffraction order contains original field",
+          "  2. Threshold to a binary pattern with duty D = asin(A)/π",
+          "  3. The positive order carries A·exp(iφ)/π",
           "",
           `Fill factor: ${(fillFactor * 100).toFixed(1)}%`,
-          `Theoretical efficiency: ${(efficiency * 100).toFixed(1)}%`,
+          `Ideal order power (incident): ${(idealPower * 100).toFixed(2)}%`,
+          "Not a measured bin power, and not a decoder claim: sampling can mix orders.",
           "",
           "Binary pattern for DMD:",
           `  ${Math.ceil(width * height / 8)} bytes packed`,
@@ -601,11 +597,11 @@ console.log(\`Retrieved vs filler: \${algebra.similarity(retrieved, filler)}\`);
           `  Bound vs role: ${boundVsRole.toFixed(4)} (≈0.0)`,
           `  Bound vs filler: ${similarity(boundPhases, fillerPhases).toFixed(4)} (≈0.0)`,
           "",
-          "Unbinding: retrieved = role⁻¹ ⊗ bound",
+          "Unbinding: retrieved = bind(checkedInverse(role), bound)",
           `  Retrieved vs filler: ${retrievedVsFiller.toFixed(4)} (≈1.0)`,
           "",
           "Key insight: Binding is information-preserving,",
-          "unbinding recovers the original filler exactly."
+          "unbinding recovers the original filler within the certified residual."
         ].join('\n');
       })
     },

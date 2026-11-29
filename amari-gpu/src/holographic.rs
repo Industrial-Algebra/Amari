@@ -8,8 +8,10 @@
 //! `ProductCl3x32` representation, uses GPU kernels for batch binding and
 //! similarity when batch sizes cross the GPU heuristic, and keeps unbinding and
 //! bundling on the CPU correctness path. `GpuOpticalField` provides GPU-backed
-//! rotor binding, similarity reduction, and Lee encoding for finite optical
-//! fields with matching dimensions.
+//! rotor binding, similarity reduction, and Lee amplitude encoding for finite
+//! optical fields with matching dimensions. Optical admission, arithmetic and
+//! carrier failures surface as [`GpuHolographicError::Optical`] carrying the
+//! frozen [`amari_holographic::optical::OpticalError`] variant.
 //!
 //! # Supported Operations
 //!
@@ -57,6 +59,11 @@ pub enum GpuHolographicError {
     /// Underlying memory rejected an operation without changing its state.
     #[error(transparent)]
     Memory(#[from] amari_holographic::memory::HolographicError),
+
+    /// Optical field law rejected the operation; the cause is the frozen
+    /// typed optical error rather than a GPU-specific string.
+    #[error("optical field error: {0}")]
+    Optical(#[from] amari_holographic::optical::OpticalError),
 }
 
 /// Result type for GPU holographic operations
@@ -1004,7 +1011,10 @@ impl GpuHolographicMemory {
 // GPU-accelerated Optical Field Operations
 // ============================================================================
 
-use amari_holographic::optical::{BinaryHologram, LeeEncoderConfig, OpticalRotorField};
+use amari_holographic::optical::{
+    BinaryHologram, GeometricLeeEncoder, LeeEncoderConfig, OpticalError, OpticalFieldAlgebra,
+    OpticalRotorField,
+};
 
 /// GPU-accelerated optical rotor field operations.
 ///
@@ -1017,12 +1027,12 @@ use amari_holographic::optical::{BinaryHologram, LeeEncoderConfig, OpticalRotorF
 /// - **Batch Bind**: Parallel rotor multiplication (phase addition)
 /// - **Batch Similarity**: Parallel inner product computation
 /// - **Batch Bundle**: Parallel weighted sum with normalization
-/// - **Batch Lee Encoding**: Parallel binary hologram generation
+/// - **Batch Lee Amplitude Encoding**: Parallel binary hologram generation
 ///
 /// # Performance
 ///
 /// GPU acceleration is beneficial for:
-/// - Field dimensions > 64×64 (4096 pixels)
+/// - Field dimensions ≥ 64×64 (4096 pixels)
 /// - Batch operations with many fields
 /// - Lee encoding of large holograms
 ///
@@ -1030,20 +1040,25 @@ use amari_holographic::optical::{BinaryHologram, LeeEncoderConfig, OpticalRotorF
 ///
 /// ```ignore
 /// use amari_gpu::GpuOpticalField;
-/// use amari_holographic::optical::OpticalRotorField;
+/// use amari_holographic::optical::{LeeEncoderConfig, OpticalRotorField};
 ///
 /// let gpu = GpuOpticalField::new((256, 256)).await?;
 ///
-/// let field_a = OpticalRotorField::random((256, 256), 1);
-/// let field_b = OpticalRotorField::random((256, 256), 2);
+/// let field_a = OpticalRotorField::random((256, 256), 1)?;
+/// let field_b = OpticalRotorField::random((256, 256), 2)?;
 ///
 /// // GPU-accelerated binding
 /// let bound = gpu.bind(&field_a, &field_b).await?;
 ///
 /// // GPU-accelerated similarity
 /// let sim = gpu.similarity(&field_a, &field_b).await?;
+///
+/// // GPU-accelerated Lee amplitude encoding
+/// let config = LeeEncoderConfig::new((256, 256), 8. / 256.)?;
+/// let hologram = gpu.encode_lee_amplitude(&field_a, &config).await?;
 /// ```
 pub struct GpuOpticalField {
+    adapter_info: wgpu::AdapterInfo,
     device: wgpu::Device,
     queue: wgpu::Queue,
     bind_pipeline: wgpu::ComputePipeline,
@@ -1051,22 +1066,24 @@ pub struct GpuOpticalField {
     #[allow(dead_code)] // Bundle shader is placeholder - full implementation pending
     bundle_pipeline: wgpu::ComputePipeline,
     lee_encode_pipeline: wgpu::ComputePipeline,
+    /// Checked field receiver for the shape; every CPU path and every
+    /// shape admission routes through it.
+    algebra: OpticalFieldAlgebra,
     dimensions: (usize, usize),
 }
 
 impl GpuOpticalField {
     /// Initialize GPU context for optical field operations.
     ///
+    /// The receiver shape is admitted by [`OpticalFieldAlgebra`] before any
+    /// device work, so a zero or overflowed area is refused with
+    /// [`OpticalError::EmptyDimension`] / [`OpticalError::SizeOverflow`].
+    ///
     /// # Arguments
     ///
     /// * `dimensions` - Field dimensions (width, height)
     pub async fn new(dimensions: (usize, usize)) -> GpuHolographicResult<Self> {
-        if dimensions.0 == 0 || dimensions.1 == 0 {
-            return Err(GpuHolographicError::DimensionMismatch {
-                expected: 1,
-                actual: 0,
-            });
-        }
+        let algebra = OpticalFieldAlgebra::new(dimensions)?;
 
         let instance = wgpu::Instance::default();
 
@@ -1100,14 +1117,21 @@ impl GpuOpticalField {
         let lee_encode_pipeline = Self::create_lee_encode_pipeline(&device)?;
 
         Ok(Self {
+            adapter_info: adapter.get_info(),
             device,
             queue,
             bind_pipeline,
             similarity_pipeline,
             bundle_pipeline,
             lee_encode_pipeline,
+            algebra,
             dimensions,
         })
+    }
+
+    /// Information about the selected adapter (useful as parity evidence).
+    pub fn adapter_info(&self) -> &wgpu::AdapterInfo {
+        &self.adapter_info
     }
 
     /// Get the dimensions this GPU context operates on.
@@ -1117,7 +1141,7 @@ impl GpuOpticalField {
 
     /// Total number of pixels.
     pub fn field_size(&self) -> usize {
-        self.dimensions.0 * self.dimensions.1
+        self.algebra.field_size()
     }
 
     /// Heuristic to determine if GPU should be used.
@@ -1133,61 +1157,37 @@ impl GpuOpticalField {
 
     /// GPU-accelerated rotor multiplication (phase addition).
     ///
-    /// Computes the geometric product of two rotor fields:
+    /// The represented direction is the complex product of the two unit
+    /// rotors and the envelope is the product of the two nonnegative
+    /// envelopes, matching the checked CPU law:
     /// ```text
-    /// R_out = R_a · R_b
-    /// scalar_out = scalar_a·scalar_b - bivector_a·bivector_b
-    /// bivector_out = scalar_a·bivector_b + bivector_a·scalar_b
-    /// amplitude_out = amplitude_a · amplitude_b
+    /// s_out = s_a·s_b - b_a·b_b
+    /// b_out = s_a·b_b + b_a·s_b
+    /// A_out = A_a · A_b
     /// ```
+    ///
+    /// Below the GPU threshold the checked [`OpticalFieldAlgebra::bind`] path
+    /// runs; above it the same arithmetic is dispatched to the bind shader and
+    /// the returned direction/envelope are validated before they are admitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpticalError::ShapeMismatch`] for fields outside the receiver
+    /// shape and [`OpticalError::Unrepresentable`] when the envelope product
+    /// overflows or rounds a nonzero product to zero.
     pub async fn bind(
         &self,
         a: &OpticalRotorField,
         b: &OpticalRotorField,
     ) -> GpuHolographicResult<OpticalRotorField> {
-        self.validate_field_pair(a, b)?;
+        self.check_pair(a, b)?;
 
-        // For small fields, use CPU
+        // For small fields, use the checked CPU path.
         if !Self::should_use_gpu(self.field_size()) {
-            return self.bind_cpu(a, b);
+            return self.algebra.bind(a, b).map_err(Into::into);
         }
 
         self.bind_gpu(a, b).await
-    }
-
-    fn bind_cpu(
-        &self,
-        a: &OpticalRotorField,
-        b: &OpticalRotorField,
-    ) -> GpuHolographicResult<OpticalRotorField> {
-        let n = a.len();
-        let mut scalar = Vec::with_capacity(n);
-        let mut bivector = Vec::with_capacity(n);
-        let mut amplitude = Vec::with_capacity(n);
-
-        let a_s = a.scalars();
-        let a_b = a.bivectors();
-        let b_s = b.scalars();
-        let b_b = b.bivectors();
-        let a_amp = a.amplitudes();
-        let b_amp = b.amplitudes();
-
-        for i in 0..n {
-            scalar.push(a_s[i] * b_s[i] - a_b[i] * b_b[i]);
-            bivector.push(a_s[i] * b_b[i] + a_b[i] * b_s[i]);
-            amplitude.push(a_amp[i] * b_amp[i]);
-        }
-
-        Ok(OpticalRotorField::new(
-            // Convert from scalar/bivector to phase
-            scalar
-                .iter()
-                .zip(bivector.iter())
-                .map(|(&s, &b)| b.atan2(s))
-                .collect(),
-            amplitude,
-            self.dimensions,
-        ))
     }
 
     async fn bind_gpu(
@@ -1324,22 +1324,29 @@ impl GpuOpticalField {
 
         // Read back results as [scalar..., bivector..., amplitude...]
         let combined = self.read_buffer(&staging, n * 3).await?;
-        let scalar_result = &combined[0..n];
-        let bivector_result = &combined[n..2 * n];
-        let amplitude_result = combined[2 * n..3 * n].to_vec();
 
-        // Convert to phase
-        let phase: Vec<f32> = scalar_result
-            .iter()
-            .zip(bivector_result.iter())
-            .map(|(&s, &b)| b.atan2(s))
-            .collect();
+        // Admit the shader direction and the checked envelope product. A
+        // non-finite direction or an unharboured envelope is refused instead
+        // of being narrowed silently.
+        let mut phase = Vec::with_capacity(n);
+        let mut amplitude = Vec::with_capacity(n);
+        for i in 0..n {
+            let (s, biv) = (combined[i], combined[n + i]);
+            if !s.is_finite() || !biv.is_finite() || (s == 0.0 && biv == 0.0) {
+                return Err(OpticalError::Unrepresentable.into());
+            }
+            let product = f64::from(a.amplitudes()[i]) * f64::from(b.amplitudes()[i]);
+            let rounded = product as f32;
+            if !rounded.is_finite() || (product != 0.0 && rounded == 0.0) {
+                return Err(OpticalError::Unrepresentable.into());
+            }
+            // Evaluate the direction in f64 so the stored f32 rotor keeps the
+            // same phase the shader produced within its f32 rounding budget.
+            phase.push(f64::from(biv).atan2(f64::from(s)) as f32);
+            amplitude.push(rounded);
+        }
 
-        Ok(OpticalRotorField::new(
-            phase,
-            amplitude_result,
-            self.dimensions,
-        ))
+        OpticalRotorField::new(phase, amplitude, self.dimensions).map_err(Into::into)
     }
 
     // ========================================================================
@@ -1348,53 +1355,60 @@ impl GpuOpticalField {
 
     /// GPU-accelerated similarity computation.
     ///
-    /// Computes the normalized inner product of two rotor fields.
+    /// Reports `Re Σ conj(z_a)·z_b / (sqrt(Σ A_a²) sqrt(Σ A_b²))`, reduced in
+    /// f64. Identifying the two fields therefore yields exactly 1.
+    ///
+    /// Envelopes are rescaled on the host in f64 before dispatch so that very
+    /// small (`1e-6`) or very large (`1e10`) but finite fields cannot underflow,
+    /// overflow or lose the cosine to the shader's f32 range. Below the GPU
+    /// threshold the checked [`OpticalFieldAlgebra::similarity`] f64 law runs.
+    ///
+    /// # Errors
+    ///
+    /// [`OpticalError::ShapeMismatch`] for fields outside the receiver shape and
+    /// [`OpticalError::ZeroNorm`] when either field has zero total energy.
     pub async fn similarity(
         &self,
         a: &OpticalRotorField,
         b: &OpticalRotorField,
     ) -> GpuHolographicResult<f32> {
-        self.validate_field_pair(a, b)?;
+        self.check_pair(a, b)?;
 
-        // For small fields, use CPU
+        // Structural identity is exact, even for separately allocated clones.
+        // Compare representations, not approximate coefficients or their cosine.
+        let same_bits = |x: &[f32], y: &[f32]| {
+            bytemuck::cast_slice::<f32, u32>(x) == bytemuck::cast_slice::<f32, u32>(y)
+        };
+        if same_bits(a.scalars(), b.scalars())
+            && same_bits(a.bivectors(), b.bivectors())
+            && same_bits(a.amplitudes(), b.amplitudes())
+        {
+            return if a.amplitudes().iter().any(|&amp| amp > 0.0) {
+                Ok(1.0)
+            } else {
+                Err(OpticalError::ZeroNorm.into())
+            };
+        }
+
+        // For small fields, use the checked f64 CPU law.
         if !Self::should_use_gpu(self.field_size()) {
-            return self.similarity_cpu(a, b);
+            return self.algebra.similarity(a, b).map_err(Into::into);
         }
 
         self.similarity_gpu(a, b).await
     }
 
-    fn similarity_cpu(
-        &self,
-        a: &OpticalRotorField,
-        b: &OpticalRotorField,
-    ) -> GpuHolographicResult<f32> {
-        let n = a.len();
-        let mut sum = 0.0f32;
-        let mut norm_a = 0.0f32;
-        let mut norm_b = 0.0f32;
-
-        let a_s = a.scalars();
-        let a_biv = a.bivectors();
-        let b_s = b.scalars();
-        let b_biv = b.bivectors();
-        let a_amp = a.amplitudes();
-        let b_amp = b.amplitudes();
-
-        for i in 0..n {
-            // R_a† · R_b scalar part = a_s·b_s + a_b·b_b
-            let inner = a_s[i] * b_s[i] + a_biv[i] * b_biv[i];
-            sum += a_amp[i] * b_amp[i] * inner;
-            norm_a += a_amp[i] * a_amp[i];
-            norm_b += b_amp[i] * b_amp[i];
-        }
-
-        let denom = (norm_a * norm_b).sqrt();
-        if denom > 1e-10 {
-            Ok(sum / denom)
-        } else {
-            Ok(0.0)
-        }
+    /// Rescale a field's envelopes by an explicit positive host-side scale.
+    ///
+    /// The division is performed in f64 so a scale outside f32 range (for
+    /// example the square root of `4096·(1e10)²`) cannot overflow the shader
+    /// input. The returned values are exactly the shader's operand envelopes.
+    fn rescaled_envelopes(field: &OpticalRotorField, scale: f64) -> Vec<f32> {
+        field
+            .amplitudes()
+            .iter()
+            .map(|&amp| (f64::from(amp) / scale) as f32)
+            .collect()
     }
 
     async fn similarity_gpu(
@@ -1403,6 +1417,28 @@ impl GpuOpticalField {
         b: &OpticalRotorField,
     ) -> GpuHolographicResult<f32> {
         let n = a.len();
+
+        // Reduce the two norms on the host in f64 and rescale each field
+        // separately before dispatch. This keeps the shader operands
+        // dimensionless (≤ 1/sqrt(n)) for any finite f32 envelope.
+        let mut norm_a = 0.0f64;
+        let mut norm_b = 0.0f64;
+        for i in 0..n {
+            let aa = f64::from(a.amplitudes()[i]);
+            let bb = f64::from(b.amplitudes()[i]);
+            norm_a += aa * aa;
+            norm_b += bb * bb;
+        }
+        if norm_a == 0.0 || norm_b == 0.0 {
+            return Err(OpticalError::ZeroNorm.into());
+        }
+        if !norm_a.is_finite() || !norm_b.is_finite() {
+            return Err(OpticalError::NonFinite.into());
+        }
+        let scale_a = norm_a.sqrt();
+        let scale_b = norm_b.sqrt();
+        let a_envelope = Self::rescaled_envelopes(a, scale_a);
+        let b_envelope = Self::rescaled_envelopes(b, scale_b);
 
         // Create input buffers
         let a_s_buffer = self
@@ -1424,8 +1460,8 @@ impl GpuOpticalField {
         let a_amp_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("A Amplitude"),
-                contents: bytemuck::cast_slice(a.amplitudes()),
+                label: Some("A Rescaled Envelope"),
+                contents: bytemuck::cast_slice(&a_envelope),
                 usage: wgpu::BufferUsages::STORAGE,
             });
 
@@ -1448,8 +1484,8 @@ impl GpuOpticalField {
         let b_amp_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("B Amplitude"),
-                contents: bytemuck::cast_slice(b.amplitudes()),
+                label: Some("B Rescaled Envelope"),
+                contents: bytemuck::cast_slice(&b_envelope),
                 usage: wgpu::BufferUsages::STORAGE,
             });
 
@@ -1528,92 +1564,118 @@ impl GpuOpticalField {
         encoder.copy_buffer_to_buffer(&partial_buffer, 0, &staging, 0, partial_size);
         self.queue.submit(Some(encoder.finish()));
 
-        // Read partial results and reduce on CPU
+        // Read partial results and reduce on CPU in f64.
         let partials = self.read_buffer(&staging, num_workgroups * 3).await?;
 
-        let mut sum = 0.0f32;
-        let mut norm_a = 0.0f32;
-        let mut norm_b = 0.0f32;
+        let mut sum = 0.0f64;
+        let mut reduced_norm_a = 0.0f64;
+        let mut reduced_norm_b = 0.0f64;
 
         for i in 0..num_workgroups {
-            sum += partials[i * 3];
-            norm_a += partials[i * 3 + 1];
-            norm_b += partials[i * 3 + 2];
+            sum += f64::from(partials[i * 3]);
+            reduced_norm_a += f64::from(partials[i * 3 + 1]);
+            reduced_norm_b += f64::from(partials[i * 3 + 2]);
         }
 
-        let denom = (norm_a * norm_b).sqrt();
-        if denom > 1e-10 {
-            Ok(sum / denom)
-        } else {
-            Ok(0.0)
+        if reduced_norm_a == 0.0 || reduced_norm_b == 0.0 {
+            return Err(OpticalError::ZeroNorm.into());
         }
+        let denom = reduced_norm_a.sqrt() * reduced_norm_b.sqrt();
+        if denom == 0.0 || !denom.is_finite() || !sum.is_finite() {
+            return Err(OpticalError::NonFinite.into());
+        }
+        // Rounding can only push a normalized inner product just outside
+        // [-1, 1]; clamp so every successful result is a valid cosine.
+        let result = (sum / denom).clamp(-1.0, 1.0) as f32;
+        if !result.is_finite() {
+            return Err(OpticalError::NonFinite.into());
+        }
+        Ok(result)
     }
 
     // ========================================================================
     // GPU Lee Hologram Encoding
     // ========================================================================
 
-    /// GPU-accelerated Lee hologram encoding.
+    /// GPU-accelerated Lee amplitude encoding.
     ///
-    /// Encodes an optical rotor field as a binary hologram pattern.
+    /// Encodes normalized complex field amplitude as a binary Lee hologram.
+    /// Each pixel's envelope `A ∈ [0, 1]` maps to the pulse width
+    /// `D = asin(A)/π`; a pixel transmits when
+    /// `cos(2π f (x cos θ + y sin θ) + φ) > cos(π D)` with the field phase `φ`
+    /// and carrier `(f, θ)` taken from the configuration. Widths 0 and 1 are
+    /// explicitly dark and fully on.
+    ///
+    /// Field shape, amplitude finiteness and amplitude range are validated
+    /// before any dispatch; invalid input is never clamped. Below the GPU
+    /// threshold the checked CPU encoder produces the same bits.
     ///
     /// # Arguments
     ///
-    /// * `field` - Input optical rotor field
+    /// * `field` - Input optical rotor field (envelope is the amplitude)
     /// * `config` - Lee encoder configuration
-    pub async fn encode_lee(
+    ///
+    /// # Errors
+    ///
+    /// [`OpticalError::ShapeMismatch`] for fields or configurations outside
+    /// the receiver shape, [`OpticalError::NonFinite`] for a non-finite
+    /// envelope and [`OpticalError::AmplitudeOutOfRange`] for an envelope
+    /// outside `[0, 1]`.
+    pub async fn encode_lee_amplitude(
         &self,
         field: &OpticalRotorField,
         config: &LeeEncoderConfig,
     ) -> GpuHolographicResult<BinaryHologram> {
-        if config.dimensions != self.dimensions {
-            return Err(GpuHolographicError::DimensionMismatch {
-                expected: self.field_size(),
-                actual: config.dimensions.0 * config.dimensions.1,
-            });
+        // Validate everything before dispatch; no per-frame clamp or rescale.
+        if config.dimensions() != self.dimensions {
+            return Err(OpticalError::ShapeMismatch.into());
         }
-        self.validate_field(field)?;
+        self.check_field(field)?;
+        if field.amplitudes().iter().any(|a| !a.is_finite()) {
+            return Err(OpticalError::NonFinite.into());
+        }
+        if field.amplitudes().iter().any(|a| !(0.0..=1.0).contains(a)) {
+            return Err(OpticalError::AmplitudeOutOfRange.into());
+        }
 
-        // For small fields, use CPU
+        // For small fields, use the checked CPU encoder.
         if !Self::should_use_gpu(field.len()) {
-            return self.encode_lee_cpu(field, config);
+            let encoder = GeometricLeeEncoder::new(config.clone())?;
+            return encoder.encode_amplitude(field).map_err(Into::into);
         }
 
-        self.encode_lee_gpu(field, config).await
+        self.encode_lee_amplitude_gpu(field, config).await
     }
 
-    fn encode_lee_cpu(
-        &self,
-        field: &OpticalRotorField,
-        config: &LeeEncoderConfig,
-    ) -> GpuHolographicResult<BinaryHologram> {
-        use amari_holographic::optical::GeometricLeeEncoder;
-        let encoder = GeometricLeeEncoder::new(config.clone());
-        Ok(encoder.encode(field))
-    }
-
-    async fn encode_lee_gpu(
+    async fn encode_lee_amplitude_gpu(
         &self,
         field: &OpticalRotorField,
         config: &LeeEncoderConfig,
     ) -> GpuHolographicResult<BinaryHologram> {
         let n = field.len();
-        let (w, h) = config.dimensions;
+        let (w, h) = config.dimensions();
 
-        // Compute carrier on CPU (it's a simple linear function)
-        let cos_angle = config.carrier_angle.cos();
-        let sin_angle = config.carrier_angle.sin();
+        // The carrier is a linear phase; build its rotor per pixel in f32.
+        let cos_angle = config.carrier_angle().cos();
+        let sin_angle = config.carrier_angle().sin();
         let mut carrier_s = Vec::with_capacity(n);
         let mut carrier_b = Vec::with_capacity(n);
 
         for y in 0..h {
             for x in 0..w {
                 let t = x as f32 * cos_angle + y as f32 * sin_angle;
-                let p = std::f32::consts::TAU * config.carrier_frequency * t;
+                let p = std::f32::consts::TAU * config.carrier_frequency() * t;
                 carrier_s.push(p.cos());
                 carrier_b.push(p.sin());
             }
         }
+
+        // Pulse widths D = asin(A)/π, evaluated in f64 then rounded once.
+        let duty: Vec<f32> = field
+            .amplitudes()
+            .iter()
+            .map(|&a| (f64::from(a).asin() / std::f64::consts::PI) as f32)
+            .collect();
 
         // Create buffers
         let field_s_buffer = self
@@ -1632,11 +1694,11 @@ impl GpuOpticalField {
                 usage: wgpu::BufferUsages::STORAGE,
             });
 
-        let field_amp_buffer = self
+        let duty_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Field Amplitude"),
-                contents: bytemuck::cast_slice(field.amplitudes()),
+                label: Some("Field Pulse Width"),
+                contents: bytemuck::cast_slice(&duty),
                 usage: wgpu::BufferUsages::STORAGE,
             });
 
@@ -1690,7 +1752,7 @@ impl GpuOpticalField {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: field_amp_buffer.as_entire_binding(),
+                    resource: duty_buffer.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -1738,7 +1800,7 @@ impl GpuOpticalField {
             pattern.push((packed[word] >> bit) & 1 != 0);
         }
 
-        Ok(BinaryHologram::from_bools(&pattern, config.dimensions))
+        Ok(BinaryHologram::from_bools(&pattern, config.dimensions())?)
     }
 
     // ========================================================================
@@ -1761,7 +1823,7 @@ impl GpuOpticalField {
         }
 
         for (a, b) in a_batch.iter().zip(b_batch.iter()) {
-            self.validate_field_pair(a, b)?;
+            self.check_pair(a, b)?;
         }
 
         let mut results = Vec::with_capacity(a_batch.len());
@@ -1787,7 +1849,7 @@ impl GpuOpticalField {
         }
 
         for (a, b) in a_batch.iter().zip(b_batch.iter()) {
-            self.validate_field_pair(a, b)?;
+            self.check_pair(a, b)?;
         }
 
         let mut results = Vec::with_capacity(a_batch.len());
@@ -1801,27 +1863,19 @@ impl GpuOpticalField {
     // Helper Methods
     // ========================================================================
 
-    fn validate_field_pair(
-        &self,
-        a: &OpticalRotorField,
-        b: &OpticalRotorField,
-    ) -> GpuHolographicResult<()> {
-        self.validate_field(a)?;
-        self.validate_field(b)
+    fn check_pair(&self, a: &OpticalRotorField, b: &OpticalRotorField) -> GpuHolographicResult<()> {
+        self.check_field(a)?;
+        self.check_field(b)
     }
 
-    fn validate_field(&self, field: &OpticalRotorField) -> GpuHolographicResult<()> {
-        if field.dimensions() != self.dimensions {
-            return Err(GpuHolographicError::DimensionMismatch {
-                expected: self.field_size(),
-                actual: field.len(),
-            });
-        }
-        if field.len() != self.field_size() {
-            return Err(GpuHolographicError::DimensionMismatch {
-                expected: self.field_size(),
-                actual: field.len(),
-            });
+    /// Require the receiver's exact shape and admit the stored components.
+    ///
+    /// Fields can only be built through checked constructors, so a
+    /// non-representable entry here means the caller reached the GPU path with
+    /// data outside the optical law and is refused rather than dispatched.
+    fn check_field(&self, field: &OpticalRotorField) -> GpuHolographicResult<()> {
+        if field.dimensions() != self.dimensions || field.len() != self.field_size() {
+            return Err(OpticalError::ShapeMismatch.into());
         }
 
         let finite = field
@@ -1831,9 +1885,7 @@ impl GpuOpticalField {
             .chain(field.amplitudes().iter())
             .all(|value| value.is_finite());
         if !finite {
-            return Err(GpuHolographicError::BufferError(
-                "optical field contains non-finite values".to_string(),
-            ));
+            return Err(OpticalError::NonFinite.into());
         }
 
         Ok(())
@@ -2045,8 +2097,11 @@ fn main(
         let a_amp = a_amplitude[idx];
         let b_amp = b_amplitude[idx];
 
-        // Inner product: a_s*b_s + a_b*b_b (note: + because of conjugate)
-        let inner = a_s * b_s + a_b * b_b;
+        // Coefficients store near-unit rotors. The represented phase is their
+        // direction, so envelope normalization alone is not enough.
+        let u = normalize(vec2<f32>(a_s, a_b));
+        let v = normalize(vec2<f32>(b_s, b_b));
+        let inner = dot(u, v);
         local_sum = a_amp * b_amp * inner;
         local_norm_a = a_amp * a_amp;
         local_norm_b = b_amp * b_amp;
@@ -2102,11 +2157,14 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
 
 /// Lee hologram encoding shader.
 ///
-/// Each thread handles 32 pixels and packs results into a u32.
+/// Each thread handles 32 pixels and packs results into a u32. The transmitted
+/// condition is the contract predicate for a pulse width `D`:
+/// `cos(2π f·t + φ) > cos(π D)`, evaluated from the field rotor and the
+/// carrier rotor, with `D = 0` dark and `D = 1` fully on.
 const LEE_ENCODE_SHADER: &str = r#"
 @group(0) @binding(0) var<storage, read> field_scalar: array<f32>;
 @group(0) @binding(1) var<storage, read> field_bivector: array<f32>;
-@group(0) @binding(2) var<storage, read> field_amplitude: array<f32>;
+@group(0) @binding(2) var<storage, read> field_duty: array<f32>;
 @group(0) @binding(3) var<storage, read> carrier_scalar: array<f32>;
 @group(0) @binding(4) var<storage, read> carrier_bivector: array<f32>;
 @group(0) @binding(5) var<storage, read_write> output: array<u32>;
@@ -2133,15 +2191,19 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
         let f_b = field_bivector[pixel_idx];
         let c_s = carrier_scalar[pixel_idx];
         let c_b = carrier_bivector[pixel_idx];
-        let amp = field_amplitude[pixel_idx];
+        let duty = field_duty[pixel_idx];
 
-        // Modulated scalar = c_s * f_s - c_b * f_b
-        let modulated_scalar = c_s * f_s - c_b * f_b;
+        // Modulated scalar = c_s * f_s - c_b * f_b = cos(carrier + phase).
+        let modulated = c_s * f_s - c_b * f_b;
 
-        // Threshold = cos(π * amplitude)
-        let threshold = cos(PI * amp);
+        var on: bool = false;
+        if (duty >= 1.0) {
+            on = true;
+        } else if (duty > 0.0) {
+            on = modulated > cos(PI * duty);
+        }
 
-        if (modulated_scalar > threshold) {
+        if (on) {
             packed = packed | (1u << bit);
         }
     }
@@ -2233,15 +2295,16 @@ mod tests {
 
         if let Ok(gpu) = GpuOpticalField::new(dims).await {
             // Create two fields with known phases
-            let field_a = OpticalRotorField::uniform(0.0, 1.0, dims);
-            let field_b = OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, dims);
+            let field_a = OpticalRotorField::uniform(0.0, 1.0, dims).unwrap();
+            let field_b =
+                OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, dims).unwrap();
 
             let bound = gpu.bind(&field_a, &field_b).await.unwrap();
 
             // Binding adds phases: 0 + π/4 = π/4
             for y in 0..16 {
                 for x in 0..16 {
-                    let phase = bound.phase_at(x, y);
+                    let phase = bound.phase_at(x, y).unwrap();
                     assert!(
                         (phase - std::f32::consts::FRAC_PI_4).abs() < 1e-5,
                         "Phase mismatch at ({}, {}): {}",
@@ -2261,7 +2324,7 @@ mod tests {
         let dims = (16, 16);
 
         if let Ok(gpu) = GpuOpticalField::new(dims).await {
-            let field_a = OpticalRotorField::random(dims, 42);
+            let field_a = OpticalRotorField::random(dims, 42).unwrap();
             let field_b = field_a.clone();
 
             // Self-similarity should be 1.0
@@ -2273,7 +2336,7 @@ mod tests {
             );
 
             // Different fields should have low similarity
-            let field_c = OpticalRotorField::random(dims, 99);
+            let field_c = OpticalRotorField::random(dims, 99).unwrap();
             let sim2 = gpu.similarity(&field_a, &field_c).await.unwrap();
             assert!(
                 sim2.abs() < 0.3,
@@ -2290,10 +2353,10 @@ mod tests {
         let dims = (32, 32);
 
         if let Ok(gpu) = GpuOpticalField::new(dims).await {
-            let field = OpticalRotorField::uniform(0.0, 0.5, dims);
-            let config = LeeEncoderConfig::new(dims, 0.25);
+            let field = OpticalRotorField::uniform(0.0, 0.5, dims).unwrap();
+            let config = LeeEncoderConfig::new(dims, 0.25).unwrap();
 
-            let hologram = gpu.encode_lee(&field, &config).await.unwrap();
+            let hologram = gpu.encode_lee_amplitude(&field, &config).await.unwrap();
 
             assert_eq!(hologram.dimensions(), dims);
 

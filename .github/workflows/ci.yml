@@ -107,6 +107,8 @@ jobs:
           cargo test -p amari-gpu --features holographic --lib holographic::tests::test_batch_bundle_cpu -- --exact --ignored --nocapture
           cargo test -p amari-gpu --features holographic --test h1_shader_parity -- --ignored --nocapture | tee "$RUNNER_TEMP/parity.log"
           grep -F '1 passed; 0 failed' "$RUNNER_TEMP/parity.log"
+          cargo test -p amari-gpu --features holographic --test h4_optical_parity -- --nocapture | tee "$RUNNER_TEMP/optical.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/optical.log"
         shell: bash
 
   test-wasm-compat:
@@ -242,6 +244,7 @@ jobs:
           wasm-pack test --node
           node ../scripts/test-h1-wasm.mjs pkg
           node ../scripts/test-h3-wasm.mjs pkg
+          node ../scripts/test-h4-wasm.mjs pkg
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v7

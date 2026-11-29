@@ -3,7 +3,9 @@
 //! Codebooks are deterministically generated from seeds, enabling
 //! regeneration without storing full fields.
 
+use super::field_area;
 use super::rotor_field::OpticalRotorField;
+use super::OpticalError;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use core::hash::{Hash, Hasher};
@@ -52,23 +54,54 @@ impl core::fmt::Display for SymbolId {
 /// Deterministic codebook generation parameters.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serialize", serde(try_from = "BookConfigWire"))]
 pub struct CodebookConfig {
     /// Grid dimensions for all fields.
-    pub dimensions: (usize, usize),
+    dimensions: (usize, usize),
     /// Base seed for deterministic generation.
     ///
     /// Symbol-specific seeds are derived from this base seed
     /// combined with the symbol name.
-    pub base_seed: u64,
+    base_seed: u64,
+}
+
+#[cfg(feature = "serialize")]
+#[derive(Deserialize)]
+struct BookConfigWire {
+    dimensions: (usize, usize),
+    base_seed: u64,
+}
+#[cfg(feature = "serialize")]
+impl TryFrom<BookConfigWire> for CodebookConfig {
+    type Error = OpticalError;
+    fn try_from(w: BookConfigWire) -> Result<Self, Self::Error> {
+        Self::new(w.dimensions, w.base_seed)
+    }
 }
 
 impl CodebookConfig {
     /// Create a new configuration.
-    pub fn new(dimensions: (usize, usize), base_seed: u64) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpticalError::EmptyDimension`] if either axis is zero and
+    /// [`OpticalError::SizeOverflow`] if the grid area is not representable.
+    pub fn new(dimensions: (usize, usize), base_seed: u64) -> Result<Self, OpticalError> {
+        field_area(dimensions)?;
+        Ok(Self {
             dimensions,
             base_seed,
-        }
+        })
+    }
+
+    /// Grid dimensions for all fields (width, height).
+    pub fn dimensions(&self) -> (usize, usize) {
+        self.dimensions
+    }
+
+    /// Base seed for deterministic generation.
+    pub fn base_seed(&self) -> u64 {
+        self.base_seed
     }
 }
 
@@ -91,8 +124,8 @@ impl CodebookConfig {
 /// ```ignore
 /// use amari_holographic::optical::{OpticalCodebook, CodebookConfig, SymbolId};
 ///
-/// let config = CodebookConfig::new((64, 64), 12345);
-/// let mut codebook = OpticalCodebook::new(config);
+/// let config = CodebookConfig::new((64, 64), 12345).unwrap();
+/// let mut codebook = OpticalCodebook::new(config).unwrap();
 ///
 /// // Register symbols
 /// codebook.register("AGENT".into());
@@ -111,12 +144,22 @@ pub struct OpticalCodebook {
 
 impl OpticalCodebook {
     /// Create a new empty codebook with the given configuration.
-    pub fn new(config: CodebookConfig) -> Self {
-        Self {
+    ///
+    /// An empty codebook (no registered symbols) is valid; the configuration
+    /// grid itself must be nonempty and representable.
+    ///
+    /// # Errors
+    ///
+    /// Re-admits the configuration grid, so a config that bypassed the
+    /// checked constructor (for example through a deserializer) cannot install
+    /// an empty or overflowing shape.
+    pub fn new(config: CodebookConfig) -> Result<Self, OpticalError> {
+        field_area(config.dimensions)?;
+        Ok(Self {
             config,
             seeds: BTreeMap::new(),
             cache: BTreeMap::new(),
-        }
+        })
     }
 
     /// Register a symbol with a specific seed.
@@ -155,7 +198,10 @@ impl OpticalCodebook {
 
         if !self.cache.contains_key(symbol) {
             let seed = self.seeds[symbol];
-            let field = OpticalRotorField::random(self.config.dimensions, seed);
+            // The configuration grid was admitted by `new`, so generation
+            // cannot fail on shape; treat any refusal as no field rather than
+            // caching an invalid one.
+            let field = OpticalRotorField::random(self.config.dimensions, seed).ok()?;
             self.cache.insert(symbol.clone(), field);
         }
 
@@ -166,9 +212,8 @@ impl OpticalCodebook {
     ///
     /// Useful when memory is constrained.
     pub fn generate(&self, symbol: &SymbolId) -> Option<OpticalRotorField> {
-        self.seeds
-            .get(symbol)
-            .map(|&seed| OpticalRotorField::random(self.config.dimensions, seed))
+        let &seed = self.seeds.get(symbol)?;
+        OpticalRotorField::random(self.config.dimensions, seed).ok()
     }
 
     /// Check if a symbol is registered.
@@ -317,8 +362,8 @@ mod tests {
 
     #[test]
     fn test_codebook_registration() {
-        let config = CodebookConfig::new((32, 32), 12345);
-        let mut codebook = OpticalCodebook::new(config);
+        let config = CodebookConfig::new((32, 32), 12345).unwrap();
+        let mut codebook = OpticalCodebook::new(config).unwrap();
 
         assert!(codebook.is_empty());
 
@@ -333,10 +378,10 @@ mod tests {
 
     #[test]
     fn test_codebook_deterministic() {
-        let config = CodebookConfig::new((64, 64), 12345);
+        let config = CodebookConfig::new((64, 64), 12345).unwrap();
 
-        let mut codebook1 = OpticalCodebook::new(config.clone());
-        let mut codebook2 = OpticalCodebook::new(config);
+        let mut codebook1 = OpticalCodebook::new(config.clone()).unwrap();
+        let mut codebook2 = OpticalCodebook::new(config).unwrap();
 
         codebook1.register("AGENT".into());
         codebook2.register("AGENT".into());
@@ -351,8 +396,8 @@ mod tests {
 
     #[test]
     fn test_codebook_different_symbols() {
-        let config = CodebookConfig::new((64, 64), 12345);
-        let mut codebook = OpticalCodebook::new(config);
+        let config = CodebookConfig::new((64, 64), 12345).unwrap();
+        let mut codebook = OpticalCodebook::new(config).unwrap();
 
         codebook.register("AGENT".into());
         codebook.register("ACTION".into());
@@ -366,8 +411,8 @@ mod tests {
 
     #[test]
     fn test_codebook_caching() {
-        let config = CodebookConfig::new((32, 32), 12345);
-        let mut codebook = OpticalCodebook::new(config);
+        let config = CodebookConfig::new((32, 32), 12345).unwrap();
+        let mut codebook = OpticalCodebook::new(config).unwrap();
 
         codebook.register("AGENT".into());
 
@@ -382,8 +427,8 @@ mod tests {
 
     #[test]
     fn test_codebook_clear_cache() {
-        let config = CodebookConfig::new((32, 32), 12345);
-        let mut codebook = OpticalCodebook::new(config);
+        let config = CodebookConfig::new((32, 32), 12345).unwrap();
+        let mut codebook = OpticalCodebook::new(config).unwrap();
 
         codebook.register("AGENT".into());
         let _ = codebook.get(&"AGENT".into()); // Populate cache
@@ -399,8 +444,8 @@ mod tests {
 
     #[test]
     fn test_export_import_seeds() {
-        let config = CodebookConfig::new((32, 32), 12345);
-        let mut codebook1 = OpticalCodebook::new(config.clone());
+        let config = CodebookConfig::new((32, 32), 12345).unwrap();
+        let mut codebook1 = OpticalCodebook::new(config.clone()).unwrap();
 
         codebook1.register("AGENT".into());
         codebook1.register("ACTION".into());
@@ -410,7 +455,7 @@ mod tests {
         let seeds = codebook1.export_seeds();
 
         // Import into fresh codebook
-        let mut codebook2 = OpticalCodebook::new(config);
+        let mut codebook2 = OpticalCodebook::new(config).unwrap();
         codebook2.import_seeds(seeds);
 
         // Should regenerate same fields
@@ -422,8 +467,8 @@ mod tests {
 
     #[test]
     fn test_register_with_seed() {
-        let config = CodebookConfig::new((32, 32), 12345);
-        let mut codebook = OpticalCodebook::new(config);
+        let config = CodebookConfig::new((32, 32), 12345).unwrap();
+        let mut codebook = OpticalCodebook::new(config).unwrap();
 
         codebook.register_with_seed("CUSTOM".into(), 99999);
 
@@ -432,8 +477,8 @@ mod tests {
 
     #[test]
     fn test_remove() {
-        let config = CodebookConfig::new((32, 32), 12345);
-        let mut codebook = OpticalCodebook::new(config);
+        let config = CodebookConfig::new((32, 32), 12345).unwrap();
+        let mut codebook = OpticalCodebook::new(config).unwrap();
 
         codebook.register("AGENT".into());
         assert!(codebook.contains(&"AGENT".into()));
@@ -447,8 +492,8 @@ mod tests {
 
     #[test]
     fn test_symbols_iterator() {
-        let config = CodebookConfig::new((32, 32), 12345);
-        let mut codebook = OpticalCodebook::new(config);
+        let config = CodebookConfig::new((32, 32), 12345).unwrap();
+        let mut codebook = OpticalCodebook::new(config).unwrap();
 
         codebook.register("ALPHA".into());
         codebook.register("BETA".into());

@@ -60,7 +60,9 @@ fn test_holographic_public_imports_and_pre_gpu_validation() {
     let invalid_optical = futures::executor::block_on(GpuOpticalField::new((0, 16)));
     assert!(matches!(
         invalid_optical,
-        Err(GpuHolographicError::DimensionMismatch { .. })
+        Err(GpuHolographicError::Optical(
+            amari_holographic::optical::OpticalError::EmptyDimension
+        ))
     ));
 }
 
@@ -127,10 +129,10 @@ async fn test_optical_public_ops_when_available() {
     assert_eq!(gpu.dimensions(), dims);
     assert_eq!(gpu.field_size(), 256);
 
-    let field_a = OpticalRotorField::uniform(0.0, 1.0, dims);
-    let field_b = OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, dims);
+    let field_a = OpticalRotorField::uniform(0.0, 1.0, dims).unwrap();
+    let field_b = OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, dims).unwrap();
     let bound = gpu.bind(&field_a, &field_b).await.unwrap();
-    assert!((bound.phase_at(0, 0) - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+    assert!((bound.phase_at(0, 0).unwrap() - std::f32::consts::FRAC_PI_4).abs() < 1e-5);
 
     let self_sim = gpu.similarity(&field_a, &field_a).await.unwrap();
     assert!((self_sim - 1.0).abs() < 1e-6);
@@ -146,14 +148,16 @@ async fn test_optical_public_ops_when_available() {
     assert!((sims[0] - 1.0).abs() < 1e-6);
     assert!((sims[1] - 1.0).abs() < 1e-6);
 
-    let config = LeeEncoderConfig::new(dims, 0.25);
-    let hologram = gpu.encode_lee(&field_a, &config).await.unwrap();
+    let config = LeeEncoderConfig::new(dims, 0.25).unwrap();
+    let hologram = gpu.encode_lee_amplitude(&field_a, &config).await.unwrap();
     assert_eq!(hologram.dimensions(), dims);
     assert_eq!(hologram.len(), 256);
 
-    let mismatched = OpticalRotorField::uniform(0.0, 1.0, (8, 8));
+    let mismatched = OpticalRotorField::uniform(0.0, 1.0, (8, 8)).unwrap();
     assert!(matches!(
         gpu.bind(&field_a, &mismatched).await,
-        Err(GpuHolographicError::DimensionMismatch { .. })
+        Err(GpuHolographicError::Optical(
+            amari_holographic::optical::OpticalError::ShapeMismatch
+        ))
     ));
 }

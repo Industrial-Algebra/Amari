@@ -471,8 +471,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gpu = GpuOpticalField::new((256, 256)).await?;
 
     // Create optical rotor fields
-    let field_a = OpticalRotorField::random((256, 256), 42);
-    let field_b = OpticalRotorField::random((256, 256), 123);
+    let field_a = OpticalRotorField::random((256, 256), 42)?;
+    let field_b = OpticalRotorField::random((256, 256), 123)?;
 
     // GPU-accelerated binding (rotor multiplication = phase addition)
     let bound = gpu.bind(&field_a, &field_b).await?;
@@ -482,9 +482,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let similarity = gpu.similarity(&field_a, &field_b).await?;
     println!("Field similarity: {:.4}", similarity);
 
-    // GPU-accelerated Lee hologram encoding
-    let config = LeeEncoderConfig::new((256, 256), 0.25);
-    let hologram = gpu.encode_lee(&field_a, &config).await?;
+    // GPU-accelerated Lee amplitude hologram encoding
+    let config = LeeEncoderConfig::new((256, 256), 8. / 256.)?;
+    let hologram = gpu.encode_lee_amplitude(&field_a, &config).await?;
     println!("Hologram fill factor: {:.4}", hologram.fill_factor());
 
     // Batch operations for multiple field pairs
@@ -506,7 +506,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 |-----------|-------------|---------------|
 | `bind()` | Rotor multiplication (phase addition) | ≥ 4096 pixels (64×64) |
 | `similarity()` | Normalized inner product with reduction | ≥ 4096 pixels |
-| `encode_lee()` | Binary hologram encoding with bit-packing | ≥ 4096 pixels |
+| `encode_lee_amplitude()` | Binary Lee amplitude hologram encoding with bit-packing | ≥ 4096 pixels |
 | `batch_bind()` | Parallel binding of field pairs | Any batch size |
 | `batch_similarity()` | Parallel similarity computation | Any batch size |
 
@@ -521,7 +521,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   - Computes: `⟨R_a, R_b⟩ = Σ(a_s·b_s + a_b·b_b) × amplitude_a × amplitude_b`
   - 256-thread workgroups with shared memory reduction
 
-- **`LEE_ENCODE_SHADER`**: Binary hologram encoding with bit-packing
+- **`LEE_ENCODE_SHADER`**: Binary Lee amplitude hologram encoding with bit-packing
+  - Each pixel transmits when `cos(carrier + φ) > cos(π·asin(A)/π)`, with the
+    envelope `A ∈ [0, 1]` as amplitude and `A = 0` dark, `A = 1` half-on
   - Each thread handles 32 pixels, packing results into u32
   - 64-thread workgroups for word-level parallelism
 

@@ -2,7 +2,7 @@
   "schema_version": 2,
   "version": "0.24.1",
   "description": "Generated structural catalog for Amari 0.24.1: 28 crates, 108 dependency edges",
-  "content_hash": "7c544951c2e34a5baf8e9e118e2d9f102cd0945bcca1c20d979d14bc17106e63",
+  "content_hash": "3cf7941dd8b649ebd7fda84d1296f958b0e82b2789655424cdaeee1814336026",
   "probe_descriptors": [
     {
       "id": "amari-probe:core:geometric-product:v1",
@@ -457,7 +457,7 @@
   ],
   "wasm_surface": {
     "path": "amari-discovery/catalog/generated-wasm.json",
-    "source_hash": "7782488ffac3b8b1397ae173cfa7320a2260ff01b1a234c313106c76d4a59961",
+    "source_hash": "d56587ff393eec0824c6b52bce082653a713bd20f8b36973a47f21b5dd823823",
     "class_count": 153,
     "function_count": 30,
     "enum_count": 2,
@@ -1088,7 +1088,7 @@
   ],
   "totals": {
     "crates": 28,
-    "items": 11777,
+    "items": 11791,
     "dependency_edges": 108
   }
 }

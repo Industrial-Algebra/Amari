@@ -7276,6 +7276,15 @@
                 "amari_holographic :: memory :: HolographicError"
               ]
             }
+          },
+          {
+            "name": "Optical",
+            "data": {
+              "kind": "tuple",
+              "types": [
+                "amari_holographic :: optical :: OpticalError"
+              ]
+            }
           }
         ]
       },
@@ -7347,6 +7356,15 @@
                   "kind": "tuple",
                   "types": [
                     "amari_holographic :: memory :: HolographicError"
+                  ]
+                }
+              },
+              {
+                "name": "Optical",
+                "data": {
+                  "kind": "tuple",
+                  "types": [
+                    "amari_holographic :: optical :: OpticalError"
                   ]
                 }
               }
@@ -9131,6 +9149,25 @@
       ]
     },
     {
+      "path": "amari_gpu::GpuOpticalField::adapter_info",
+      "kind": "method",
+      "signature": "pub fn adapter_info (& self) -> & wgpu :: AdapterInfo",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "is_reexport": true,
+      "source_module": "amari_gpu::holographic",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn adapter_info (& self) -> & wgpu :: AdapterInfo",
+          "source_path": "amari-gpu/src/holographic.rs",
+          "source_module": "amari_gpu::holographic",
+          "is_reexport": true,
+          "declaration_module": "amari_gpu::holographic",
+          "declaration_ident": "GpuOpticalField::adapter_info"
+        }
+      ]
+    },
+    {
       "path": "amari_gpu::GpuOpticalField::batch_bind",
       "kind": "method",
       "signature": "pub async fn batch_bind (& self , a_batch : & [OpticalRotorField] , b_batch : & [OpticalRotorField] ,) -> GpuHolographicResult < Vec < OpticalRotorField > >",
@@ -9207,21 +9244,21 @@
       ]
     },
     {
-      "path": "amari_gpu::GpuOpticalField::encode_lee",
+      "path": "amari_gpu::GpuOpticalField::encode_lee_amplitude",
       "kind": "method",
-      "signature": "pub async fn encode_lee (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
+      "signature": "pub async fn encode_lee_amplitude (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
       "source_path": "amari-gpu/src/holographic.rs",
       "is_reexport": true,
       "source_module": "amari_gpu::holographic",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub async fn encode_lee (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
+          "signature": "pub async fn encode_lee_amplitude (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
           "source_path": "amari-gpu/src/holographic.rs",
           "source_module": "amari_gpu::holographic",
           "is_reexport": true,
           "declaration_module": "amari_gpu::holographic",
-          "declaration_ident": "GpuOpticalField::encode_lee"
+          "declaration_ident": "GpuOpticalField::encode_lee_amplitude"
         }
       ]
     },
@@ -22179,6 +22216,15 @@
                 "amari_holographic :: memory :: HolographicError"
               ]
             }
+          },
+          {
+            "name": "Optical",
+            "data": {
+              "kind": "tuple",
+              "types": [
+                "amari_holographic :: optical :: OpticalError"
+              ]
+            }
           }
         ]
       },
@@ -22250,6 +22296,15 @@
                   "kind": "tuple",
                   "types": [
                     "amari_holographic :: memory :: HolographicError"
+                  ]
+                }
+              },
+              {
+                "name": "Optical",
+                "data": {
+                  "kind": "tuple",
+                  "types": [
+                    "amari_holographic :: optical :: OpticalError"
                   ]
                 }
               }
@@ -22470,6 +22525,25 @@
       ]
     },
     {
+      "path": "amari_gpu::holographic::GpuOpticalField::adapter_info",
+      "kind": "method",
+      "signature": "pub fn adapter_info (& self) -> & wgpu :: AdapterInfo",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "is_reexport": false,
+      "source_module": "amari_gpu::holographic",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn adapter_info (& self) -> & wgpu :: AdapterInfo",
+          "source_path": "amari-gpu/src/holographic.rs",
+          "source_module": "amari_gpu::holographic",
+          "is_reexport": false,
+          "declaration_module": "amari_gpu::holographic",
+          "declaration_ident": "GpuOpticalField::adapter_info"
+        }
+      ]
+    },
+    {
       "path": "amari_gpu::holographic::GpuOpticalField::batch_bind",
       "kind": "method",
       "signature": "pub async fn batch_bind (& self , a_batch : & [OpticalRotorField] , b_batch : & [OpticalRotorField] ,) -> GpuHolographicResult < Vec < OpticalRotorField > >",
@@ -22546,21 +22620,21 @@
       ]
     },
     {
-      "path": "amari_gpu::holographic::GpuOpticalField::encode_lee",
+      "path": "amari_gpu::holographic::GpuOpticalField::encode_lee_amplitude",
       "kind": "method",
-      "signature": "pub async fn encode_lee (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
+      "signature": "pub async fn encode_lee_amplitude (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
       "source_path": "amari-gpu/src/holographic.rs",
       "is_reexport": false,
       "source_module": "amari_gpu::holographic",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub async fn encode_lee (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
+          "signature": "pub async fn encode_lee_amplitude (& self , field : & OpticalRotorField , config : & LeeEncoderConfig ,) -> GpuHolographicResult < BinaryHologram >",
           "source_path": "amari-gpu/src/holographic.rs",
           "source_module": "amari_gpu::holographic",
           "is_reexport": false,
           "declaration_module": "amari_gpu::holographic",
-          "declaration_ident": "GpuOpticalField::encode_lee"
+          "declaration_ident": "GpuOpticalField::encode_lee_amplitude"
         }
       ]
     },
@@ -44696,31 +44770,7 @@
       "surface_kind": "top_level"
     },
     {
-      "path": "amari_gpu::GpuOpticalField::batch_bind",
-      "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 13,
-      "gate": "all(feature(\"holographic\"))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_gpu::GpuOpticalField::batch_similarity",
-      "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 14,
-      "gate": "all(feature(\"holographic\"))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_gpu::GpuOpticalField::bind",
-      "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 4,
-      "gate": "all(feature(\"holographic\"))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_gpu::GpuOpticalField::dimensions",
+      "path": "amari_gpu::GpuOpticalField::adapter_info",
       "source_path": "amari-gpu/src/holographic.rs",
       "source_ordinal": 1,
       "gate": "all(feature(\"holographic\"))",
@@ -44728,7 +44778,39 @@
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_gpu::GpuOpticalField::encode_lee",
+      "path": "amari_gpu::GpuOpticalField::batch_bind",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 12,
+      "gate": "all(feature(\"holographic\"))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::GpuOpticalField::batch_similarity",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 13,
+      "gate": "all(feature(\"holographic\"))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::GpuOpticalField::bind",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 5,
+      "gate": "all(feature(\"holographic\"))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::GpuOpticalField::dimensions",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 2,
+      "gate": "all(feature(\"holographic\"))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::GpuOpticalField::encode_lee_amplitude",
       "source_path": "amari-gpu/src/holographic.rs",
       "source_ordinal": 10,
       "gate": "all(feature(\"holographic\"))",
@@ -44738,7 +44820,7 @@
     {
       "path": "amari_gpu::GpuOpticalField::field_size",
       "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 3,
       "gate": "all(feature(\"holographic\"))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -44754,7 +44836,7 @@
     {
       "path": "amari_gpu::GpuOpticalField::should_use_gpu",
       "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "gate": "all(feature(\"holographic\"))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -47920,31 +48002,7 @@
       "surface_kind": "top_level"
     },
     {
-      "path": "amari_gpu::holographic::GpuOpticalField::batch_bind",
-      "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 13,
-      "gate": "feature(\"holographic\")",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_gpu::holographic::GpuOpticalField::batch_similarity",
-      "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 14,
-      "gate": "feature(\"holographic\")",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_gpu::holographic::GpuOpticalField::bind",
-      "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 4,
-      "gate": "feature(\"holographic\")",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_gpu::holographic::GpuOpticalField::dimensions",
+      "path": "amari_gpu::holographic::GpuOpticalField::adapter_info",
       "source_path": "amari-gpu/src/holographic.rs",
       "source_ordinal": 1,
       "gate": "feature(\"holographic\")",
@@ -47952,7 +48010,39 @@
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_gpu::holographic::GpuOpticalField::encode_lee",
+      "path": "amari_gpu::holographic::GpuOpticalField::batch_bind",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 12,
+      "gate": "feature(\"holographic\")",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::holographic::GpuOpticalField::batch_similarity",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 13,
+      "gate": "feature(\"holographic\")",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::holographic::GpuOpticalField::bind",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 5,
+      "gate": "feature(\"holographic\")",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::holographic::GpuOpticalField::dimensions",
+      "source_path": "amari-gpu/src/holographic.rs",
+      "source_ordinal": 2,
+      "gate": "feature(\"holographic\")",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_gpu::holographic::GpuOpticalField::encode_lee_amplitude",
       "source_path": "amari-gpu/src/holographic.rs",
       "source_ordinal": 10,
       "gate": "feature(\"holographic\")",
@@ -47962,7 +48052,7 @@
     {
       "path": "amari_gpu::holographic::GpuOpticalField::field_size",
       "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 3,
       "gate": "feature(\"holographic\")",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -47978,7 +48068,7 @@
     {
       "path": "amari_gpu::holographic::GpuOpticalField::should_use_gpu",
       "source_path": "amari-gpu/src/holographic.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "gate": "feature(\"holographic\")",
       "status": "disabled",
       "surface_kind": "inherent_method"
