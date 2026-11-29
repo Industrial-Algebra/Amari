@@ -9,6 +9,7 @@ async fn h4_optical_parity() {
         let gpu = GpuOpticalField::new(s)
             .await
             .expect("optical device required");
+        eprintln!("optical adapter: {:?}", gpu.adapter_info());
         assert_eq!(GpuOpticalField::should_use_gpu(1024 * rows), rows == 4);
         let cfg = LeeEncoderConfig::new(s, 8. / 1024.).unwrap();
         for p in [0.37_f32, -0.37] {

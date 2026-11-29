@@ -165,12 +165,12 @@ async fn avg_optical_lee(
     runs: usize,
 ) -> Duration {
     for _ in 0..warmups {
-        std::hint::black_box(gpu.encode_lee(field, config).await.unwrap());
+        std::hint::black_box(gpu.encode_lee_amplitude(field, config).await.unwrap());
     }
     let mut total = Duration::ZERO;
     for _ in 0..runs {
         let start = Instant::now();
-        std::hint::black_box(gpu.encode_lee(field, config).await.unwrap());
+        std::hint::black_box(gpu.encode_lee_amplitude(field, config).await.unwrap());
         total += start.elapsed();
     }
     total / runs as u32
@@ -225,9 +225,9 @@ async fn benchmark_holographic_and_optical_cpu_vs_gpu() {
                 continue;
             }
         };
-        let a = OpticalRotorField::uniform(0.0, 1.0, dims);
-        let b = OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, dims);
-        let config = LeeEncoderConfig::new(dims, 0.25);
+        let a = OpticalRotorField::uniform(0.0, 1.0, dims).unwrap();
+        let b = OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, dims).unwrap();
+        let config = LeeEncoderConfig::new(dims, 0.25).unwrap();
         let size = dims.0 * dims.1;
 
         let bind = avg_optical_bind(&gpu, &a, &b, warmups, runs).await;

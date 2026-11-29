@@ -404,62 +404,72 @@ let cleaned = resonator.cleanup(&noisy, 10); // 10 iterations
 
 ### Rust: Optical Field Operations (Lee Hologram Encoding)
 
+Optical fields are checked `f32` rotor fields: a unit direction plus a separate nonnegative envelope. Every shape-bearing constructor and operation returns `Result`, so geometry is validated before indexing.
+
 ```rust
 use amari_holographic::optical::{
-    OpticalRotorField, GeometricLeeEncoder, LeeEncoderConfig,
-    OpticalFieldAlgebra, OpticalCodebook, TropicalOpticalAlgebra,
+    OpticalRotorField, GeometricLeeEncoder, OpticalFieldAlgebra,
+    OpticalCodebook, CodebookConfig, SymbolId, TropicalOpticalAlgebra,
 };
 
-// Create optical rotor fields (phase + amplitude on a 2D grid)
-let field_a = OpticalRotorField::random((256, 256), 42);
-let field_b = OpticalRotorField::random((256, 256), 123);
-let uniform = OpticalRotorField::uniform(0.0, 0.5, (256, 256));
+// Create optical rotor fields (checked shape, phase + nonnegative amplitude).
+let field_a = OpticalRotorField::random((256, 256), 42)?;
+let field_b = OpticalRotorField::random((256, 256), 123)?;
+let uniform = OpticalRotorField::uniform(0.0, 0.5, (256, 256))?;
 
 println!("Field dimensions: {:?}", field_a.dimensions());
 println!("Total energy: {:.4}", field_a.total_energy());
 
-// Lee hologram encoding for DMD display
-let config = LeeEncoderConfig::new((256, 256), 0.25); // carrier frequency = 0.25
-let encoder = GeometricLeeEncoder::new(config);
-let hologram = encoder.encode(&uniform);
+// Lee hologram encoding: normalized amplitude in [0, 1] -> duty asin(A)/π.
+let encoder = GeometricLeeEncoder::with_frequency((256, 256), 0.25)?;
+let hologram = encoder.encode_amplitude(&uniform)?;
 
 println!("Hologram fill factor: {:.4}", hologram.fill_factor());
 
-// Get binary data for hardware interface (bit-packed)
+// One signed order, relative to incident intensity; not a measured bin power.
+println!("Ideal order power: {:.6}",
+    encoder.ideal_order_power_amplitude(&uniform)?);
+
+// Independent duty widths use a separate, versioned mask namespace.
+let widths = vec![0.5_f32; 256 * 256];
+let duty_mask = encoder.encode_duty(&uniform, &widths)?;
+
+// Bit-packed bytes for a hardware interface; padding bits are validated.
 let binary_data = hologram.as_bytes();
 println!("Packed binary size: {} bytes", binary_data.len());
 
-// VSA operations on optical fields
-let algebra = OpticalFieldAlgebra::new((256, 256));
+// VSA operations on optical fields (receiver shape is checked).
+let algebra = OpticalFieldAlgebra::new((256, 256))?;
 
-// Bind two fields (rotor multiplication = phase addition)
-let bound = algebra.bind(&field_a, &field_b);
+// Bind two fields (rotor multiplication = phase addition).
+let bound = algebra.bind(&field_a, &field_b)?;
 
-// Compute similarity between fields
-let similarity = algebra.similarity(&field_a, &field_a); // Self-similarity ≈ 1.0
+// Similarity: exactly 1 for identical nonzero fields, finite in [-1, 1].
+let similarity = algebra.similarity(&field_a, &field_a)?;
 println!("Self-similarity: {:.4}", similarity);
 
-// Unbind to retrieve original field
-let retrieved = algebra.unbind(&field_a, &bound);
-let retrieval_sim = algebra.similarity(&retrieved, &field_b);
+// Recovery uses the certified reciprocal, not mere conjugation.
+let retrieved = algebra.unbind(&field_a, &bound)?;
+let retrieval_sim = algebra.similarity(&retrieved, &field_b)?;
 println!("Retrieval similarity: {:.4}", retrieval_sim);
 
-// Seed-based symbol codebook for reproducible VSA
-let mut codebook = OpticalCodebook::new((64, 64), 42);
-codebook.register("AGENT");
-codebook.register("ACTION");
-codebook.register("TARGET");
+// Seed-based symbol codebook for reproducible VSA.
+let mut codebook = OpticalCodebook::new(CodebookConfig::new((64, 64), 42)?)?;
+codebook.register(SymbolId::new("AGENT"));
+codebook.register(SymbolId::new("ACTION"));
+codebook.register(SymbolId::new("TARGET"));
 
-let agent_field = codebook.get("AGENT");
-let action_field = codebook.get("ACTION");
-println!("Registered symbols: {:?}", codebook.symbols());
+let agent_field = codebook.get(&SymbolId::new("AGENT"));
+println!("Registered symbols: {:?}", codebook.symbols().collect::<Vec<_>>());
 
-// Tropical operations for attractor dynamics
-let tropical = TropicalOpticalAlgebra::new((64, 64));
-let tropical_sum = tropical.tropical_add(&field_a, &field_b); // Pointwise min phase
-let phase_distance = tropical.phase_distance(&field_a, &field_b);
+// Tropical selectors stay checked until H5 replaces them.
+let tropical = TropicalOpticalAlgebra::new((64, 64))?;
+let tropical_sum = tropical.tropical_add(&field_a, &field_b)?;
+let phase_distance = tropical.phase_distance(&field_a, &field_b)?;
 println!("Phase distance: {:.4}", phase_distance);
 ```
+
+A binary mask is not a complex field. Amplitude mode encodes the narrow arc `D = asin(A)/π`; duty mode takes independent widths (0 all off, 1 all on). The positive order of one period is `A·exp(iφ)/π`, so the reported ideal power `sin²(πD)/π²` (or `A²/π²`) is a pixel mean under unit incident intensity, not a measured Fourier-bin power or a promise of recoverability. Sampling can still mix orders: for baseband half-width `W` avoid DC/Nyquist only with `W < min(f, 0.5 - f)`. Use `conjugate` for an adjoint and `checked_inverse`/`unbind` for recovery with zero or unrepresentable keys handled. Name new masks `lee-amplitude-v1`/`lee-duty-v1`, replay original phase, envelope or width, shape and carrier, and quarantine anything whose operands are unavailable instead of reinterpreting it. See the `amari-holographic` README for the full checked surface and migration notes.
 
 ### Rust: Functional Analysis (Hilbert Spaces & Spectral Theory)
 

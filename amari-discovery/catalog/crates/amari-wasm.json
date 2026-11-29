@@ -15911,16 +15911,35 @@
       ]
     },
     {
-      "path": "amari_wasm::optical::WasmBinaryHologram::get",
+      "path": "amari_wasm::optical::WasmBinaryHologram::from_packed",
       "kind": "method",
-      "signature": "pub fn get (& self , x : usize , y : usize) -> bool",
+      "signature": "pub fn from_packed (data : Vec < u8 > , width : f64 , height : f64 ,) -> Result < WasmBinaryHologram , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn get (& self , x : usize , y : usize) -> bool",
+          "signature": "pub fn from_packed (data : Vec < u8 > , width : f64 , height : f64 ,) -> Result < WasmBinaryHologram , JsValue >",
+          "source_path": "amari-wasm/src/optical.rs",
+          "source_module": "amari_wasm::optical",
+          "is_reexport": false,
+          "declaration_module": "amari_wasm::optical",
+          "declaration_ident": "WasmBinaryHologram::from_packed"
+        }
+      ]
+    },
+    {
+      "path": "amari_wasm::optical::WasmBinaryHologram::get",
+      "kind": "method",
+      "signature": "pub fn get (& self , x : f64 , y : f64) -> Result < bool , JsValue >",
+      "source_path": "amari-wasm/src/optical.rs",
+      "is_reexport": false,
+      "source_module": "amari_wasm::optical",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn get (& self , x : f64 , y : f64) -> Result < bool , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -15932,14 +15951,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::hamming_distance",
       "kind": "method",
-      "signature": "pub fn hamming_distance (& self , other : & WasmBinaryHologram) -> usize",
+      "signature": "pub fn hamming_distance (& self , other : & WasmBinaryHologram) -> Result < usize , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn hamming_distance (& self , other : & WasmBinaryHologram) -> usize",
+          "signature": "pub fn hamming_distance (& self , other : & WasmBinaryHologram) -> Result < usize , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16008,14 +16027,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::new",
       "kind": "method",
-      "signature": "pub fn new (pattern : & [u8] , width : usize , height : usize) -> Result < WasmBinaryHologram , JsValue >",
+      "signature": "pub fn new (pattern : & [u8] , width : f64 , height : f64) -> Result < WasmBinaryHologram , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn new (pattern : & [u8] , width : usize , height : usize) -> Result < WasmBinaryHologram , JsValue >",
+          "signature": "pub fn new (pattern : & [u8] , width : f64 , height : f64) -> Result < WasmBinaryHologram , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16027,14 +16046,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::normalized_hamming_distance",
       "kind": "method",
-      "signature": "pub fn normalized_hamming_distance (& self , other : & WasmBinaryHologram) -> f32",
+      "signature": "pub fn normalized_hamming_distance (& self , other : & WasmBinaryHologram) -> Result < f32 , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn normalized_hamming_distance (& self , other : & WasmBinaryHologram) -> f32",
+          "signature": "pub fn normalized_hamming_distance (& self , other : & WasmBinaryHologram) -> Result < f32 , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16046,14 +16065,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::ones",
       "kind": "method",
-      "signature": "pub fn ones (width : usize , height : usize) -> WasmBinaryHologram",
+      "signature": "pub fn ones (width : f64 , height : f64) -> Result < WasmBinaryHologram , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn ones (width : usize , height : usize) -> WasmBinaryHologram",
+          "signature": "pub fn ones (width : f64 , height : f64) -> Result < WasmBinaryHologram , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16084,14 +16103,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::set",
       "kind": "method",
-      "signature": "pub fn set (& mut self , x : usize , y : usize , value : bool)",
+      "signature": "pub fn set (& mut self , x : f64 , y : f64 , value : bool) -> Result < () , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn set (& mut self , x : usize , y : usize , value : bool)",
+          "signature": "pub fn set (& mut self , x : f64 , y : f64 , value : bool) -> Result < () , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16122,14 +16141,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::toggle",
       "kind": "method",
-      "signature": "pub fn toggle (& mut self , x : usize , y : usize)",
+      "signature": "pub fn toggle (& mut self , x : f64 , y : f64) -> Result < () , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn toggle (& mut self , x : usize , y : usize)",
+          "signature": "pub fn toggle (& mut self , x : f64 , y : f64) -> Result < () , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16160,14 +16179,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::xor",
       "kind": "method",
-      "signature": "pub fn xor (& self , other : & WasmBinaryHologram) -> WasmBinaryHologram",
+      "signature": "pub fn xor (& self , other : & WasmBinaryHologram) -> Result < WasmBinaryHologram , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn xor (& self , other : & WasmBinaryHologram) -> WasmBinaryHologram",
+          "signature": "pub fn xor (& self , other : & WasmBinaryHologram) -> Result < WasmBinaryHologram , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16179,14 +16198,14 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::zeros",
       "kind": "method",
-      "signature": "pub fn zeros (width : usize , height : usize) -> WasmBinaryHologram",
+      "signature": "pub fn zeros (width : f64 , height : f64) -> Result < WasmBinaryHologram , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn zeros (width : usize , height : usize) -> WasmBinaryHologram",
+          "signature": "pub fn zeros (width : f64 , height : f64) -> Result < WasmBinaryHologram , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16261,21 +16280,40 @@
       ]
     },
     {
-      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::encode",
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::encode_amplitude",
       "kind": "method",
-      "signature": "pub fn encode (& self , field : & WasmOpticalRotorField) -> WasmBinaryHologram",
+      "signature": "pub fn encode_amplitude (& self , field : & WasmOpticalRotorField ,) -> Result < WasmBinaryHologram , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn encode (& self , field : & WasmOpticalRotorField) -> WasmBinaryHologram",
+          "signature": "pub fn encode_amplitude (& self , field : & WasmOpticalRotorField ,) -> Result < WasmBinaryHologram , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
           "declaration_module": "amari_wasm::optical",
-          "declaration_ident": "WasmGeometricLeeEncoder::encode"
+          "declaration_ident": "WasmGeometricLeeEncoder::encode_amplitude"
+        }
+      ]
+    },
+    {
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::encode_duty",
+      "kind": "method",
+      "signature": "pub fn encode_duty (& self , phase : & WasmOpticalRotorField , duty : & [f32] ,) -> Result < WasmBinaryHologram , JsValue >",
+      "source_path": "amari-wasm/src/optical.rs",
+      "is_reexport": false,
+      "source_module": "amari_wasm::optical",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn encode_duty (& self , phase : & WasmOpticalRotorField , duty : & [f32] ,) -> Result < WasmBinaryHologram , JsValue >",
+          "source_path": "amari-wasm/src/optical.rs",
+          "source_module": "amari_wasm::optical",
+          "is_reexport": false,
+          "declaration_module": "amari_wasm::optical",
+          "declaration_ident": "WasmGeometricLeeEncoder::encode_duty"
         }
       ]
     },
@@ -16299,16 +16337,54 @@
       ]
     },
     {
-      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::modulate",
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::ideal_order_power_amplitude",
       "kind": "method",
-      "signature": "pub fn modulate (& self , field : & WasmOpticalRotorField) -> WasmOpticalRotorField",
+      "signature": "pub fn ideal_order_power_amplitude (& self , field : & WasmOpticalRotorField ,) -> Result < f64 , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn modulate (& self , field : & WasmOpticalRotorField) -> WasmOpticalRotorField",
+          "signature": "pub fn ideal_order_power_amplitude (& self , field : & WasmOpticalRotorField ,) -> Result < f64 , JsValue >",
+          "source_path": "amari-wasm/src/optical.rs",
+          "source_module": "amari_wasm::optical",
+          "is_reexport": false,
+          "declaration_module": "amari_wasm::optical",
+          "declaration_ident": "WasmGeometricLeeEncoder::ideal_order_power_amplitude"
+        }
+      ]
+    },
+    {
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::ideal_order_power_duty",
+      "kind": "method",
+      "signature": "pub fn ideal_order_power_duty (& self , duty : & [f32]) -> Result < f64 , JsValue >",
+      "source_path": "amari-wasm/src/optical.rs",
+      "is_reexport": false,
+      "source_module": "amari_wasm::optical",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn ideal_order_power_duty (& self , duty : & [f32]) -> Result < f64 , JsValue >",
+          "source_path": "amari-wasm/src/optical.rs",
+          "source_module": "amari_wasm::optical",
+          "is_reexport": false,
+          "declaration_module": "amari_wasm::optical",
+          "declaration_ident": "WasmGeometricLeeEncoder::ideal_order_power_duty"
+        }
+      ]
+    },
+    {
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::modulate",
+      "kind": "method",
+      "signature": "pub fn modulate (& self , field : & WasmOpticalRotorField ,) -> Result < WasmOpticalRotorField , JsValue >",
+      "source_path": "amari-wasm/src/optical.rs",
+      "is_reexport": false,
+      "source_module": "amari_wasm::optical",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn modulate (& self , field : & WasmOpticalRotorField ,) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16320,38 +16396,19 @@
     {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder::new",
       "kind": "method",
-      "signature": "pub fn new (width : usize , height : usize , carrier_frequency : f32 , carrier_angle : f32 ,) -> WasmGeometricLeeEncoder",
+      "signature": "pub fn new (width : f64 , height : f64 , carrier_frequency : f32 , carrier_angle : f32 ,) -> Result < WasmGeometricLeeEncoder , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn new (width : usize , height : usize , carrier_frequency : f32 , carrier_angle : f32 ,) -> WasmGeometricLeeEncoder",
+          "signature": "pub fn new (width : f64 , height : f64 , carrier_frequency : f32 , carrier_angle : f32 ,) -> Result < WasmGeometricLeeEncoder , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
           "declaration_module": "amari_wasm::optical",
           "declaration_ident": "WasmGeometricLeeEncoder::new"
-        }
-      ]
-    },
-    {
-      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::theoretical_efficiency",
-      "kind": "method",
-      "signature": "pub fn theoretical_efficiency (& self , field : & WasmOpticalRotorField) -> f32",
-      "source_path": "amari-wasm/src/optical.rs",
-      "is_reexport": false,
-      "source_module": "amari_wasm::optical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn theoretical_efficiency (& self , field : & WasmOpticalRotorField) -> f32",
-          "source_path": "amari-wasm/src/optical.rs",
-          "source_module": "amari_wasm::optical",
-          "is_reexport": false,
-          "declaration_module": "amari_wasm::optical",
-          "declaration_ident": "WasmGeometricLeeEncoder::theoretical_efficiency"
         }
       ]
     },
@@ -16377,14 +16434,14 @@
     {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder::with_frequency",
       "kind": "method",
-      "signature": "pub fn with_frequency (width : usize , height : usize , carrier_frequency : f32 ,) -> WasmGeometricLeeEncoder",
+      "signature": "pub fn with_frequency (width : f64 , height : f64 , carrier_frequency : f32 ,) -> Result < WasmGeometricLeeEncoder , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn with_frequency (width : usize , height : usize , carrier_frequency : f32 ,) -> WasmGeometricLeeEncoder",
+          "signature": "pub fn with_frequency (width : f64 , height : f64 , carrier_frequency : f32 ,) -> Result < WasmGeometricLeeEncoder , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16556,14 +16613,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalCodebook::new",
       "kind": "method",
-      "signature": "pub fn new (width : usize , height : usize , base_seed : u64) -> WasmOpticalCodebook",
+      "signature": "pub fn new (width : f64 , height : f64 , base_seed : u64) -> Result < WasmOpticalCodebook , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn new (width : usize , height : usize , base_seed : u64) -> WasmOpticalCodebook",
+          "signature": "pub fn new (width : f64 , height : f64 , base_seed : u64) -> Result < WasmOpticalCodebook , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16697,14 +16754,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::add_phase",
       "kind": "method",
-      "signature": "pub fn add_phase (& self , field : & WasmOpticalRotorField , phase : f32) -> WasmOpticalRotorField",
+      "signature": "pub fn add_phase (& self , field : & WasmOpticalRotorField , phase : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn add_phase (& self , field : & WasmOpticalRotorField , phase : f32) -> WasmOpticalRotorField",
+          "signature": "pub fn add_phase (& self , field : & WasmOpticalRotorField , phase : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16771,6 +16828,44 @@
       ]
     },
     {
+      "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::checked_inverse",
+      "kind": "method",
+      "signature": "pub fn checked_inverse (& self , field : & WasmOpticalRotorField ,) -> Result < WasmOpticalRotorField , JsValue >",
+      "source_path": "amari-wasm/src/optical.rs",
+      "is_reexport": false,
+      "source_module": "amari_wasm::optical",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn checked_inverse (& self , field : & WasmOpticalRotorField ,) -> Result < WasmOpticalRotorField , JsValue >",
+          "source_path": "amari-wasm/src/optical.rs",
+          "source_module": "amari_wasm::optical",
+          "is_reexport": false,
+          "declaration_module": "amari_wasm::optical",
+          "declaration_ident": "WasmOpticalFieldAlgebra::checked_inverse"
+        }
+      ]
+    },
+    {
+      "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::conjugate",
+      "kind": "method",
+      "signature": "pub fn conjugate (& self , field : & WasmOpticalRotorField ,) -> Result < WasmOpticalRotorField , JsValue >",
+      "source_path": "amari-wasm/src/optical.rs",
+      "is_reexport": false,
+      "source_module": "amari_wasm::optical",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn conjugate (& self , field : & WasmOpticalRotorField ,) -> Result < WasmOpticalRotorField , JsValue >",
+          "source_path": "amari-wasm/src/optical.rs",
+          "source_module": "amari_wasm::optical",
+          "is_reexport": false,
+          "declaration_module": "amari_wasm::optical",
+          "declaration_ident": "WasmOpticalFieldAlgebra::conjugate"
+        }
+      ]
+    },
+    {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::height",
       "kind": "method",
       "signature": "pub fn height (& self) -> usize",
@@ -16809,35 +16904,16 @@
       ]
     },
     {
-      "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::inverse",
-      "kind": "method",
-      "signature": "pub fn inverse (& self , field : & WasmOpticalRotorField) -> WasmOpticalRotorField",
-      "source_path": "amari-wasm/src/optical.rs",
-      "is_reexport": false,
-      "source_module": "amari_wasm::optical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn inverse (& self , field : & WasmOpticalRotorField) -> WasmOpticalRotorField",
-          "source_path": "amari-wasm/src/optical.rs",
-          "source_module": "amari_wasm::optical",
-          "is_reexport": false,
-          "declaration_module": "amari_wasm::optical",
-          "declaration_ident": "WasmOpticalFieldAlgebra::inverse"
-        }
-      ]
-    },
-    {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::mean_phase",
       "kind": "method",
-      "signature": "pub fn mean_phase (& self , field : & WasmOpticalRotorField) -> f32",
+      "signature": "pub fn mean_phase (& self , field : & WasmOpticalRotorField) -> Result < f32 , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn mean_phase (& self , field : & WasmOpticalRotorField) -> f32",
+          "signature": "pub fn mean_phase (& self , field : & WasmOpticalRotorField) -> Result < f32 , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16849,14 +16925,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::new",
       "kind": "method",
-      "signature": "pub fn new (width : usize , height : usize) -> WasmOpticalFieldAlgebra",
+      "signature": "pub fn new (width : f64 , height : f64) -> Result < WasmOpticalFieldAlgebra , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn new (width : usize , height : usize) -> WasmOpticalFieldAlgebra",
+          "signature": "pub fn new (width : f64 , height : f64) -> Result < WasmOpticalFieldAlgebra , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16868,14 +16944,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::phase_variance",
       "kind": "method",
-      "signature": "pub fn phase_variance (& self , field : & WasmOpticalRotorField) -> f32",
+      "signature": "pub fn phase_variance (& self , field : & WasmOpticalRotorField) -> Result < f32 , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn phase_variance (& self , field : & WasmOpticalRotorField) -> f32",
+          "signature": "pub fn phase_variance (& self , field : & WasmOpticalRotorField) -> Result < f32 , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -16906,14 +16982,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::scale",
       "kind": "method",
-      "signature": "pub fn scale (& self , field : & WasmOpticalRotorField , factor : f32) -> WasmOpticalRotorField",
+      "signature": "pub fn scale (& self , field : & WasmOpticalRotorField , factor : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn scale (& self , field : & WasmOpticalRotorField , factor : f32) -> WasmOpticalRotorField",
+          "signature": "pub fn scale (& self , field : & WasmOpticalRotorField , factor : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17009,14 +17085,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::amplitude_at",
       "kind": "method",
-      "signature": "pub fn amplitude_at (& self , x : usize , y : usize) -> f32",
+      "signature": "pub fn amplitude_at (& self , x : f64 , y : f64) -> Result < f32 , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn amplitude_at (& self , x : usize , y : usize) -> f32",
+          "signature": "pub fn amplitude_at (& self , x : f64 , y : f64) -> Result < f32 , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17047,14 +17123,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::from_phase",
       "kind": "method",
-      "signature": "pub fn from_phase (phase : & [f32] , width : usize , height : usize ,) -> Result < WasmOpticalRotorField , JsValue >",
+      "signature": "pub fn from_phase (phase : & [f32] , width : f64 , height : f64 ,) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn from_phase (phase : & [f32] , width : usize , height : usize ,) -> Result < WasmOpticalRotorField , JsValue >",
+          "signature": "pub fn from_phase (phase : & [f32] , width : f64 , height : f64 ,) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17142,14 +17218,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::identity",
       "kind": "method",
-      "signature": "pub fn identity (width : usize , height : usize) -> WasmOpticalRotorField",
+      "signature": "pub fn identity (width : f64 , height : f64) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn identity (width : usize , height : usize) -> WasmOpticalRotorField",
+          "signature": "pub fn identity (width : f64 , height : f64) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17180,14 +17256,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::new",
       "kind": "method",
-      "signature": "pub fn new (phase : & [f32] , amplitude : & [f32] , width : usize , height : usize ,) -> Result < WasmOpticalRotorField , JsValue >",
+      "signature": "pub fn new (phase : & [f32] , amplitude : & [f32] , width : f64 , height : f64 ,) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn new (phase : & [f32] , amplitude : & [f32] , width : usize , height : usize ,) -> Result < WasmOpticalRotorField , JsValue >",
+          "signature": "pub fn new (phase : & [f32] , amplitude : & [f32] , width : f64 , height : f64 ,) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17199,14 +17275,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::normalized",
       "kind": "method",
-      "signature": "pub fn normalized (& self) -> WasmOpticalRotorField",
+      "signature": "pub fn normalized (& self) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn normalized (& self) -> WasmOpticalRotorField",
+          "signature": "pub fn normalized (& self) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17218,14 +17294,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::phase_at",
       "kind": "method",
-      "signature": "pub fn phase_at (& self , x : usize , y : usize) -> f32",
+      "signature": "pub fn phase_at (& self , x : f64 , y : f64) -> Result < f32 , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn phase_at (& self , x : usize , y : usize) -> f32",
+          "signature": "pub fn phase_at (& self , x : f64 , y : f64) -> Result < f32 , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17237,14 +17313,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::random",
       "kind": "method",
-      "signature": "pub fn random (width : usize , height : usize , seed : u64) -> WasmOpticalRotorField",
+      "signature": "pub fn random (width : f64 , height : f64 , seed : u64) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn random (width : usize , height : usize , seed : u64) -> WasmOpticalRotorField",
+          "signature": "pub fn random (width : f64 , height : f64 , seed : u64) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17254,16 +17330,35 @@
       ]
     },
     {
-      "path": "amari_wasm::optical::WasmOpticalRotorField::total_energy",
+      "path": "amari_wasm::optical::WasmOpticalRotorField::set_pixel",
       "kind": "method",
-      "signature": "pub fn total_energy (& self) -> f32",
+      "signature": "pub fn set_pixel (& mut self , x : f64 , y : f64 , phase : f32 , amplitude : f32) -> Result < () , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn total_energy (& self) -> f32",
+          "signature": "pub fn set_pixel (& mut self , x : f64 , y : f64 , phase : f32 , amplitude : f32) -> Result < () , JsValue >",
+          "source_path": "amari-wasm/src/optical.rs",
+          "source_module": "amari_wasm::optical",
+          "is_reexport": false,
+          "declaration_module": "amari_wasm::optical",
+          "declaration_ident": "WasmOpticalRotorField::set_pixel"
+        }
+      ]
+    },
+    {
+      "path": "amari_wasm::optical::WasmOpticalRotorField::total_energy",
+      "kind": "method",
+      "signature": "pub fn total_energy (& self) -> f64",
+      "source_path": "amari-wasm/src/optical.rs",
+      "is_reexport": false,
+      "source_module": "amari_wasm::optical",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn total_energy (& self) -> f64",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17275,14 +17370,14 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::uniform",
       "kind": "method",
-      "signature": "pub fn uniform (phase : f32 , amplitude : f32 , width : usize , height : usize ,) -> WasmOpticalRotorField",
+      "signature": "pub fn uniform (phase : f32 , amplitude : f32 , width : f64 , height : f64 ,) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn uniform (phase : f32 , amplitude : f32 , width : usize , height : usize ,) -> WasmOpticalRotorField",
+          "signature": "pub fn uniform (phase : f32 , amplitude : f32 , width : f64 , height : f64 ,) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17340,14 +17435,14 @@
     {
       "path": "amari_wasm::optical::WasmTropicalOpticalAlgebra::attractor_converge",
       "kind": "method",
-      "signature": "pub fn attractor_converge (& self , initial : & WasmOpticalRotorField , attractors : Vec < WasmOpticalRotorField > , max_iterations : usize , tolerance : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
+      "signature": "pub fn attractor_converge (& self , initial : & WasmOpticalRotorField , attractors : Vec < WasmOpticalRotorField > , max_iterations : f64 , tolerance : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn attractor_converge (& self , initial : & WasmOpticalRotorField , attractors : Vec < WasmOpticalRotorField > , max_iterations : usize , tolerance : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
+          "signature": "pub fn attractor_converge (& self , initial : & WasmOpticalRotorField , attractors : Vec < WasmOpticalRotorField > , max_iterations : f64 , tolerance : f32 ,) -> Result < WasmOpticalRotorField , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -17378,14 +17473,14 @@
     {
       "path": "amari_wasm::optical::WasmTropicalOpticalAlgebra::new",
       "kind": "method",
-      "signature": "pub fn new (width : usize , height : usize) -> WasmTropicalOpticalAlgebra",
+      "signature": "pub fn new (width : f64 , height : f64) -> Result < WasmTropicalOpticalAlgebra , JsValue >",
       "source_path": "amari-wasm/src/optical.rs",
       "is_reexport": false,
       "source_module": "amari_wasm::optical",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn new (width : usize , height : usize) -> WasmTropicalOpticalAlgebra",
+          "signature": "pub fn new (width : f64 , height : f64) -> Result < WasmTropicalOpticalAlgebra , JsValue >",
           "source_path": "amari-wasm/src/optical.rs",
           "source_module": "amari_wasm::optical",
           "is_reexport": false,
@@ -31498,7 +31593,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 7,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -31506,7 +31601,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::as_bytes",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 10,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31514,7 +31609,15 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::fill_factor",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_wasm::optical::WasmBinaryHologram::from_packed",
+      "source_path": "amari-wasm/src/optical.rs",
+      "source_ordinal": 1,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31522,7 +31625,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::get",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 6,
+      "source_ordinal": 7,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31530,7 +31633,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::hamming_distance",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31538,7 +31641,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::height",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 4,
+      "source_ordinal": 5,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31546,7 +31649,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::inverted",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 15,
+      "source_ordinal": 16,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31554,7 +31657,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::length",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 5,
+      "source_ordinal": 6,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31570,7 +31673,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::normalized_hamming_distance",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 14,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31578,7 +31681,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::ones",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 3,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31586,7 +31689,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::popcount",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31594,7 +31697,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::set",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 8,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31602,7 +31705,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::to_bools",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 17,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31610,7 +31713,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::toggle",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 9,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31618,7 +31721,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::width",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31626,7 +31729,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::xor",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31634,7 +31737,7 @@
     {
       "path": "amari_wasm::optical::WasmBinaryHologram::zeros",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 1,
+      "source_ordinal": 2,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31642,7 +31745,7 @@
     {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 4,
+      "source_ordinal": 9,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -31650,7 +31753,7 @@
     {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder::carrier_angle",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 6,
+      "source_ordinal": 8,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31658,13 +31761,13 @@
     {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder::carrier_frequency",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 5,
+      "source_ordinal": 7,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::encode",
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::encode_amplitude",
       "source_path": "amari-wasm/src/optical.rs",
       "source_ordinal": 2,
       "gate": "always",
@@ -31672,9 +31775,33 @@
       "surface_kind": "inherent_method"
     },
     {
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::encode_duty",
+      "source_path": "amari-wasm/src/optical.rs",
+      "source_ordinal": 3,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder::height",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 10,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::ideal_order_power_amplitude",
+      "source_path": "amari-wasm/src/optical.rs",
+      "source_ordinal": 4,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::ideal_order_power_duty",
+      "source_path": "amari-wasm/src/optical.rs",
+      "source_ordinal": 5,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31682,7 +31809,7 @@
     {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder::modulate",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 6,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31696,17 +31823,9 @@
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_wasm::optical::WasmGeometricLeeEncoder::theoretical_efficiency",
-      "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 4,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
       "path": "amari_wasm::optical::WasmGeometricLeeEncoder::width",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 9,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31722,7 +31841,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalCodebook",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -31834,7 +31953,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 6,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -31842,7 +31961,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::add_phase",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31872,6 +31991,22 @@
       "surface_kind": "inherent_method"
     },
     {
+      "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::checked_inverse",
+      "source_path": "amari-wasm/src/optical.rs",
+      "source_ordinal": 10,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::conjugate",
+      "source_path": "amari-wasm/src/optical.rs",
+      "source_ordinal": 9,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::height",
       "source_path": "amari-wasm/src/optical.rs",
       "source_ordinal": 2,
@@ -31888,17 +32023,9 @@
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::inverse",
-      "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 9,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::mean_phase",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 14,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31914,7 +32041,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::phase_variance",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31930,7 +32057,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::scale",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31946,7 +32073,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalFieldAlgebra::unbind",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31962,7 +32089,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 5,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -31978,7 +32105,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::clone_field",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 15,
+      "source_ordinal": 16,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -31994,7 +32121,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::get_amplitudes",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -32002,7 +32129,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::get_bivectors",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -32010,7 +32137,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::get_scalars",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -32050,7 +32177,7 @@
     {
       "path": "amari_wasm::optical::WasmOpticalRotorField::normalized",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -32072,9 +32199,17 @@
       "surface_kind": "inherent_method"
     },
     {
+      "path": "amari_wasm::optical::WasmOpticalRotorField::set_pixel",
+      "source_path": "amari-wasm/src/optical.rs",
+      "source_ordinal": 10,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
       "path": "amari_wasm::optical::WasmOpticalRotorField::total_energy",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 14,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -32098,7 +32233,7 @@
     {
       "path": "amari_wasm::optical::WasmTropicalOpticalAlgebra",
       "source_path": "amari-wasm/src/optical.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 15,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"

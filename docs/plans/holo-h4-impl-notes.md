@@ -351,3 +351,5 @@ error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
 ```
 
 GREEN: full all-features H4 binary 22/22, exit 0.
+
+U6 GREEN: fresh web target (`wasm-pack build --dev --target web` in amari-wasm); `node scripts/test-h4-wasm.mjs "$pkg"` verified five packed masks and typed errors. The TS example compiled with TypeScript 5.9.3. `cargo test -p amari-gpu --features holographic --test h4_optical_parity -- --nocapture` passed 1/1 under the certified Vulkan environment: llvmpipe LLVM 21.1.8, 10×128 CPU bytes and 10×512 actual WGSL mask bytes checked. Signed bind and extreme cosine controls ran on both paths. The new discovery test passed 1/1; shard verification selected all 78 unique discovery binaries. Regenerated WASM then structural catalogs; only amari-gpu, amari-holographic, amari-wasm, generated-wasm and the manifest changed. No optical code path required migration in fusion. Legacy selector names and seed derivation remain until H5.
