@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const dir=resolve(process.argv[2]);
-const {default:init,WasmOpticalRotorField:F,WasmGeometricLeeEncoder:L,WasmOpticalFieldAlgebra:G,WasmBinaryHologram:H}=await import(pathToFileURL(`${dir}/amari_wasm.js`));
+const {default:init,WasmOpticalRotorField:F,WasmGeometricLeeEncoder:L,WasmOpticalFieldAlgebra:G,WasmBinaryHologram:H,WasmTropicalOpticalAlgebra:T}=await import(pathToFileURL(`${dir}/amari_wasm.js`));
 await init({module_or_path:await readFile(`${dir}/amari_wasm_bg.wasm`)});
 const widths=(n,d)=>new Float32Array(n).fill(d);
 const reject=(code,op)=>assert.throws(op,e=>e instanceof Error && !(e instanceof WebAssembly.RuntimeError) && e.code===code);
@@ -34,4 +34,10 @@ reject('LengthMismatch',()=>g.bundle([F.identity(2,2)],new Float32Array()));reje
 reject('ShapeMismatch',()=>mask.hammingDistance(H.ones(1,4)));reject('InvalidBit',()=>new H(Uint8Array.of(2),1,1));
 reject('SingularEnvelope',()=>g.checkedInverse(F.uniform(.2,0,2,2)));assert.deepEqual(snapshot(),original);
 const key=F.uniform(.2,.5,2,2), val=F.uniform(.4,.8,2,2), bound=g.bind(key,val);assert.ok(Math.abs(g.unbind(key,bound).amplitudeAt(0,0)-.8)<5e-7);assert.equal(g.conjugate(key).amplitudeAt(0,0),.5);
+const selector = new T(2, 2);
+for (const bad of [NaN, Infinity, -Infinity]) {
+  reject('NonFinite', () => selector.attractorConverge(f, [F.identity(2, 2)], 1, bad));
+  reject('NonFinite', () => selector.attractorConverge(f, [], 0, bad));
+  reject('NonFinite', () => selector.softTropicalAdd(f, f, bad));
+}
 console.log('H4 web bindings: 5 independently packed Lee rows, checked geometry/writes, bundle errors and reciprocal passed');

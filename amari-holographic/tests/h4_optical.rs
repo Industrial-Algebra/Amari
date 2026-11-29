@@ -4,6 +4,25 @@ use amari_holographic::optical::{
 };
 
 #[test]
+fn selector_numeric_ingress_is_finite() {
+    let f = F::identity((1, 1)).unwrap();
+    let selector = TropicalOpticalAlgebra::new(f.dimensions()).unwrap();
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(selector.soft_tropical_add(&f, &f, value), Err(E::NonFinite));
+        for (attractors, iterations) in [
+            (std::slice::from_ref(&f), 1),
+            (&[][..], 1),
+            (std::slice::from_ref(&f), 0),
+        ] {
+            assert_eq!(
+                selector.attractor_converge(&f, attractors, iterations, value),
+                Err(E::NonFinite)
+            );
+        }
+    }
+}
+
+#[test]
 fn shape_before_index() {
     let mut f = F::identity((2, 2)).unwrap();
     let mut h = H::zeros((2, 2)).unwrap();

@@ -429,3 +429,49 @@ error: test failed, to rerun pass `-p amari-gpu --test h4_optical_parity`
 ```
 
 GREEN on `ed3ab641` plus P1 fix: same adapter-required command, 1/1, exit 0. Equality compares all three arrays bitwise after receiver/finite checks, and still rejects identical dark fields. Distinct fields run the normalized-direction shader; 4,096-pixel comparison matched the CPU within `5e-7`. The clamp is unchanged.
+
+## Implementation review R1 — P2: finite selector parameters
+
+RED on `e3dedb6a` plus tests. Native `cargo test -p amari-holographic --test h4_optical selector_numeric_ingress_is_finite -- --exact` (1 selected, exit 101):
+```text
+running 1 test
+test selector_numeric_ingress_is_finite ... FAILED
+
+failures:
+
+---- selector_numeric_ingress_is_finite stdout ----
+
+thread 'selector_numeric_ingress_is_finite' (3334956) panicked at amari-holographic/tests/h4_optical.rs:17:13:
+assertion `left == right` failed
+  left: Ok((OpticalRotorField { scalar: [1.0], bivector: [0.0], amplitude: [1.0], dimensions: (1, 1) }, 1))
+ right: Err(NonFinite)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    selector_numeric_ingress_is_finite
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
+```
+Fresh web build (dev, target web, exit 0), `node scripts/test-h4-wasm.mjs "$pkg"` (exit 1):
+```text
+Amari WASM module initialized with complete mathematical computing support
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Missing expected exception.
+    at reject (file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h4-wasm.mjs:10:32)
+    at file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h4-wasm.mjs:39:3 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: undefined,
+  expected: [Function (anonymous)],
+  operator: 'throws',
+  diff: 'simple'
+}
+
+Node.js v24.18.0
+```
