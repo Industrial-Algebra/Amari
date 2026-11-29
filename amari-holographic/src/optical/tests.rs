@@ -217,39 +217,37 @@ fn test_vsa_workflow() {
 }
 
 #[test]
-fn test_tropical_attractor_dynamics() {
-    let tropical = TropicalOpticalAlgebra::new((16, 16)).unwrap();
+fn test_nearest_codeword_selection() {
+    // Migrated from the H4 tropical attractor workflow: selection is now one
+    // exact query-relative scan over the ordered book, with no budget,
+    // tolerance or convergence claim. The match refers to the original book
+    // entry, which the caller borrows directly.
+    let selector = PhaseSelector::new((16, 16)).unwrap();
 
-    // Create attractors at different phase levels
+    // Book entries at different phase levels
     let attractor1 = OpticalRotorField::uniform(0.0, 1.0, (16, 16)).unwrap();
     let attractor2 = OpticalRotorField::uniform(FRAC_PI_4, 1.0, (16, 16)).unwrap();
     let attractor3 = OpticalRotorField::uniform(FRAC_PI_2, 1.0, (16, 16)).unwrap();
 
-    let attractors = vec![attractor1.clone(), attractor2, attractor3];
+    let attractors = vec![attractor1.clone(), attractor2, attractor3.clone()];
 
-    // Random initial state
-    let initial = OpticalRotorField::random((16, 16), 42).unwrap();
+    // An initial state near the zero-phase entry selects that entry with the
+    // exact mean angular distance in radians per pixel.
+    let initial = OpticalRotorField::uniform(0.1, 1.0, (16, 16)).unwrap();
+    let matched = selector.nearest_codeword(&initial, &attractors).unwrap();
 
-    // Should converge to smallest-phase attractor (attractor1)
-    let (final_state, iterations) = tropical
-        .attractor_converge(&initial, &attractors, 100, 1e-6)
-        .unwrap();
+    assert_eq!(matched.index, 0);
+    assert_approx_eq!(matched.mean_distance, 0.1);
+    assert_eq!(&attractors[matched.index], &attractor1);
 
-    assert!(
-        iterations < 10,
-        "Should converge quickly, took {} iterations",
-        iterations
-    );
+    // A query near the π/2 entry selects that entry instead: the winner
+    // tracks the query, not a fixed "smallest phase" entry.
+    let high = OpticalRotorField::uniform(FRAC_PI_2 + 0.05, 1.0, (16, 16)).unwrap();
+    let matched = selector.nearest_codeword(&high, &attractors).unwrap();
 
-    // Final state should be close to attractor1 (phase 0)
-    let dist = tropical
-        .normalized_phase_distance(&final_state, &attractor1)
-        .unwrap();
-    assert!(
-        dist < 0.1,
-        "Should converge to zero-phase attractor, dist = {}",
-        dist
-    );
+    assert_eq!(matched.index, 2);
+    assert_approx_eq!(matched.mean_distance, 0.05);
+    assert_eq!(&attractors[matched.index], &attractor3);
 }
 
 #[test]

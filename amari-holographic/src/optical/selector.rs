@@ -1,14 +1,55 @@
 //! Pixelwise selectors on stored phase metadata, including dark pixels.
+//!
+//! Hard selection ranks whole stored pixels by their angular distance to the
+//! identity rotor and copies the winning pixel exactly; soft selection mixes
+//! the actual complex fields with shifted softmin weights; query selection
+//! scores complete fields against a query and reports the position of the
+//! winning book entry. No operation here is an ordered cost or path algebra.
+
 use super::{field_area, OpticalError, OpticalRotorField as Field};
 use core::cmp::Ordering;
 
 /// Select by absolute angular distance to identity; equal scores keep input order.
+///
+/// The selector stores only a validated grid shape; every operand, including
+/// each element of a list, must match both axes of that grid.
+///
+/// # Example
+///
+/// A nearest-codeword scan reports the position of the winner in the
+/// supplied, ordered book. The match is a reference to the original winner:
+/// no field is cloned, synthesized or consumed, so the caller borrows the
+/// winning field straight from its own book.
+///
+/// ```
+/// use amari_holographic::optical::{OpticalRotorField, PhaseSelector};
+///
+/// let selector = PhaseSelector::new((2, 1))?;
+/// let book = [
+///     OpticalRotorField::uniform(0.0, 1.0, (2, 1))?,
+///     OpticalRotorField::uniform(0.5, 1.0, (2, 1))?,
+/// ];
+/// let query = OpticalRotorField::uniform(0.4, 1.0, (2, 1))?;
+///
+/// let matched = selector.nearest_codeword(&query, &book)?;
+///
+/// // `index` refers to the original winner in the supplied book, so the
+/// // selected field is borrowed, not rebuilt.
+/// let winner = &book[matched.index];
+/// assert!(std::ptr::eq(winner, &book[1]));
+/// assert!((matched.mean_distance - 0.1).abs() <= 5e-7);
+/// # Ok::<(), amari_holographic::optical::OpticalError>(())
+/// ```
 #[derive(Clone, Debug)]
 pub struct PhaseSelector {
     dimensions: (usize, usize),
 }
 
 /// Nearest complete book entry, with angular distance in radians per pixel.
+///
+/// `index` is the position in the supplied, ordered book, so the original
+/// winner stays with the caller: borrow it as `&book[matched.index]` rather
+/// than rebuilding a field from the match.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PhaseMatch {
     /// Position in the supplied, ordered book.

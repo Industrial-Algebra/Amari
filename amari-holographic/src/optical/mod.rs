@@ -57,7 +57,6 @@ mod hologram;
 mod lee_encoder;
 mod rotor_field;
 mod selector;
-mod tropical;
 
 #[cfg(test)]
 mod tests;
@@ -68,7 +67,6 @@ pub use hologram::BinaryHologram;
 pub use lee_encoder::{GeometricLeeEncoder, LeeEncoderConfig};
 pub use rotor_field::OpticalRotorField;
 pub use selector::{PhaseMatch, PhaseSelector};
-pub use tropical::TropicalOpticalAlgebra;
 
 /// Admission, geometry and arithmetic failures in optical operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

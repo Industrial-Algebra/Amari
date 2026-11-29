@@ -1,25 +1,19 @@
 use amari_holographic::optical::{
     BinaryHologram as H, CodebookConfig, GeometricLeeEncoder, LeeEncoderConfig, OpticalError as E,
-    OpticalFieldAlgebra, OpticalRotorField as F, TropicalOpticalAlgebra,
+    OpticalFieldAlgebra, OpticalRotorField as F, PhaseSelector,
 };
 
 #[test]
-fn selector_numeric_ingress_is_finite() {
+fn selector_numeric_ingress_is_domain_checked() {
     let f = F::identity((1, 1)).unwrap();
-    let selector = TropicalOpticalAlgebra::new(f.dimensions()).unwrap();
-    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        assert_eq!(selector.soft_tropical_add(&f, &f, value), Err(E::NonFinite));
-        for (attractors, iterations) in [
-            (std::slice::from_ref(&f), 1),
-            (&[][..], 1),
-            (std::slice::from_ref(&f), 0),
-        ] {
-            assert_eq!(
-                selector.attractor_converge(&f, attractors, iterations, value),
-                Err(E::NonFinite)
-            );
-        }
+    let selector = PhaseSelector::new(f.dimensions()).unwrap();
+    // H4 fixture `[NAN, INFINITY, NEG_INFINITY]` was `NonFinite` on the legacy
+    // β surface; the selector domain now refuses NaN and negative β (−∞
+    // included) and admits +∞ as the explicit hard-minimum limit.
+    for value in [f32::NAN, f32::NEG_INFINITY, -1.] {
+        assert_eq!(selector.soft_min_pair(&f, &f, value), Err(E::InvalidBeta));
     }
+    assert_eq!(selector.soft_min_pair(&f, &f, f32::INFINITY).unwrap(), f);
 }
 
 #[test]
@@ -54,7 +48,7 @@ fn shape_before_index() {
         assert_eq!(H::ones(shape).unwrap_err(), err);
         assert_eq!(CodebookConfig::new(shape, 1).unwrap_err(), err);
         assert_eq!(OpticalFieldAlgebra::new(shape).unwrap_err(), err);
-        assert_eq!(TropicalOpticalAlgebra::new(shape).unwrap_err(), err);
+        assert_eq!(PhaseSelector::new(shape).unwrap_err(), err);
         assert_eq!(LeeEncoderConfig::new(shape, 0.1).unwrap_err(), err);
         assert_eq!(
             LeeEncoderConfig::with_angle(shape, 0.1, 0.).unwrap_err(),
@@ -75,13 +69,24 @@ fn shape_before_index() {
 fn receiver_shape_precedes_shortcuts() {
     let f = F::identity((2, 2)).unwrap();
     let alg = OpticalFieldAlgebra::new((1, 4)).unwrap();
-    let t = TropicalOpticalAlgebra::new((1, 4)).unwrap();
+    let s = PhaseSelector::new((1, 4)).unwrap();
     assert_eq!(alg.bind(&f, &f).unwrap_err(), E::ShapeMismatch);
-    assert_eq!(t.tropical_sum([&f]).unwrap_err(), E::ShapeMismatch);
-    assert_eq!(t.attractor_step(&f, &[]).unwrap_err(), E::ShapeMismatch);
+    assert_eq!(s.mean_phase_distance(&f, &f).unwrap_err(), E::ShapeMismatch);
     assert_eq!(
-        t.attractor_converge(&alg.identity(), std::slice::from_ref(&f), 0, 0.)
+        s.min_abs_phase(std::slice::from_ref(&f)).unwrap_err(),
+        E::ShapeMismatch
+    );
+    // The query's shape is validated before the empty-book shortcut, and
+    // every book word is validated before any winner is returned.
+    assert_eq!(s.nearest_codeword(&f, &[]).unwrap_err(), E::ShapeMismatch);
+    assert_eq!(
+        s.nearest_codeword(&alg.identity(), std::slice::from_ref(&f))
             .unwrap_err(),
+        E::ShapeMismatch
+    );
+    // Operand shape also precedes the β domain check.
+    assert_eq!(
+        s.soft_min_pair(&f, &f, f32::NAN).unwrap_err(),
         E::ShapeMismatch
     );
     assert_eq!(
@@ -91,11 +96,24 @@ fn receiver_shape_precedes_shortcuts() {
             .unwrap_err(),
         E::ShapeMismatch
     );
+    // The H4 fixture here was `Unrepresentable` at β=200 on phase 2; the
+    // shifted softmin can no longer underflow, so the smooth result stays
+    // finite and agrees with the hard selection per component.
     let f = F::uniform(2., 1., (1, 4)).unwrap();
-    assert_eq!(
-        t.soft_tropical_add(&f, &f, 200.).unwrap_err(),
-        E::Unrepresentable
+    let hard = s.soft_min_pair(&f, &f, f32::INFINITY).unwrap();
+    assert_eq!(hard, f);
+    let smooth = s.soft_min_pair(&f, &f, 200.).unwrap();
+    close(
+        f64::from(smooth.scalars()[0]),
+        f64::from(hard.scalars()[0]),
+        5e-7,
     );
+    close(
+        f64::from(smooth.bivectors()[0]),
+        f64::from(hard.bivectors()[0]),
+        5e-7,
+    );
+    close(f64::from(smooth.amplitudes()[0]), 1., 5e-7);
 }
 
 #[test]
