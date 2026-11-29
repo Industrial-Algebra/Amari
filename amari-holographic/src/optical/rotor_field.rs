@@ -47,7 +47,7 @@ fn phase_rotor(phase: f32) -> (f32, f32) {
 /// area long ([`OpticalError::LengthMismatch`]); every entry must be finite
 /// ([`OpticalError::NonFinite`]); every envelope must be nonnegative
 /// ([`OpticalError::NegativeAmplitude`]); and every stored rotor must be unit
-/// length up to [`ROTOR_NORM_TOLERANCE`] ([`OpticalError::InvalidRotor`]).
+/// length within an absolute tolerance of `2e-7` ([`OpticalError::InvalidRotor`]).
 /// Pixel coordinates are checked against the receiver shape before flattening
 /// ([`OpticalError::OutOfBounds`]).
 ///

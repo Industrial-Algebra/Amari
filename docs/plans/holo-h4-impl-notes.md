@@ -353,3 +353,50 @@ error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
 GREEN: full all-features H4 binary 22/22, exit 0.
 
 U6 GREEN: fresh web target (`wasm-pack build --dev --target web` in amari-wasm); `node scripts/test-h4-wasm.mjs "$pkg"` verified five packed masks and typed errors. The TS example compiled with TypeScript 5.9.3. `cargo test -p amari-gpu --features holographic --test h4_optical_parity -- --nocapture` passed 1/1 under the certified Vulkan environment: llvmpipe LLVM 21.1.8, 10×128 CPU bytes and 10×512 actual WGSL mask bytes checked. Signed bind and extreme cosine controls ran on both paths. The new discovery test passed 1/1; shard verification selected all 78 unique discovery binaries. Regenerated WASM then structural catalogs; only amari-gpu, amari-holographic, amari-wasm, generated-wasm and the manifest changed. No optical code path required migration in fusion. Legacy selector names and seed derivation remain until H5.
+
+## Combined clean-head verification
+
+Implementation head `1e93c6237fb0d5d34fdc4ec53a16b5ae4820ab7d`. Native target x86_64-unknown-linux-gnu and web target wasm32-unknown-unknown, Rust 1.100.0 and the certified GPU environment above. All six command groups completed (each exit 0). A new doc warning linking to a private norm constant was fixed by printing the literal bound, with no catalog change. The full battery is repeated on the documentation/evidence commit itself; logs for any exact presented SHA are `/tmp/h4-run/final-<full SHA>-*/{sha,commands,results}` + one output per command. Implementation evidence, not independent review.
+
+| Gate | Results |
+|---|---|
+| Holographic | default 230 passed / 14 ignored; all features 243 / 14; release all-feature H4 22/22; H1 5/5 |
+| Downstream | rewrite check and tests 560/560, no ignores or edits; fusion 43 passed / 7 ignored; wasm-lib 141; GPU H3 1 |
+| Generated web | fresh web build; H1, H3, H4 Node scripts; strict TypeScript, all passed |
+| Lavapipe | H1: 101 WGSL records, 25,856 coefficients; H4: 10 small masks, 10 dispatched 1024×4 masks, 5,120 shader bytes compared, signed bind and tiny/large cosines |
+| Discovery | ordered clean regen, no diff or untracked artifacts; drift 1, wasm catalog 41, traits 31, all binaries 1,240 passed / 1 ignored, probe/wire 18; 78 shard targets |
+| Quality | fmt, warning-denied scoped clippy, scoped rustdoc passed. Pre-existing rustdoc warnings in non-optical GPU and WASM modules remain. |
+
+Commands (shell-escaped; $$pkg was a fresh temporary directory):
+```sh
+cargo test -p amari-holographic
+cargo test -p amari-holographic --all-features
+cargo test -p amari-holographic --release --all-features --test h4_optical
+cargo test -p amari-holographic --all-features --test h1_kernel
+cargo check -p amari-rewrite --features holographic-guidance
+cargo test -p amari-rewrite --features holographic-guidance
+cargo test -p amari-fusion --features holographic
+cargo test -p amari-wasm --lib
+cargo test -p amari-gpu --features holographic --test h3_memory
+wasm-pack build --dev --target web --out-dir /tmp/tmp.WWRlW12wJ9
+node scripts/test-h1-wasm.mjs /tmp/tmp.WWRlW12wJ9
+node scripts/test-h3-wasm.mjs /tmp/tmp.WWRlW12wJ9
+node scripts/test-h4-wasm.mjs /tmp/tmp.WWRlW12wJ9
+node /home/lucien/working/industrial-algebra/Anima/Cliffy/cliffy-tsukoshi/node_modules/typescript/bin/tsc --noEmit --strict --moduleResolution bundler --module esnext --target ES2022 --lib ES2022\,DOM /tmp/tmp.WWRlW12wJ9/h4-optical.ts
+cargo test -p amari-gpu --features holographic --test h1_shader_parity -- --ignored --nocapture
+cargo test -p amari-gpu --features holographic --test h4_optical_parity -- --nocapture
+bash scripts/generate-discovery-wasm-surface.sh
+cargo run -p amari-discovery --example generate_catalog -- .
+git diff --exit-code -- amari-discovery/catalog/
+cargo test -p amari-discovery generated_equals_checked_in
+cargo test -p amari-discovery --test catalog_wasm
+cargo test -p amari-discovery --test catalog_traits
+cargo test -p amari-discovery
+cargo test -p amari-discovery --features standard-probes --test h3_recall --test probe_holographic --test wire_schema_registry
+python3 scripts/run-discovery-test-shard.py --verify
+cargo fmt --all -- --check
+cargo clippy -p amari-holographic -p amari-wasm -p amari-gpu -p amari-fusion -p amari-discovery --all-targets --all-features -- -D warnings
+cargo doc -p amari-holographic -p amari-wasm -p amari-gpu -p amari-fusion -p amari-discovery --all-features --no-deps
+```
+
+Resolution: explicit duty ignores the envelope; exponent sign is attached to the positive carrier bin. The JS mask constructor still accepts unpacked binary values, while `fromPacked` validates literal mask bytes. On GPU bind the shader supplies the direction; the envelope is admitted from the f64 host product to prevent device denormal flushing from changing the law. Host rescaling protects the f32 similarity shader. Neither of the two recorded stops is open. No H5 selector closure, hardware, release, or independent-review claim.
