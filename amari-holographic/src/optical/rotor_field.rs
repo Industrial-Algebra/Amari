@@ -32,6 +32,22 @@ use serde::{Deserialize, Serialize};
 ///
 /// A rotor R = cos(φ) + sin(φ)·e₁₂ = exp(φ·e₁₂) represents a rotation
 /// by angle 2φ in the e₁-e₂ plane.
+/// Safe code cannot obtain a mutable coefficient slice (`no_mutable_escape`).
+///
+/// ```compile_fail,E0599
+/// use amari_holographic::optical::OpticalRotorField;
+/// fn no_mutable_escape(f: &mut OpticalRotorField) { f.scalars_mut()[0] = 2.; }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use amari_holographic::optical::OpticalRotorField;
+/// fn no_mutable_escape(f: &mut OpticalRotorField) { f.bivectors_mut()[0] = 2.; }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use amari_holographic::optical::OpticalRotorField;
+/// fn no_mutable_escape(f: &mut OpticalRotorField) { f.amplitudes_mut()[0] = 2.; }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
 pub struct OpticalRotorField {
