@@ -11,3 +11,18 @@ error: could not compile `amari-holographic` (test "h5_selectors") due to 1 prev
 ```
 
 GREEN: same native binary, default features, 3/3 passed (−1 vs 0 rad, signed ties, dark envelopes, mosaic and transposed grids).
+
+## U2
+
+RED on `7510a20c`: `cargo test -p amari-holographic --features serialize --test h5_selectors --message-format short`, exit 101, no tests executed. Verbatim failing diagnostics:
+```text
+amari-holographic/tests/h5_selectors.rs:20:19: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
+amari-holographic/tests/h5_selectors.rs:29:11: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
+amari-holographic/tests/h5_selectors.rs:33:18: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
+amari-holographic/tests/h5_selectors.rs:35:18: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
+amari-holographic/tests/h5_selectors.rs:37:22: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
+amari-holographic/tests/h5_selectors.rs:37:61: error[E0599]: no variant, associated function, or constant named `InvalidBeta` found for enum `OpticalError` in the current scope: variant, associated function, or constant not found in `OpticalError`
+amari-holographic/tests/h5_selectors.rs:40:11: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
+amari-holographic/tests/h5_selectors.rs:54:11: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
+error: could not compile `amari-holographic` (test "h5_selectors") due to 8 previous errors
+```

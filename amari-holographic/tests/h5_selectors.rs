@@ -10,6 +10,56 @@ fn close(x: f64, y: f64) {
 }
 
 #[test]
+fn soft_min_extremes() {
+    let s = PhaseSelector::new((1, 1)).unwrap();
+    let (a, b) = (one(1., 1.), one(2., 1.));
+    for (beta, re, im, amp) in [
+        (1., 0.28307351404, 0.85971232453, 0.90511650924),
+        (200., 1f64.cos(), 1f64.sin(), 1.),
+    ] {
+        let z = s.soft_min_pair(&a, &b, beta).unwrap();
+        let (x, y, r) = z.rotor_at(0, 0).unwrap();
+        close(f64::from(x) * f64::from(r), re);
+        close(f64::from(y) * f64::from(r), im);
+        close(r.into(), amp);
+        close(f64::from(x).hypot(y.into()), 1.);
+    }
+    // Give b zero envelope: the amplitude now directly measures w_a.
+    close(
+        s.soft_min_pair(&a, &one(2., 0.), 1.).unwrap().amplitudes()[0].into(),
+        0.73105857863,
+    );
+    let neg = one(-1., 1.);
+    let tied = s.soft_min_pair(&a, &neg, f32::MAX).unwrap();
+    close(tied.amplitudes()[0].into(), 1f64.cos());
+    assert_eq!(s.soft_min_pair(&neg, &a, f32::INFINITY).unwrap(), neg);
+    for invalid in [-1., f32::NEG_INFINITY, f32::NAN] {
+        assert_eq!(s.soft_min_pair(&a, &b, invalid), Err(E::InvalidBeta));
+    }
+    assert_eq!(
+        s.soft_min_pair(&a, &F::identity((2, 1)).unwrap(), f32::INFINITY),
+        Err(E::ShapeMismatch)
+    );
+}
+
+#[cfg(feature = "serialize")]
+#[test]
+fn exact_cancellation_has_canonical_direction() {
+    let minus: F = serde_json::from_str(
+        r#"{"scalar":[-1],"bivector":[0],"amplitude":[1],"dimensions":[1,1]}"#,
+    )
+    .unwrap();
+    let s = PhaseSelector::new((1, 1)).unwrap();
+    assert_eq!(
+        s.soft_min_pair(&one(0., 1.), &minus, 0.)
+            .unwrap()
+            .rotor_at(0, 0)
+            .unwrap(),
+        (1., 0., 0.)
+    );
+}
+
+#[test]
 fn rotation_does_not_distribute() {
     let s = PhaseSelector::new((1, 1)).unwrap();
     let g = OpticalFieldAlgebra::new(s.dimensions()).unwrap();
