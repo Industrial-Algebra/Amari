@@ -368,3 +368,5 @@ AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
 
 Node.js v24.18.0
 ```
+
+GREEN: fresh dev web build and same Node script, both exit 0. Throwing index getter, throwing length getter and revoked array proxy all produce `InvalidFieldList`; input handles remain usable. All list properties are read into a JS-reference snapshot before borrowing its fields.

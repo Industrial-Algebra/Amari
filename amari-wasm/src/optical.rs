@@ -793,19 +793,43 @@ pub struct WasmPhaseSelector {
     inner: PhaseSelector,
 }
 
+// Unlike the infallible js_sys binding, this catches a revoked array proxy.
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = Array, js_name = isArray)]
+    fn checked_is_array(value: &JsValue) -> Result<bool, JsValue>;
+}
+
 // Vec<WasmOpticalRotorField> transfers ownership through wasm-bindgen. Instead
 // bridge each JS handle as a shared Rust reference for the synchronous call.
 fn copy_fields(fields: &JsValue) -> Result<Vec<OpticalRotorField>, JsValue> {
     let invalid = || to_js_error(OpticalError::InvalidFieldList);
-    let array = fields.dyn_ref::<js_sys::Array>().ok_or_else(invalid)?;
+    if !checked_is_array(fields).map_err(|_| invalid())? {
+        return Err(invalid());
+    }
+    // Snapshot JS references first. A proxy may throw on length or an index,
+    // and a getter can run arbitrary JS. Never run it inside a field borrow.
+    let length = js_sys::Reflect::get(fields, &"length".into())
+        .map_err(|_| invalid())?
+        .as_f64()
+        .ok_or_else(invalid)?;
+    let length = parse_integer(length).map_err(|_| invalid())?;
+    let mut handles = Vec::new();
+    for i in 0..length {
+        let handle = js_sys::Reflect::get_u32(fields, i as u32).map_err(|_| invalid())?;
+        if !handle.is_object() {
+            return Err(invalid());
+        }
+        handles.push(handle);
+    }
     let mut result = Vec::new();
     {
         let mut copy = |f: &WasmOpticalRotorField| result.push(f.inner.clone());
         let callback=wasm_bindgen::closure::ScopedClosure::<dyn FnMut(&WasmOpticalRotorField)>::borrow_mut_assert_unwind_safe(&mut copy);
         let function: &js_sys::Function = callback.as_ref().unchecked_ref();
-        for i in 0..array.length() {
+        for handle in handles {
             function
-                .call1(&JsValue::UNDEFINED, &array.get(i))
+                .call1(&JsValue::UNDEFINED, &handle)
                 .map_err(|_| invalid())?;
         }
     }
