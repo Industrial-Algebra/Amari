@@ -2,6 +2,14 @@
 
 Holographic Reduced Representations and Vector Symbolic Architectures for the Amari mathematical computing library.
 
+## Supported targets and features
+
+Rust std is required on native hosts and JS-hosted `wasm32-unknown-unknown`.
+`default-features = false` does **not** provide a freestanding build. `std` is
+only a compatibility marker. `serialize` enables serde; `parallel` enables native
+Rayon; `full` enables both. Web execution is serial, with JS entropy; compiling
+`parallel` for wasm is not a claim of browser multiworker support.
+
 ## Overview
 
 `amari-holographic` provides implementations of various binding algebras for holographic memory and vector symbolic architectures (VSA). These high-dimensional distributed representations enable storing and retrieving associations through algebraic operations.

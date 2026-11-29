@@ -174,7 +174,6 @@ impl fmt::Display for AlgebraError {
     }
 }
 
-#[cfg(feature = "std")]
 impl std::error::Error for AlgebraError {}
 
 /// Result type for algebra operations.

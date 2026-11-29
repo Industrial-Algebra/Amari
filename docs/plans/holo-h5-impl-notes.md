@@ -189,3 +189,5 @@ getrandom v0.4.3
 └── getrandom feature "wasm_js"
     └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
 ```
+
+GREEN: `bash -x scripts/check-h5-builds.sh`, exit 0. All 14 standalone states, four independent client target/default states (including Error bounds) and the actual wrapper check passed.
