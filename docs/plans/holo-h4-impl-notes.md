@@ -143,3 +143,20 @@ error: could not compile `amari-holographic` (test "h4_optical") due to 5 previo
 ```
 
 GREEN: `cargo test -p amari-holographic --all-features --test h4_optical` debug and release each 6/6; unfiltered `cargo test -p amari-holographic --all-features` 227 passed / 16 ignored, exit 0.
+
+## U3 — the signed Lee order
+
+RED (preceding U2 GREEN plus tests), `cargo test -p amari-holographic --test h4_optical --message-format short`, 8 intended, 0 ran, exit 101:
+```text
+amari-holographic/tests/h4_optical.rs:251:19: error[E0599]: no method named `encode_amplitude` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+amari-holographic/tests/h4_optical.rs:260:19: error[E0599]: no method named `encode_amplitude` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+amari-holographic/tests/h4_optical.rs:277:19: error[E0599]: no method named `encode_duty` found for struct `GeometricLeeEncoder` in the current scope
+amari-holographic/tests/h4_optical.rs:286:19: error[E0599]: no method named `ideal_order_power_duty` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+amari-holographic/tests/h4_optical.rs:292:26: error[E0599]: no method named `ideal_order_power_duty` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+amari-holographic/tests/h4_optical.rs:304:15: error[E0599]: no method named `ideal_order_power_amplitude` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+amari-holographic/tests/h4_optical.rs:310:18: error[E0599]: no method named `encode_amplitude` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+amari-holographic/tests/h4_optical.rs:312:11: error[E0599]: no method named `ideal_order_power_amplitude` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+amari-holographic/tests/h4_optical.rs:322:22: error[E0599]: no method named `encode_duty` found for struct `GeometricLeeEncoder` in the current scope
+amari-holographic/tests/h4_optical.rs:323:22: error[E0599]: no method named `ideal_order_power_duty` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
+error: could not compile `amari-holographic` (test "h4_optical") due to 10 previous errors
+```

@@ -223,3 +223,104 @@ fn signed_coefficient_geometry() {
         Err(E::UndefinedPhase)
     );
 }
+
+// Integrate only measured mask bits; there is no optical transfer-function call here.
+fn bin(h: &H, k: i32, indices: impl Iterator<Item = usize>, n: usize) -> (f64, f64) {
+    let mut c = (0., 0.);
+    for (x, i) in indices.enumerate() {
+        if (h.as_bytes()[i / 8] >> (i % 8)) & 1 != 0 {
+            let (s, b) = (-std::f64::consts::TAU * k as f64 * x as f64 / n as f64).sin_cos();
+            c.0 += b / n as f64;
+            c.1 += s / n as f64;
+        }
+    }
+    c
+}
+#[test]
+fn lee_bits_signed_dft() {
+    let shape = (1024, 1);
+    let e = GeometricLeeEncoder::with_frequency(shape, 8. / 1024.).unwrap();
+    for (a, p, r, i) in [
+        (0., 0, 0., 0.),
+        (0.25, 80, 0.0721677012, 0.0278381543),
+        (0.50, 176, 0.1526939903, 0.0589005717),
+        (0.75, 272, 0.2200703755, 0.0848905114),
+        (1., 512, 0.2970106502, 0.1145696504),
+    ] {
+        let f = F::uniform(0.37, a, shape).unwrap();
+        let h = e.encode_amplitude(&f).unwrap();
+        assert_eq!(h.popcount(), p);
+        for (k, im) in [(8, i), (-8, -i)] {
+            let c = bin(&h, k, 0..1024, 1024);
+            close(c.0, r, 2e-8);
+            close(c.1, im, 2e-8);
+        }
+        if a == 1. {
+            assert_eq!(
+                e.encode_amplitude(&F::from_phase(vec![0.37; 1024], shape).unwrap())
+                    .unwrap()
+                    .as_bytes(),
+                h.as_bytes()
+            );
+        }
+    }
+    let field = F::uniform(0.37, 2., shape).unwrap();
+    let mut prev_dc = 0.;
+    for (d, mag) in [
+        (0., 0.),
+        (0.25, 0.22510168),
+        (0.5, 0.10134153115_f64.sqrt()),
+        (0.75, 0.22510168),
+        (1., 0.),
+    ] {
+        let widths = vec![d; 1024];
+        let h = e.encode_duty(&field, &widths).unwrap();
+        let c = bin(&h, 8, 0..1024, 1024);
+        let dc = bin(&h, 0, 0..1024, 1024).0;
+        assert!(d == 0. || dc > prev_dc);
+        prev_dc = dc;
+        close(c.0.hypot(c.1), mag, 2e-8);
+        if d == 0.5 {
+            close(c.0 * c.0 + c.1 * c.1, 0.10134153115, 2e-8);
+            close(
+                e.ideal_order_power_duty(&widths).unwrap(),
+                0.10132118364233778,
+                1e-12,
+            );
+        }
+        if d == 0. || d == 1. {
+            assert_eq!(e.ideal_order_power_duty(&widths), Ok(0.));
+            assert_eq!(h.popcount(), if d == 1. { 1024 } else { 0 });
+        }
+    }
+}
+#[test]
+fn power_is_mean_local_incident_order_power() {
+    let s = (2, 1);
+    let e = GeometricLeeEncoder::with_frequency(s, 0.1).unwrap();
+    for (a, r) in [(vec![0., 1.], 0.5), (vec![1., 1.], 1.)] {
+        let f = F::new(vec![0., 0.], a, s).unwrap();
+        close(
+            e.ideal_order_power_amplitude(&f).unwrap(),
+            r * 0.10132118364233778,
+            1e-12,
+        );
+    }
+    let f = F::uniform(0., 2., s).unwrap();
+    assert_eq!(e.encode_amplitude(&f).unwrap_err(), E::AmplitudeOutOfRange);
+    assert_eq!(
+        e.ideal_order_power_amplitude(&f),
+        Err(E::AmplitudeOutOfRange)
+    );
+    for (d, err) in [
+        (vec![0.], E::LengthMismatch),
+        (vec![0., f32::NAN], E::NonFinite),
+        (vec![f32::INFINITY, 1.], E::NonFinite),
+        (vec![-0.1, 0.], E::DutyOutOfRange),
+        (vec![0., 1.1], E::DutyOutOfRange),
+    ] {
+        assert_eq!(e.encode_duty(&f, &d).unwrap_err(), err);
+        assert_eq!(e.ideal_order_power_duty(&d), Err(err));
+    }
+    assert_eq!(e.modulate(&f).unwrap().amplitudes(), f.amplitudes());
+}
