@@ -442,6 +442,7 @@ fn function_names_are_content_addressed_and_injective() {
     }));
 }
 
+#[cfg(target_pointer_width = "64")]
 #[test]
 fn function_names_encode_the_full_rank_without_truncation() {
     let upper = u32::MAX as usize;
@@ -760,6 +761,55 @@ fn pending_children_are_rejected_before_naming_or_queue_allocation() {
     assert_eq!(
         bytes, 0,
         "the pending child must be rejected before symbol hashing or queue allocation"
+    );
+}
+
+#[test]
+fn internal_branch_accounts_for_already_pending_siblings() {
+    let signature = signature(&[("f", 2), ("g", 1), ("a", 0), ("b", 0), ("x", 0)]);
+    let config = SmtConfig::default()
+        .with_term_nodes(3)
+        .expect("three-node budget");
+    let lhs = sym("f", &[sym("g", &[sym("a", &[])]), sym("b", &[])]);
+    let rhs = var("x");
+    let mut resources = SmtResources::new(&config);
+    let (bytes, outcome) = measure_bytes(|| encode_query(&signature, &lhs, &rhs, &mut resources));
+    limit_exceeded(outcome, "smt term nodes", 3);
+    assert!(
+        bytes < 192,
+        "the pending sibling consumes the last slot before g is named or queued: {bytes} bytes"
+    );
+}
+
+#[test]
+fn invalid_rhs_does_not_materialize_left_side_names() {
+    let signature = signature(&[("f", 1), ("a", 0)]);
+    let lhs = sym("f", &[sym("a", &[])]);
+    let rhs = sym("g", &[]);
+    let mut resources = SmtResources::new(&SmtConfig::default());
+    let (bytes, outcome) = measure_bytes(|| encode_query(&signature, &lhs, &rhs, &mut resources));
+    assert!(matches!(
+        outcome,
+        Err(SmtError::UndeclaredSymbol { node: 0, arity: 0 })
+    ));
+    assert!(
+        bytes < 192,
+        "only bounded validation scratch is allowed before the RHS is admitted: {bytes} bytes"
+    );
+}
+
+#[test]
+fn count_rejection_cleanup_does_not_duplicate_breadth() {
+    let rules = (0..100_000)
+        .map(|_| checked_rule(sym("a", &[]), sym("a", &[])))
+        .collect();
+    let (bytes, outcome) = measure_bytes(|| {
+        Z3RewriteSolver::new(signature(&[("a", 0)]), system(rules), SmtConfig::default())
+    });
+    limit_exceeded(outcome, "smt assertions", SmtConfig::MAX_ASSERTIONS);
+    assert!(
+        bytes < 4_096,
+        "count rejection must consume rules one at a time: {bytes} bytes"
     );
 }
 

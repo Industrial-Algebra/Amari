@@ -327,7 +327,8 @@ fn summarize(solver: &Solver, query: &BuiltQuery) -> Result<RefutationSummary, S
 
 #[cfg(test)]
 mod tests {
-    use super::Z3RewriteSolver;
+    use super::*;
+    use crate::relation::RankedSymbol;
 
     #[test]
     fn solver_handle_is_send_and_sync() {
@@ -335,5 +336,36 @@ mod tests {
         // constructed and dropped inside one call.
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Z3RewriteSolver>();
+    }
+
+    #[test]
+    fn process_global_logging_and_rlimit_cannot_enter_the_solver() {
+        let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
+        let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
+            .expect("valid solver");
+        let old_log = z3::get_global_param("solver.smtlib2_log");
+        let old_rlimit = z3::get_global_param("rlimit");
+        z3::set_global_param("solver.smtlib2_log", "/amari-no-such-directory/solver.log");
+        z3::set_global_param("rlimit", "1");
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            solver.check_equivalence(&Term::var("x"), &Term::var("y"))
+        }));
+        match old_log {
+            Some(value) => z3::set_global_param("solver.smtlib2_log", &value),
+            None => z3::set_global_param("solver.smtlib2_log", ""),
+        }
+        match old_rlimit {
+            Some(value) => z3::set_global_param("rlimit", &value),
+            None => z3::set_global_param("rlimit", "0"),
+        }
+        let certificate = outcome
+            .expect("ambient native logging must not panic solver construction")
+            .expect("local policy overrides ambient diagnostics and resource limits");
+        match certificate.evidence() {
+            EquivalenceEvidence::Refuted(summary) => {
+                assert_eq!(summary.distinct_classes(), 2);
+            }
+            other => panic!("expected a refutation, got {other:?}"),
+        }
     }
 }
