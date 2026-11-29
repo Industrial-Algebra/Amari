@@ -347,6 +347,9 @@ impl OpticalFieldAlgebra {
         const IDENTITY_RESIDUAL: f64 = 5e-7;
 
         self.check_shape(field)?;
+        if field.amplitudes().contains(&0.0) {
+            return Err(OpticalError::SingularEnvelope);
+        }
         let n = field.len();
         let mut scalar = Vec::with_capacity(n);
         let mut bivector = Vec::with_capacity(n);
@@ -354,9 +357,6 @@ impl OpticalFieldAlgebra {
 
         for i in 0..n {
             let a = f64::from(field.amplitudes()[i]);
-            if a == 0.0 {
-                return Err(OpticalError::SingularEnvelope);
-            }
             let reciprocal = envelope(1.0 / a)?;
             let (s, b) = field.direction(i);
             scalar.push(s as f32);

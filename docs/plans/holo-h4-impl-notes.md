@@ -349,3 +349,5 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out;
 
 error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
 ```
+
+GREEN: full all-features H4 binary 22/22, exit 0.
