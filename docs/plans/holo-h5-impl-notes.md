@@ -230,3 +230,66 @@ error: test failed, to rerun pass `-p amari-discovery --test h5_phase_surface`
 U6 web GREEN: fresh dev web build; H5 and migrated H4 Node scripts exit 0. Both book handles were reusable; null and freed list entries threw `Error` with `InvalidFieldList`. Generated `nearestCodeword` returns `{index,meanDistance}` via a typed interface; `getSeed` is `bigint | undefined`. Strict TS 5.9.3 compiled `h4-optical.ts` and `h5-phase.ts`. No JS object is consumed to borrow a book entry.
 
 U6 migration GREEN: after the Rust cutover, all-features H4 23/23 and H5 7/7; legacy module deleted. Root/crate/Web docs, TS declarations, demos and audit executable migrated; historical artifacts retained. Catalog generated at clean `40a5fc9f`, WASM first, structural second. Intended changes only: holographic and wasm crate catalogs, generated wasm catalog, manifest. H5 catalog test 1/1, 79 discovery shard targets registered.
+
+## Combined clean-head verification
+
+All six §6 groups passed at implementation HEAD `73497a6e`. The evidence-only commit containing this table is also subject to an unchanged, full clean-HEAD rerun; the runner records that exact commit in `sha`. Logs: `/tmp/h5-log/final-<HEAD>-*/` (`commands`, `results`, per-command stdout/stderr). Node 24.18.0, wasm-pack 0.15.0, TS 5.9.3. Native and WASM targets as in U5. Counts below are passed, with pre-existing ignores noted; zero failed.
+
+| Gate | Observed |
+|---|---|
+| U5 isolated matrix | 14 standalone, 4 external single-dependency client, 1 actual web wrapper check, exit 0 |
+| Holographic default / all / no-default | 232 / 247 / 232 passed; 12 ignored doctests each. All-feature Rayon tests exercised native pools. H4 fixtures 23/23 incl. release; H1 kernel 5/5; H5 selectors 7/7, codebook 12/12 |
+| Rewrite, fusion, wasm-lib, GPU memory | rewrite check + 569 passed, 0 ignored; fusion 43 passed, 7 ignored; wasm-lib 141; GPU H3 1 |
+| Fresh web + TS | H1/H3/H4/H5 Node scripts all passed; strict generated-declaration type check of all 3 optical TS examples passed |
+| Lavapipe | llvmpipe (LLVM 21.1.8, Mesa 26.1.4), Vulkan CPU adapter. H1: 101 WGSL records / 25,856 coefficients; H4: 10 × 128 CPU bytes, 10 × 512 dispatched WGSL bytes; distinct-field cosine GPU 0.32242778 vs CPU 0.32242775. Both 1/1. No shader changed |
+| Discovery | ordered regeneration, no drift or untracked outputs; drift test 1, catalog_wasm 41, catalog_traits 31, full suite 1,241 passed / 1 ignored, standard probe/wire suites 18; 79 uniquely assigned test targets |
+| Quality | workspace fmt; all-target/all-feature Clippy on the five-crate scope and no-default Clippy on holographic with warnings denied; scoped docs exit 0, no additional rustdoc warning messages relative to H4 |
+
+### Resolutions and exclusions
+
+* The accepted merged tree supersedes the draft's 560 rewrite tests: enforced **569** and zero ignores, with no `amari-rewrite` or golden diff. H1 multiplication, H2 bundling and H3 membership untouched.
+* Admission precedes shortcuts: shape errors are not hidden by an empty book, a winner or an invalid β. H4's former nonfinite refusal for positive infinite β was superseded by the H5 explicit hard-min law. JS needs an `InvalidFieldList` code for a malformed list or disposed handle; a synchronous shared-reference callback preserves input handles.
+* Rust std is required in every state. Web `parallel` is compile-only. Frozen seeds are portable integers, not a promise of identical generated fields across tools. The old big-endian integer is a byte-model control only.
+* No failed mandatory gate, missing runner or rewrite-visible change. Expected pre-implementation RED failures are not stop-events. No push, release, merge or independent acceptance claimed.
+
+### Commands (clean HEAD)
+
+`RUSTUP_TOOLCHAIN=1.100.0`; unset `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_TARGET`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`. GPU: `WGPU_BACKEND=vulkan CI=true`, with the operator-provided lavapipe ICD and Vulkan-loader paths.
+
+```sh
+bash -x scripts/check-h5-builds.sh 
+cargo test -p amari-holographic --all-features --test h5_selectors 
+cargo test -p amari-holographic --features serialize --lib optical::codebook 
+cargo test -p amari-holographic --no-default-features 
+cargo test -p amari-holographic 
+cargo test -p amari-holographic --all-features 
+cargo test -p amari-holographic --release --all-features --test h4_optical 
+cargo test -p amari-holographic --all-features --test h1_kernel 
+cargo check -p amari-rewrite --features holographic-guidance 
+cargo test -p amari-rewrite --features holographic-guidance 
+awk /test\ result:\ /\{p+=\$4\;\ i+=\$8\}\ END\{print\ p\,i\;exit\ \!\(p==569\ \&\&\ i==0\)\} /tmp/h5-log/final-73497a6eda42cd9e6c2819d58e7f56f73e693c8c-2U2WY/rewrite 
+cargo test -p amari-fusion --features holographic 
+cargo test -p amari-wasm --lib 
+cargo test -p amari-gpu --features holographic --test h3_memory 
+wasm-pack build --dev --target web --out-dir /tmp/tmp.3PflGgh7iz 
+node scripts/test-h1-wasm.mjs /tmp/tmp.3PflGgh7iz 
+node scripts/test-h3-wasm.mjs /tmp/tmp.3PflGgh7iz 
+node scripts/test-h4-wasm.mjs /tmp/tmp.3PflGgh7iz 
+node scripts/test-h5-wasm.mjs /tmp/tmp.3PflGgh7iz 
+node /home/lucien/working/industrial-algebra/Anima/Cliffy/cliffy-tsukoshi/node_modules/typescript/bin/tsc --noEmit --strict --moduleResolution bundler --module esnext --target ES2022 --lib ES2022\,DOM /tmp/tmp.3PflGgh7iz/h4-optical.ts /tmp/tmp.3PflGgh7iz/h5-phase.ts /tmp/tmp.3PflGgh7iz/h5-optical.ts 
+cargo test -p amari-gpu --features holographic --test h1_shader_parity -- --ignored --nocapture 
+cargo test -p amari-gpu --features holographic --test h4_optical_parity -- --nocapture 
+bash scripts/generate-discovery-wasm-surface.sh 
+cargo run -p amari-discovery --example generate_catalog -- . 
+git diff --exit-code -- amari-discovery/catalog/ 
+cargo test -p amari-discovery generated_equals_checked_in 
+cargo test -p amari-discovery --test catalog_wasm 
+cargo test -p amari-discovery --test catalog_traits 
+cargo test -p amari-discovery 
+cargo test -p amari-discovery --features standard-probes --test h3_recall --test probe_holographic --test wire_schema_registry 
+python3 scripts/run-discovery-test-shard.py --verify 
+cargo fmt --all -- --check 
+cargo clippy -p amari-holographic -p amari-wasm -p amari-gpu -p amari-fusion -p amari-discovery --all-targets --all-features -- -D warnings 
+cargo clippy -p amari-holographic --no-default-features --all-targets -- -D warnings 
+cargo doc -p amari-holographic -p amari-wasm -p amari-gpu -p amari-fusion -p amari-discovery --all-features --no-deps 
+```
