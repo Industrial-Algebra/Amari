@@ -191,3 +191,18 @@ getrandom v0.4.3
 ```
 
 GREEN: `bash -x scripts/check-h5-builds.sh`, exit 0. All 14 standalone states, four independent client target/default states (including Error bounds) and the actual wrapper check passed.
+
+## U6 — web and caller migration
+
+RED at `47d995cb`: fresh `wasm-pack build --dev --target web --out-dir "$pkg"` exited 0; `node scripts/test-h5-wasm.mjs "$pkg"` exited 1:
+```text
+Amari WASM module initialized with complete mathematical computing support
+file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h5-wasm.mjs:9
+const s = new WasmPhaseSelector(1, 1);
+          ^
+
+TypeError: WasmPhaseSelector is not a constructor
+    at file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h5-wasm.mjs:9:11
+
+Node.js v24.18.0
+```
