@@ -324,3 +324,70 @@ fn power_is_mean_local_incident_order_power() {
     }
     assert_eq!(e.modulate(&f).unwrap().amplitudes(), f.amplitudes());
 }
+
+#[test]
+fn carrier_edge_collisions() {
+    let shape = (1024, 1);
+    let field = |p| F::uniform(p, 1., shape).unwrap();
+    for k in [0, 8, 512] {
+        let e = GeometricLeeEncoder::with_frequency(shape, k as f32 / 1024.).unwrap();
+        let pos = e.encode_amplitude(&field(0.37)).unwrap();
+        let neg = e.encode_amplitude(&field(-0.37)).unwrap();
+        if k == 8 {
+            assert_ne!(pos.as_bytes(), neg.as_bytes());
+            let p = bin(&pos, k, 0..1024, 1024);
+            let n = bin(&neg, k, 0..1024, 1024);
+            close(p.0, n.0, 2e-8);
+            close(p.1, -n.1, 2e-8);
+        } else {
+            assert_eq!(pos.as_bytes(), neg.as_bytes());
+        }
+    }
+    let e = GeometricLeeEncoder::with_frequency(shape, 8. / 1024.).unwrap();
+    for q in [3, -8, 504] {
+        let phases = (0..1024)
+            .map(|x| (0.37 + std::f64::consts::TAU * q as f64 * x as f64 / 1024.) as f32)
+            .collect();
+        let mask = e
+            .encode_amplitude(&F::from_phase(phases, shape).unwrap())
+            .unwrap();
+        let c = bin(&mask, 8 + q, 0..1024, 1024);
+        match q {
+            3 => close(c.0.hypot(c.1), 0.31831039, 2e-8),
+            -8 => assert_eq!(mask.popcount(), 1024),
+            504 => {
+                assert!(mask.as_bytes().iter().all(|&b| b == 0x55));
+                close(c.0, 0.5, 2e-8);
+                close(c.1, 0., 2e-8);
+            }
+            _ => unreachable!(),
+        }
+    }
+    let s = (3, 128);
+    let e = GeometricLeeEncoder::new(
+        LeeEncoderConfig::with_angle(s, 1. / 128., std::f32::consts::FRAC_PI_2).unwrap(),
+    )
+    .unwrap();
+    let h = e
+        .encode_amplitude(&F::uniform(0.37, 1., s).unwrap())
+        .unwrap();
+    for x in 0..3 {
+        for y in 0..128 {
+            assert_eq!(h.get(x, y), h.get(0, y));
+        }
+        let c = bin(&h, 1, (0..128).map(|y| 3 * y + x), 128);
+        close(c.0, 0.2970106502, 2e-8);
+        close(c.1, 0.1145696504, 2e-8);
+    }
+}
+#[test]
+fn checked_carrier_domain() {
+    for (f, a, err) in [
+        (-0.01, 0., E::InvalidCarrier),
+        (0.51, 0., E::InvalidCarrier),
+        (f32::NAN, 0., E::NonFinite),
+        (0.1, f32::INFINITY, E::NonFinite),
+    ] {
+        assert_eq!(LeeEncoderConfig::with_angle((1, 1), f, a).unwrap_err(), err);
+    }
+}

@@ -162,3 +162,36 @@ error: could not compile `amari-holographic` (test "h4_optical") due to 10 previ
 ```
 
 GREEN: debug/release all-features H4 8/8 each; unfiltered all-feature crate 229 passed / 15 ignored, exit 0. Returned packed rows match all five signed DFT certificates.
+
+## U4 — sampling limits
+
+RED on preceding U3 GREEN plus sampling tests, default `cargo test -p amari-holographic --test h4_optical`, exit 101 (range refusal absent); supersedes the old non-decoding roundtrip test.
+```text
+running 10 tests
+test checked_pixel_and_padding ... ok
+test inverse_is_not_conjugate ... ok
+test checked_carrier_domain ... FAILED
+test shape_before_index ... ok
+test no_scale_cutoff ... ok
+test power_is_mean_local_incident_order_power ... ok
+test receiver_shape_precedes_shortcuts ... ok
+test signed_coefficient_geometry ... ok
+test carrier_edge_collisions ... ok
+test lee_bits_signed_dft ... ok
+
+failures:
+
+---- checked_carrier_domain stdout ----
+
+thread 'checked_carrier_domain' (3169334) panicked at amari-holographic/tests/h4_optical.rs:391:63:
+called `Result::unwrap_err()` on an `Ok` value: LeeEncoderConfig { carrier_frequency: -0.01, carrier_angle: 0.0, dimensions: (1, 1) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    checked_carrier_domain
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
+```
