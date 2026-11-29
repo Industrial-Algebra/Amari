@@ -89,6 +89,41 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 error: test failed, to rerun pass `-p amari-gpu --test h1_shader_parity`
 ```
 
-Host diagnosis: `LD_LIBRARY_PATH` was unset; `ctypes.CDLL("libvulkan.so.1")` returned `libvulkan.so.1: cannot open shared object file: No such file or directory`. The loader exists at `/nix/store/xin0b9mlvl6w1qqhvr2nfdcv5qns1b13-vulkan-loader-1.4.350.0/lib`, as documented in `holo-h1-impl-notes.md`. Owner: local verification environment. Resume with the documented loader path and rerun this job; no environment fix has been certified here. No skip, fallback or retry counted as evidence.
+Host diagnosis: `LD_LIBRARY_PATH` was unset; `ctypes.CDLL("libvulkan.so.1")` returned `libvulkan.so.1: cannot open shared object file: No such file or directory`. The loader exists at `/nix/store/xin0b9mlvl6w1qqhvr2nfdcv5qns1b13-vulkan-loader-1.4.350.0/lib`, as documented in `holo-h1-impl-notes.md`. Owner: local verification environment. On resumption the orchestrator certified this job at stop head `07e17438`: 1 passed, 101 WGSL records / 25,856 coefficients. The final battery still requires a fresh run. Certified GPU environment:
+
+```sh
+export LD_LIBRARY_PATH=/nix/store/xin0b9mlvl6w1qqhvr2nfdcv5qns1b13-vulkan-loader-1.4.350.0/lib
+export VK_ICD_FILENAMES=/nix/store/dv3gad7cjnnnzbfsv7jslvj9fmn5420j-mesa-26.1.4/share/vulkan/icd.d/lvp_icd.x86_64.json
+export WGPU_BACKEND=vulkan CI=true
+```
+ No skip, fallback or retry counted as evidence.
 
 Implementation stopped at U1 RED commit `344b5334`; partial U1 edits remain uncommitted. U2–U6 and the six-item final-HEAD battery have not run. No rewrite/H1/H2/H3 change or push. No frozen law or threshold changed.
+
+## Resumed U1 — focused GREEN, all-features gate stopped
+
+At `07e17438` plus U1 worktree implementation, native Rust environment as above: `cargo test -p amari-holographic --test h4_optical` selected and passed all 3, exit 0. `cargo test -p amari-holographic --doc -- optical::rotor_field::OpticalRotorField` selected and passed all 3 mutation compile-fails, exit 0. This is not a unit-wide GREEN.
+
+Mandatory `cargo test -p amari-holographic --all-features`, expected every binary green. First (library) binary: 158 ran, 157 passed, 1 failed, 0 ignored; cargo exit 101. Subsequent binaries did not run. Verbatim:
+```text
+
+failures:
+
+---- optical::tests::test_complex_binding_chain stdout ----
+
+thread 'optical::tests::test_complex_binding_chain' (3149717) panicked at amari-holographic/src/optical/tests.rs:333:49:
+called `Result::unwrap()` on an `Err` value: InvalidRotor
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    optical::tests::test_complex_binding_chain
+
+test result: FAILED. 157 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `-p amari-holographic --lib`
+```
+
+Owner: H4 optical multiplication. The failing line is the first reverse unbinding in the existing three-factor 32×32 random-field chain. `bind` still accumulates unprojected f32 rotor products before passing them to the new U1 raw-component admission check. The legal input chain fails with `InvalidRotor`. Correct the producer (reproject the direction separately from the envelope), not the norm bound or test. The existing test is already RED for this behavior.
+
+Stopped on the unit gate before committing U1 GREEN or starting U2 implementation. Remaining U1 release and final gates not run. Worktree patch: `/tmp/h4-run/u1-gate.patch`, SHA-256 `f272cef3583cc09b02dea0e45f39afca420c84663a6ad29782e66fcda7b6cb99`; full output `/tmp/h4-run/u1-all`. No changes in protected components.
