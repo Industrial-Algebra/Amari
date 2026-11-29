@@ -165,7 +165,8 @@ impl ReplayCertificate {
 
     /// Verify the certificate against a supplied system: every binding hash must
     /// recompute exactly, the recorded resources must fit the configuration
-    /// ceilings, every borrowed term must fit the relation ceilings, the
+    /// ceilings, every borrowed term must fit BOTH the producer's certified
+    /// search ceilings and the verifier's hard relation ceilings, the
     /// derivation must be one the embedded search could have produced, and the
     /// derivation must replay through the system to the recorded query.
     ///
@@ -220,7 +221,14 @@ impl ReplayCertificate {
                 CertificateAdmission::Bidirectional {
                     source: source_shape,
                 },
-            ) => replay_bidirectional(system, source, goal, derivation, *source_shape),
+            ) => replay_bidirectional(
+                system,
+                source,
+                goal,
+                derivation,
+                *source_shape,
+                &self.config,
+            ),
             _ => Err(mismatch("query kind does not match derivation kind")),
         }
     }
@@ -333,7 +341,12 @@ pub(crate) fn preflight_and_admit(
     }
     // Borrowed admission: one shared meter, no clones, no hashes yet. Carry
     // the shapes replay consumes into its continuation (F32, PR #384 round 6).
-    admit_certificate(&certificate.query, &certificate.derivation, resources)
+    admit_certificate(
+        &certificate.query,
+        &certificate.derivation,
+        resources,
+        &certificate.config,
+    )
 }
 
 /// Map one shared rejection onto [`ReplayCertificate::verify`]'s error type.
@@ -358,14 +371,15 @@ fn admit_certificate(
     query: &ReplayQuery,
     derivation: &ReplayDerivation,
     resources: &mut RelationResources,
+    producer: &InverseSearchConfig,
 ) -> Result<CertificateAdmission, CertificateRejection> {
     match (query, derivation) {
         (ReplayQuery::Backward { target, goal }, ReplayDerivation::Backward(derivation)) => {
-            let _ = admit_borrowed(target, resources)?;
-            let _ = admit_borrowed(goal, resources)?;
+            let _ = admit_borrowed(target, resources, producer)?;
+            let _ = admit_borrowed(goal, resources, producer)?;
             let mut leaf = None;
             for step in &derivation.steps {
-                leaf = Some(admit_borrowed(&step.term, resources)?);
+                leaf = Some(admit_borrowed(&step.term, resources, producer)?);
             }
             Ok(CertificateAdmission::Backward { leaf })
         }
@@ -373,15 +387,15 @@ fn admit_certificate(
             ReplayQuery::Bidirectional { source, goal },
             ReplayDerivation::Bidirectional(derivation),
         ) => {
-            let source_shape = admit_borrowed(source, resources)?;
-            let _ = admit_borrowed(goal, resources)?;
-            let _ = admit_borrowed(&derivation.meeting_forward, resources)?;
-            let _ = admit_borrowed(&derivation.meeting_backward, resources)?;
+            let source_shape = admit_borrowed(source, resources, producer)?;
+            let _ = admit_borrowed(goal, resources, producer)?;
+            let _ = admit_borrowed(&derivation.meeting_forward, resources, producer)?;
+            let _ = admit_borrowed(&derivation.meeting_backward, resources, producer)?;
             for step in &derivation.backward_steps {
-                let _ = admit_borrowed(&step.term, resources)?;
+                let _ = admit_borrowed(&step.term, resources, producer)?;
             }
             for (_, range) in derivation.unifier.iter() {
-                let _ = admit_borrowed(range, resources)?;
+                let _ = admit_borrowed(range, resources, producer)?;
             }
             Ok(CertificateAdmission::Bidirectional {
                 source: source_shape,
@@ -398,6 +412,7 @@ fn admit_certificate(
 fn admit_borrowed(
     term: &Term,
     resources: &mut RelationResources,
+    producer: &InverseSearchConfig,
 ) -> Result<TermShape, CertificateRejection> {
     let shape = measure_borrowed_detailed(term, resources).map_err(|error| match error {
         BorrowedMeasurementError::Shape {
@@ -416,6 +431,29 @@ fn admit_borrowed(
             })
         }
     })?;
+    // The verifier's hard relation budget is separate from the producer's
+    // certified search configuration. A mathematically valid derivation may
+    // not attest that its recorded states fit tighter producer ceilings.
+    for (resource, value, limit) in [
+        (
+            "term nodes",
+            shape.nodes,
+            producer.max_term_nodes() as usize,
+        ),
+        (
+            "term depth",
+            shape.depth,
+            producer.max_term_depth() as usize,
+        ),
+    ] {
+        if value > limit {
+            return Err(CertificateRejection::Shape {
+                resource,
+                value,
+                limit,
+            });
+        }
+    }
     resources
         .record_term(shape.nodes, shape.depth)
         .map_err(CertificateRejection::Certificate)?;
@@ -650,8 +688,9 @@ fn replay_step(
     current: &Term,
     current_shape: TermShape,
     resources: &mut RelationResources,
-    side: &str,
+    policy: (Option<&InverseSearchConfig>, &str),
 ) -> RewriteResult<(Term, TermShape)> {
+    let (producer, side) = policy;
     resources.record_operations(1)?;
     let rule = system
         .rules()
@@ -674,6 +713,24 @@ fn replay_step(
         replacement_shape,
         resources,
     )?;
+    if let Some(producer) = producer {
+        for (resource, value, limit) in [
+            (
+                "term nodes",
+                next_shape.nodes,
+                producer.max_term_nodes() as usize,
+            ),
+            (
+                "term depth",
+                next_shape.depth,
+                producer.max_term_depth() as usize,
+            ),
+        ] {
+            if value > limit {
+                return Err(RewriteError::RelationLimitExceeded { resource, limit });
+            }
+        }
+    }
     resources.record_term(next_shape.nodes, next_shape.depth)?;
     // Admitted and charged: the allocation is now bounded by the budget.
     let next = current
@@ -767,7 +824,7 @@ fn replay_backward(
             &current,
             current_shape,
             &mut resources,
-            "backward",
+            (None, "backward"),
         )?;
         current = next;
         current_shape = next_shape;
@@ -824,6 +881,7 @@ fn replay_bidirectional(
     goal: &Term,
     derivation: &BidirectionalDerivation,
     source_shape: TermShape,
+    producer: &InverseSearchConfig,
 ) -> RewriteResult<()> {
     let mut resources = RelationResources::new(&RelationLimits::default());
     // The shared preflight admitted all caller-owned terms. Only the source
@@ -838,7 +896,7 @@ fn replay_bidirectional(
             &current,
             current_shape,
             &mut resources,
-            "forward",
+            (Some(producer), "forward"),
         )?;
         current = next;
         current_shape = next_shape;
@@ -902,7 +960,7 @@ fn replay_bidirectional(
             &current,
             current_shape,
             &mut resources,
-            "backward",
+            (None, "backward"),
         )?;
         current = next;
         current_shape = next_shape;

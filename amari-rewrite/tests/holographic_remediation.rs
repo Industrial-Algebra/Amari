@@ -342,9 +342,9 @@ fn borrowed_endpoint_shapes_are_measured_before_replay() {
 /// F6 (P3, `recall.rs:34`): the documented `[-1, 1]` similarity interval is an
 /// invariant of the surface, so every exposed lane is clamped to it.
 ///
-/// The canonical inner product can overshoot by one unit in the last place: at
-/// `D = 3` the goal lane of an identical trace scores `1.0000000000000002`, and
-/// at `D = 5` the ranked `combined` lane does.
+/// H2 additionally guarantees exactly `1.0` for bitwise-identical finite
+/// Euclidean operands. These fixtures pin that identity while retaining the
+/// interval assertion for every computed lane.
 #[test]
 fn similarity_lanes_are_clamped_to_the_documented_interval() {
     let trace = RecallTrace::validate(
@@ -353,7 +353,7 @@ fn similarity_lanes_are_clamped_to_the_documented_interval() {
     )
     .expect("the genuine witness validates");
 
-    // D = 3: the goal lane overshoots `1.0` by one ulp.
+    // D = 3: H2's checked Euclidean identity returns exactly 1.0.
     let mut small = TraceCorpus::<3>::new(
         HolographicEncoder::new(SEED, RelationLimits::default()).unwrap(),
         RecallConfig::default(),
@@ -368,15 +368,18 @@ fn similarity_lanes_are_clamped_to_the_documented_interval() {
         score.goal_alignment, 1.0,
         "the goal lane is clamped to the documented maximum"
     );
-    for lane in [score.combined, score.goal_alignment, score.path_alignment] {
+    for lane in [
+        score.combined,
+        score.goal_alignment,
+        score.path_alignment.expect("the admitted trace has a path"),
+    ] {
         assert!(
             (-1.0..=1.0).contains(&lane),
             "lane {lane} is inside the documented interval"
         );
     }
 
-    // D = 5: the ranked `combined` lane overshoots, so the ranked scalar is an
-    // interval value too, not just an approximately bounded one.
+    // D = 5: the ranked `combined` lane is also exactly 1.0 under H2.
     let mut wide = TraceCorpus::<5>::new(
         HolographicEncoder::new(SEED, RelationLimits::default()).unwrap(),
         RecallConfig::default(),
@@ -387,7 +390,11 @@ fn similarity_lanes_are_clamped_to_the_documented_interval() {
         score.combined, 1.0,
         "the ranked lane is clamped to the documented maximum"
     );
-    for lane in [score.combined, score.goal_alignment, score.path_alignment] {
+    for lane in [
+        score.combined,
+        score.goal_alignment,
+        score.path_alignment.expect("the admitted trace has a path"),
+    ] {
         assert!(
             (-1.0..=1.0).contains(&lane),
             "lane {lane} is inside the documented interval"

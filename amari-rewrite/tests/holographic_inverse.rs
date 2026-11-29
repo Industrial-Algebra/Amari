@@ -469,8 +469,8 @@ mod guidance {
                     right.score.goal_alignment.to_bits()
                 );
                 assert_eq!(
-                    left.score.path_alignment.to_bits(),
-                    right.score.path_alignment.to_bits()
+                    left.score.path_alignment.map(f64::to_bits),
+                    right.score.path_alignment.map(f64::to_bits)
                 );
             }
         }
@@ -526,7 +526,10 @@ mod guidance {
                 expected.0
             );
             assert!(close(entry.score.goal_alignment, expected.1));
-            assert!(close(entry.score.path_alignment, expected.2));
+            assert!(close(
+                entry.score.path_alignment.expect("both traces have paths"),
+                expected.2
+            ));
 
             // Each lane is exactly the canonical similarity of the published
             // parts, so the evidence is recomputable by any caller.
@@ -546,8 +549,12 @@ mod guidance {
                 BindingAlgebra::similarity(&encoded_query.goal, &encoded.goal).expect("similarity must succeed on this Euclidean fixture — D3 migration; a panic here is a behavior change, not a test failure to silence").to_bits()
             );
             assert_eq!(
-                entry.score.path_alignment.to_bits(),
-                BindingAlgebra::similarity(&encoded_query.path, &encoded.path).expect("similarity must succeed on this Euclidean fixture — D3 migration; a panic here is a behavior change, not a test failure to silence").to_bits()
+                entry.score.path_alignment.map(f64::to_bits),
+                Some(
+                    BindingAlgebra::similarity(&encoded_query.path, &encoded.path)
+                        .expect("similarity must succeed on this Euclidean fixture")
+                        .to_bits()
+                )
             );
         }
 
@@ -560,11 +567,11 @@ mod guidance {
             .expect("the short trace is admitted");
         assert!(close(short_entry.score.combined, SCORE_SHORT.0));
         assert!(close(short_entry.score.goal_alignment, 1.0));
-        assert!(short_entry.score.path_alignment < 0.0);
+        assert!(short_entry.score.path_alignment.expect("path") < 0.0);
         assert!(
             !close(
                 short_entry.score.combined,
-                short_entry.score.goal_alignment + short_entry.score.path_alignment
+                short_entry.score.goal_alignment + short_entry.score.path_alignment.expect("path")
             ),
             "the lanes are independent evidence, never summed into the total"
         );
@@ -590,7 +597,10 @@ mod guidance {
         );
         assert!(close(outcome.matches[0].score.combined, 1.0));
         assert!(close(outcome.matches[0].score.goal_alignment, 1.0));
-        assert!(close(outcome.matches[0].score.path_alignment, 1.0));
+        assert!(close(
+            outcome.matches[0].score.path_alignment.expect("path"),
+            1.0
+        ));
 
         // Descending: no later match may outrank an earlier one, and the
         // order agrees with the raw (HIGHER-is-better) lane, not its negation.
@@ -670,6 +680,91 @@ mod guidance {
             }
         );
         assert_eq!(corpus.len(), 1);
+    }
+
+    /// Cohort 9 closeout: H2 makes a zero-norm similarity fallible. A
+    /// zero-step query has no path evidence, but it is still a valid query and
+    /// must recall through its nonzero combined and goal lanes.
+    #[test]
+    fn zero_step_query_recalls_without_inventing_path_evidence() {
+        let query = validated(&chain_system(), &constant("a"), &constant("a"));
+        assert!(query.steps().is_empty());
+        let outcome = corpus(&[&short_trace()])
+            .recall(&query, 1)
+            .expect("a zero-step query remains a supported recall shape");
+        assert_eq!(outcome.matches.len(), 1);
+        assert_eq!(
+            outcome.matches[0].score.path_alignment, None,
+            "a zero-step query has absent, not zero-valued, path evidence"
+        );
+    }
+
+    /// A present path whose positioned tokens cancel is NOT absent evidence.
+    /// H2 must attempt its checked cosine and report the degenerate lane.
+    #[test]
+    fn canceled_present_path_is_not_treated_as_absent() {
+        let encoder = HolographicEncoder::<1>::new(SEED, RelationLimits::default())
+            .expect("a one-dimensional encoder");
+        let empty = TermSystem::new(Vec::new());
+        let mut opposite = None;
+        for left in 0..16 {
+            let left_name = format!("t{left}");
+            let left_trace = validated(&empty, &constant(&left_name), &constant(&left_name));
+            let left_token = encoder.trace_token(&left_trace, 0).expect("bounded token");
+            for right in 0..16 {
+                let right_name = format!("t{right}");
+                let right_trace = validated(&empty, &constant(&right_name), &constant(&right_name));
+                let right_token = encoder.trace_token(&right_trace, 0).expect("bounded token");
+                if left_token.real(0) == right_token.real(0).map(|value| -value) {
+                    opposite = Some((left_name, right_name));
+                    break;
+                }
+            }
+            if opposite.is_some() {
+                break;
+            }
+        }
+        let (p, n) = opposite.expect("a bounded opposite-token pair");
+        let system = TermSystem::new(vec![
+            Rule::new(constant(&p), constant(&n)).unwrap(),
+            Rule::new(constant(&n), constant("c")).unwrap(),
+        ]);
+        let trace = validated(&system, &constant("c"), &constant(&p));
+        assert_eq!(trace.steps().len(), 2, "the path is present");
+        let mut corpus = TraceCorpus::<1>::new(encoder, RecallConfig::default());
+        corpus.admit(&trace).expect("the two-step trace fits");
+        let error = corpus
+            .recall(&trace, 1)
+            .expect_err("a present zero-norm path must use H2's checked cosine");
+        assert_eq!(
+            error,
+            HolographicError::Composition {
+                reason: "lane similarity"
+            }
+        );
+    }
+
+    /// The configured trace-term ceiling applies to queries as well as corpus
+    /// entries, before the query is encoded.
+    #[test]
+    fn configured_trace_term_ceiling_bounds_queries() {
+        let tight = TraceCorpus::<DIMENSION>::new(
+            encoder(),
+            RecallConfig::new(8, 2, 4).expect("bounded config"),
+        );
+        let mut tight = tight;
+        tight.admit(&short_trace()).expect("two terms fit");
+        let error = tight
+            .recall(&full_trace(), 1)
+            .expect_err("the same three-term shape is rejected as a query");
+        assert_eq!(
+            error,
+            HolographicError::LimitExceeded {
+                resource: "trace terms",
+                value: 3,
+                limit: 2,
+            }
+        );
     }
 
     /// Oversized requests are typed rejections at every ceiling: corpus size,

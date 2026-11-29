@@ -5048,7 +5048,7 @@
           },
           {
             "label": "path_alignment",
-            "ty": "f64"
+            "ty": "Option < f64 >"
           }
         ]
       },
@@ -5072,7 +5072,7 @@
               },
               {
                 "label": "path_alignment",
-                "ty": "f64"
+                "ty": "Option < f64 >"
               }
             ]
           },
@@ -9388,6 +9388,25 @@
       ]
     },
     {
+      "path": "amari_rewrite::inverse::hybrid::MAX_HYBRID_PROVENANCE_PATH",
+      "kind": "const",
+      "signature": "pub const MAX_HYBRID_PROVENANCE_PATH : usize",
+      "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+      "is_reexport": false,
+      "source_module": "amari_rewrite::inverse::hybrid",
+      "variants": [
+        {
+          "kind": "const",
+          "signature": "pub const MAX_HYBRID_PROVENANCE_PATH : usize",
+          "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+          "source_module": "amari_rewrite::inverse::hybrid",
+          "is_reexport": false,
+          "declaration_module": "amari_rewrite::inverse::hybrid",
+          "declaration_ident": "MAX_HYBRID_PROVENANCE_PATH"
+        }
+      ]
+    },
+    {
       "path": "amari_rewrite::inverse::hybrid::NORMALIZATION_CONVENTION",
       "kind": "const",
       "signature": "pub const NORMALIZATION_CONVENTION : & str",
@@ -9441,6 +9460,44 @@
           "is_reexport": false,
           "declaration_module": "amari_rewrite::inverse::hybrid",
           "declaration_ident": "RECALL_LANE_FRAME"
+        }
+      ]
+    },
+    {
+      "path": "amari_rewrite::inverse::hybrid::RECALL_SCORING_POLICY",
+      "kind": "const",
+      "signature": "pub const RECALL_SCORING_POLICY : & str",
+      "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+      "is_reexport": false,
+      "source_module": "amari_rewrite::inverse::hybrid",
+      "variants": [
+        {
+          "kind": "const",
+          "signature": "pub const RECALL_SCORING_POLICY : & str",
+          "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+          "source_module": "amari_rewrite::inverse::hybrid",
+          "is_reexport": false,
+          "declaration_module": "amari_rewrite::inverse::hybrid",
+          "declaration_ident": "RECALL_SCORING_POLICY"
+        }
+      ]
+    },
+    {
+      "path": "amari_rewrite::inverse::hybrid::RECALL_SCORING_POLICY_VERSION",
+      "kind": "const",
+      "signature": "pub const RECALL_SCORING_POLICY_VERSION : u32",
+      "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+      "is_reexport": false,
+      "source_module": "amari_rewrite::inverse::hybrid",
+      "variants": [
+        {
+          "kind": "const",
+          "signature": "pub const RECALL_SCORING_POLICY_VERSION : u32",
+          "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+          "source_module": "amari_rewrite::inverse::hybrid",
+          "is_reexport": false,
+          "declaration_module": "amari_rewrite::inverse::hybrid",
+          "declaration_ident": "RECALL_SCORING_POLICY_VERSION"
         }
       ]
     },
@@ -28012,7 +28069,7 @@
     {
       "export_path": "amari_rewrite::inverse::hybrid::RecallBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 31,
+      "source_ordinal": 34,
       "trait_endpoint": {
         "kind": "local",
         "module": "amari_rewrite::inverse::hybrid",
@@ -29481,7 +29538,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::SearchResources",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 13,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29535,7 +29592,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29571,7 +29628,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::BackendFailure",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 21,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29589,7 +29646,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridAvailability",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 20,
+      "source_ordinal": 23,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29607,7 +29664,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29625,7 +29682,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridCandidate",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 25,
+      "source_ordinal": 28,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29643,7 +29700,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridComponent",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 24,
+      "source_ordinal": 27,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29661,7 +29718,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfig",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29679,7 +29736,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfigError",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 17,
+      "source_ordinal": 20,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29697,7 +29754,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridEvaluation",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 27,
+      "source_ordinal": 30,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29715,7 +29772,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridWeights",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 14,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29733,7 +29790,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::RecallLane",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 32,
+      "source_ordinal": 35,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -29752,7 +29809,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::inverse::hybrid::RecallProjection",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 22,
+      "source_ordinal": 25,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -32186,7 +32243,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::BackendFailure",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 21,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -32204,7 +32261,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridAvailability",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 20,
+      "source_ordinal": 23,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -32222,7 +32279,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -32240,7 +32297,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridComponent",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 24,
+      "source_ordinal": 27,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -32258,7 +32315,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfig",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -32276,7 +32333,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridWeights",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 14,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -32294,7 +32351,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::RecallProjection",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 22,
+      "source_ordinal": 25,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -34320,7 +34377,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::SearchResources",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 13,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34374,7 +34431,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34410,7 +34467,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::BackendFailure",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 21,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34428,7 +34485,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridAvailability",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 20,
+      "source_ordinal": 23,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34446,7 +34503,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34464,7 +34521,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridCandidate",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 25,
+      "source_ordinal": 28,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34482,7 +34539,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridComponent",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 24,
+      "source_ordinal": 27,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34500,7 +34557,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfig",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34518,7 +34575,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfigError",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 17,
+      "source_ordinal": 20,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34536,7 +34593,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridEvaluation",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 27,
+      "source_ordinal": 30,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34554,7 +34611,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridWeights",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 14,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34572,7 +34629,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::RecallLane",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 32,
+      "source_ordinal": 35,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -34591,7 +34648,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::inverse::hybrid::RecallProjection",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 22,
+      "source_ordinal": 25,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -36843,7 +36900,7 @@
       "trait_path": "Default",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfig",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 19,
       "trait_endpoint": {
         "kind": "external",
         "path": "Default"
@@ -36861,7 +36918,7 @@
       "trait_path": "Default",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridWeights",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 16,
       "trait_endpoint": {
         "kind": "external",
         "path": "Default"
@@ -38140,7 +38197,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 9,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -38158,7 +38215,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::BackendFailure",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 21,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -38176,7 +38233,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridAvailability",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 20,
+      "source_ordinal": 23,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -38194,7 +38251,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -40177,7 +40234,7 @@
       "trait_path": "Hash",
       "impl_type_path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 12,
       "trait_endpoint": {
         "kind": "external",
         "path": "Hash"
@@ -40195,7 +40252,7 @@
       "trait_path": "Hash",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "Hash"
@@ -40627,7 +40684,7 @@
       "trait_path": "Ord",
       "impl_type_path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 11,
       "trait_endpoint": {
         "kind": "external",
         "path": "Ord"
@@ -40645,7 +40702,7 @@
       "trait_path": "Ord",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "Ord"
@@ -42158,7 +42215,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 6,
+      "source_ordinal": 8,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42194,7 +42251,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::BackendFailure",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 21,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42212,7 +42269,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridAvailability",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 20,
+      "source_ordinal": 23,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42230,7 +42287,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42248,7 +42305,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridCandidate",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 25,
+      "source_ordinal": 28,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42266,7 +42323,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridComponent",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 24,
+      "source_ordinal": 27,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42284,7 +42341,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfig",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42302,7 +42359,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfigError",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 17,
+      "source_ordinal": 20,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42320,7 +42377,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridEvaluation",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 27,
+      "source_ordinal": 30,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42338,7 +42395,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridWeights",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 14,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -42356,7 +42413,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::inverse::hybrid::RecallProjection",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 22,
+      "source_ordinal": 25,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -44336,7 +44393,7 @@
       "trait_path": "PartialOrd",
       "impl_type_path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialOrd"
@@ -44354,7 +44411,7 @@
       "trait_path": "PartialOrd",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialOrd"
@@ -44711,6 +44768,24 @@
       "is_derived": false
     },
     {
+      "trait_path": "TryFrom",
+      "impl_type_path": "amari_rewrite::inverse::SymbolicState",
+      "source_path": "amari-rewrite/src/inverse/state.rs",
+      "source_ordinal": 1,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "TryFrom"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_rewrite::inverse::state",
+        "ident": "SymbolicState"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": false
+    },
+    {
       "trait_path": "amari_rewrite::Rewritable",
       "impl_type_path": "amari_rewrite::prelude::Term",
       "source_path": "amari-rewrite/src/trs/term.rs",
@@ -44752,7 +44827,7 @@
       "trait_path": "amari_rewrite::inverse::GuidanceStrategy",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridStrategy",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 40,
+      "source_ordinal": 43,
       "trait_endpoint": {
         "kind": "local",
         "module": "amari_rewrite::inverse::guidance",
@@ -44809,7 +44884,7 @@
       "trait_path": "amari_rewrite::inverse::hybrid::RecallBackend",
       "impl_type_path": "amari_rewrite::inverse::hybrid::RecallLane",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 35,
+      "source_ordinal": 38,
       "trait_endpoint": {
         "kind": "local",
         "module": "amari_rewrite::inverse::hybrid",
@@ -44958,7 +45033,7 @@
       "trait_path": "fmt::Display",
       "impl_type_path": "amari_rewrite::inverse::hybrid::BackendFailure",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 19,
+      "source_ordinal": 22,
       "trait_endpoint": {
         "kind": "external",
         "path": "fmt::Display"
@@ -44976,7 +45051,7 @@
       "trait_path": "fmt::Display",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 12,
       "trait_endpoint": {
         "kind": "external",
         "path": "fmt::Display"
@@ -45253,7 +45328,7 @@
       "trait_path": "thiserror::Error",
       "impl_type_path": "amari_rewrite::inverse::hybrid::HybridConfigError",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 17,
+      "source_ordinal": 20,
       "trait_endpoint": {
         "kind": "external",
         "path": "thiserror::Error"
@@ -46886,7 +46961,7 @@
     {
       "path": "amari_rewrite::inverse::SearchResources",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -46998,7 +47073,7 @@
     {
       "path": "amari_rewrite::inverse::SymbolicState",
       "source_path": "amari-rewrite/src/inverse/state.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -47078,7 +47153,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::BackendFailure",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 21,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47102,7 +47177,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridAvailability",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 20,
+      "source_ordinal": 23,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47126,7 +47201,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 10,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47158,7 +47233,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridCandidate",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 25,
+      "source_ordinal": 28,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47174,7 +47249,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridComponent",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 24,
+      "source_ordinal": 27,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47182,7 +47257,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridConfig",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 17,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47222,7 +47297,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridConfigError",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 17,
+      "source_ordinal": 20,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47230,7 +47305,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridEvaluation",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 27,
+      "source_ordinal": 30,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47254,7 +47329,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridStrategy",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 39,
+      "source_ordinal": 42,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47326,7 +47401,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::HybridWeights",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 14,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47382,6 +47457,14 @@
     {
       "path": "amari_rewrite::inverse::hybrid::MAX_HYBRID_CANDIDATES",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+      "source_ordinal": 7,
+      "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
+      "status": "disabled",
+      "surface_kind": "top_level"
+    },
+    {
+      "path": "amari_rewrite::inverse::hybrid::MAX_HYBRID_PROVENANCE_PATH",
+      "source_path": "amari-rewrite/src/inverse/hybrid.rs",
       "source_ordinal": 4,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
@@ -47406,6 +47489,22 @@
     {
       "path": "amari_rewrite::inverse::hybrid::RECALL_LANE_FRAME",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+      "source_ordinal": 8,
+      "gate": "all(feature(\"holographic-guidance\"), any(feature(\"holographic-guidance\"), feature(\"neural\")))",
+      "status": "disabled",
+      "surface_kind": "top_level"
+    },
+    {
+      "path": "amari_rewrite::inverse::hybrid::RECALL_SCORING_POLICY",
+      "source_path": "amari-rewrite/src/inverse/hybrid.rs",
+      "source_ordinal": 6,
+      "gate": "all(feature(\"holographic-guidance\"), any(feature(\"holographic-guidance\"), feature(\"neural\")))",
+      "status": "disabled",
+      "surface_kind": "top_level"
+    },
+    {
+      "path": "amari_rewrite::inverse::hybrid::RECALL_SCORING_POLICY_VERSION",
+      "source_path": "amari-rewrite/src/inverse/hybrid.rs",
       "source_ordinal": 5,
       "gate": "all(feature(\"holographic-guidance\"), any(feature(\"holographic-guidance\"), feature(\"neural\")))",
       "status": "disabled",
@@ -47414,7 +47513,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::RecallBackend",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 32,
+      "source_ordinal": 35,
       "gate": "all(feature(\"holographic-guidance\"), any(feature(\"holographic-guidance\"), feature(\"neural\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47454,7 +47553,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::RecallLane",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 33,
+      "source_ordinal": 36,
       "gate": "all(feature(\"holographic-guidance\"), any(feature(\"holographic-guidance\"), feature(\"neural\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47502,7 +47601,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::RecallProjection",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 22,
+      "source_ordinal": 25,
       "gate": "all(feature(\"holographic-guidance\"), any(feature(\"holographic-guidance\"), feature(\"neural\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -47518,7 +47617,7 @@
     {
       "path": "amari_rewrite::inverse::hybrid::normalization_hash",
       "source_path": "amari-rewrite/src/inverse/hybrid.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 13,
       "gate": "any(feature(\"holographic-guidance\"), feature(\"neural\"))",
       "status": "disabled",
       "surface_kind": "top_level"

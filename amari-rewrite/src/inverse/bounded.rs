@@ -96,6 +96,15 @@ impl BorrowedMeasurementError {
     }
 }
 
+/// Fixed identifier-byte ceiling for consumers that canonicalize caller-built
+/// terms. Checked on borrowed strings before any name is copied or hashed.
+#[cfg(any(
+    feature = "serialize",
+    feature = "neural",
+    feature = "holographic-guidance"
+))]
+pub(crate) const MAX_BORROWED_IDENTIFIER_BYTES: usize = 256;
+
 /// Preflight a borrowed term's shape, preserving the offending lower bound.
 ///
 /// Iterative (explicit worklist), charging one operation per inspected node
@@ -104,6 +113,27 @@ pub(crate) fn measure_borrowed_detailed(
     term: &Term,
     resources: &mut RelationResources,
 ) -> Result<TermShape, BorrowedMeasurementError> {
+    measure_borrowed_detailed_impl(term, resources, None)
+}
+
+/// Shape plus identifier admission for canonicalizing consumers.
+#[cfg(any(
+    feature = "serialize",
+    feature = "neural",
+    feature = "holographic-guidance"
+))]
+pub(crate) fn measure_borrowed_detailed_with_identifiers(
+    term: &Term,
+    resources: &mut RelationResources,
+) -> Result<TermShape, BorrowedMeasurementError> {
+    measure_borrowed_detailed_impl(term, resources, Some(MAX_BORROWED_IDENTIFIER_BYTES))
+}
+
+fn measure_borrowed_detailed_impl(
+    term: &Term,
+    resources: &mut RelationResources,
+    identifier_ceiling: Option<usize>,
+) -> Result<TermShape, BorrowedMeasurementError> {
     let max_nodes = resources.max_term_nodes();
     let max_depth = resources.max_term_depth();
     let mut nodes = 0usize;
@@ -111,6 +141,19 @@ pub(crate) fn measure_borrowed_detailed(
     let mut stack: VecDeque<(&Term, usize)> = VecDeque::new();
     stack.push_back((term, 1));
     while let Some((node, node_depth)) = stack.pop_front() {
+        if let Some(limit) = identifier_ceiling {
+            let name = match node {
+                Term::Var(name) => name.as_str(),
+                Term::Sym(name, _) => name.as_str(),
+            };
+            if name.len() > limit {
+                return Err(BorrowedMeasurementError::Shape {
+                    resource: "identifier bytes",
+                    value: name.len(),
+                    limit,
+                });
+            }
+        }
         resources
             .record_operations(1)
             .map_err(|_| BorrowedMeasurementError::Operations {
@@ -165,6 +208,16 @@ pub(crate) fn measure_borrowed(
 
 /// Measure the shape `term` would have after this substitution is applied.
 ///
+/// Shape and identifier admission under the ordinary rewrite error type.
+#[cfg(feature = "serialize")]
+pub(crate) fn measure_borrowed_with_identifiers(
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<TermShape> {
+    measure_borrowed_detailed_with_identifiers(term, resources)
+        .map_err(BorrowedMeasurementError::into_rewrite)
+}
+
 /// Deep application with [`Substitution::apply`]'s chain resolution and
 /// fixed-point cycle semantics, measured without materializing anything.
 ///

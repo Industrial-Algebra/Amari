@@ -30,22 +30,29 @@
 //! ```text
 //! combined        = sim(q.vector, t.vector)
 //! goal_alignment  = sim(q.goal,   t.goal)
-//! path_alignment  = sim(q.path,   t.path)
+//! path_alignment  = Some(sim(q.path, t.path)) when both paths are present
+//! path_alignment  = None when either side has no step path
 //! ```
 //!
 //! where `sim` is the canonical [`BindingAlgebra::similarity`] — the normalized
-//! real inner product — **clamped to `[-1, 1]`**. The clamped value is the
-//! public formula: mathematically identical operands have similarity `1`, but
-//! the same value computed in floating point can land at
-//! `0.9999999999999998` (or overshoot to `1.0000000000000002`), so a lane is not
-//! documented as bit-exactly `1.0` for identical traces. `0.0` is orthogonal and
-//! `0.0` is also the result for a zero-norm operand. Each lane is recomputable
-//! by any caller from the published vectors and the same clamp.
+//! real inner product — **clamped to `[-1, 1]`**. A zero-step trace has a zero
+//! path vector by construction. That is structurally absent evidence, not a
+//! measured zero similarity: no path cosine is attempted and `path_alignment`
+//! is `None`. Absence is determined by the recorded step count, never by the
+//! vector norm: a present path whose tokens cancel still undergoes checked
+//! similarity, and its degenerate-lane error is propagated. The nonzero
+//! combined and goal lanes are always computed, and every similarity actually
+//! attempted propagates its typed backend failure.
+//!
+//! The clamped value is the public formula: mathematically identical operands
+//! have similarity `1`. On the H2 Euclidean backend, bitwise-identical finite
+//! operands return exactly `1.0`; the clamp remains part of the published lane
+//! policy for other floating-point comparisons. `0.0` is orthogonal.
 //!
 //! The three lanes are **independent evidence, not an additive score**: they
-//! are measured against different parts with different norms, so
-//! `combined ≠ goal_alignment + path_alignment`. The single ranked scalar is
-//! `combined`; there is no weighting table and no hybrid score in this task.
+//! are measured against different parts with different norms, so when a path
+//! is present `combined ≠ goal_alignment + path_alignment`. The single ranked
+//! scalar is `combined`; there is no weighting table or hybrid score here.
 //!
 //! ## Direction convention (pinned)
 //!
@@ -72,7 +79,8 @@
 //! check precedes the work it bounds: the corpus allocates its entry vector at
 //! the configured ceiling, admission checks the corpus size, the trace length,
 //! and the identity set *before* encoding, and recall allocates at most the
-//! admitted entry count.
+//! admitted entry count. The configured term ceiling applies equally to corpus
+//! entries and query traces, and the query length is rejected before encoding.
 //!
 //! Minting is bounded the same way, on borrowed data: [`RecallTrace::validate`]
 //! checks the certificate's borrowed step count against [`MAX_TRACE_TERMS`] and
@@ -81,11 +89,10 @@
 //!
 //! ## Similarity interval and ties
 //!
-//! Every lane is documented to lie in `[-1, 1]`, and that interval is a stated
-//! invariant of this surface rather than an approximation: a lane is clamped to
-//! it (F6, PR #384 round 1), because the canonical inner product is a
-//! floating-point value that can overshoot by one unit in the last place (an
-//! identical trace at `D = 3` scores `1.0000000000000002`).
+//! Every computed lane is documented to lie in `[-1, 1]` and is clamped to
+//! that interval. H2's checked Euclidean similarity returns exactly `1.0` for
+//! bitwise-identical finite operands; absent paths have no computed lane and
+//! are represented by `None`, not by a number inside the interval.
 //!
 //! The clamp is **nondecreasing, not strictly order preserving**. Clamping
 //! cannot invert a comparison — a lane that was greater before clamping is never
@@ -93,8 +100,7 @@
 //! that were strictly ordered can be clamped onto the same interval endpoint.
 //! After a tie, the trace identity (ascending content hash) determines the order,
 //! which is what makes the returned order total and content-only. There is no
-//! claim that a clamped lane is bit-exactly `1.0` for every identical operand,
-//! and no claim that distinct or strictly ordered lanes stay distinct or strictly
+//! claim that distinct or strictly ordered lanes stay distinct or strictly
 //! ordered (F22, PR #384 round 4).
 
 use alloc::collections::BTreeMap;
@@ -328,29 +334,21 @@ fn trace_identity(goal: &Term, steps: &[Term]) -> Sha256Digest {
 
 /// The transparent similarity evidence of one match.
 ///
-/// Each lane is the canonical [`BindingAlgebra::similarity`] of one pair of
-/// published parts (see the module documentation for the formula), **clamped to
-/// the documented `[-1, 1]` interval**: the canonical value is a floating-point
-/// inner product that can overshoot the interval by one unit in the last place,
-/// and the interval is a stated invariant of this surface rather than an
-/// approximation. The clamped value is the public number: mathematically
-/// identical operands have similarity `1`, but the exposed lane may be
-/// `0.9999999999999998` (or clamp to `1.0` from above) and is never documented
-/// as bit-exactly `1.0`. Clamping is nondecreasing and therefore cannot invert a
-/// comparison, but it is NOT strict-order preserving: a strict comparison can be
-/// clamped into a tie, in which case the recall order falls back to the
-/// trace-identity tiebreak. **Higher is more similar**;
-/// `combined` is the ranked scalar and the other two are independent evidence,
-/// never summed into it.
+/// Each computed lane is the canonical similarity of the published vector
+/// parts, clamped to `[-1, 1]`. H2 returns exactly `1.0` for bitwise-identical
+/// finite Euclidean operands. Clamping is nondecreasing and cannot invert a
+/// comparison, but it can collapse distinct values into a tie resolved by trace
+/// identity. `combined` is the ranked scalar; the other lanes are independent
+/// evidence, never summed into it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSimilarity {
     /// Similarity of the full trace vectors — the ranked scalar.
     pub combined: f64,
     /// Similarity of the position-0 goal tokens.
     pub goal_alignment: f64,
-    /// Similarity of the superposed step parts (zero when either side has no
-    /// step).
-    pub path_alignment: f64,
+    /// Similarity of the superposed step parts. `None` when either side has no
+    /// step path; absence is not represented as a measured zero similarity.
+    pub path_alignment: Option<f64>,
 }
 
 /// One scored trace reference.
@@ -567,6 +565,14 @@ impl<const D: usize> TraceCorpus<D> {
         if self.entries.is_empty() {
             return Err(HolographicError::EmptyCorpus);
         }
+        let query_terms = query.steps().len() + 1;
+        if query_terms > self.config.max_terms {
+            return Err(HolographicError::LimitExceeded {
+                resource: "trace terms",
+                value: query_terms,
+                limit: self.config.max_terms,
+            });
+        }
         let encoded = self.encoder.encode(query)?;
         let mut matches = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
@@ -575,7 +581,11 @@ impl<const D: usize> TraceCorpus<D> {
                 score: TraceSimilarity {
                     combined: lane_similarity(&encoded.vector, &entry.vector)?,
                     goal_alignment: lane_similarity(&encoded.goal, &entry.goal)?,
-                    path_alignment: lane_similarity(&encoded.path, &entry.path)?,
+                    path_alignment: if query.steps().is_empty() {
+                        None
+                    } else {
+                        Some(lane_similarity(&encoded.path, &entry.path)?)
+                    },
                 },
             });
         }
@@ -651,16 +661,13 @@ fn check(resource: &'static str, value: usize, limit: usize) -> Result<(), Holog
     Ok(())
 }
 
-/// One similarity lane, clamped to the documented `[-1, 1]` interval.
+/// One required similarity lane, clamped to the documented `[-1, 1]` interval.
 ///
-/// [`BindingAlgebra::similarity`] is a floating-point inner product, so an
-/// identical vector can score one ulp above `1.0` (`1.0000000000000002`) or one
-/// ulp below it (`0.9999999999999998`). The module documents the interval, so the
-/// interval is enforced here (F6, PR #384 round 1). Clamping is nondecreasing,
-/// so clamping itself never reverses a pair of lanes. It is not strict-order
-/// preserving, however: a strict comparison can be clamped into a tie, which the
-/// trace-identity tiebreak then resolves. No bit-exact `1.0` is implied for
-/// identical operands (F22, PR #384 round 4).
+/// [`BindingAlgebra::similarity`] is H2's checked floating-point cosine. Its
+/// error is propagated; no score is substituted. Bitwise-identical finite
+/// Euclidean operands return exactly `1.0`, and the result is clamped to the
+/// documented interval. Clamping is nondecreasing, so it never reverses lanes,
+/// but it can collapse a strict comparison into a trace-identity tie.
 fn lane_similarity<const D: usize>(
     left: &amari_holographic::FHRRAlgebra<D>,
     right: &amari_holographic::FHRRAlgebra<D>,
