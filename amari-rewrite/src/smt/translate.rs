@@ -302,6 +302,7 @@ pub fn encode_rule(
         &mut bound_variables,
         resources,
     )?;
+    let lhs_variables = bound_variables.len();
     let encoded_rhs = encode_term(
         signature,
         rule.rhs(),
@@ -309,6 +310,11 @@ pub fn encode_rule(
         &mut bound_variables,
         resources,
     )?;
+    if bound_variables.len() != lhs_variables {
+        return Err(SmtError::UnboundRuleVariable {
+            ordinal: lhs_variables,
+        });
+    }
     Ok(EncodedRule {
         lhs: encoded_lhs,
         rhs: encoded_rhs,
@@ -390,6 +396,18 @@ impl Namespace {
     }
 }
 
+/// A node validated without allocating a native name or encoded IR.
+enum InspectedNode<'a> {
+    Var {
+        index: usize,
+    },
+    App {
+        ordinal: usize,
+        arity: usize,
+        name: &'a str,
+    },
+}
+
 /// Metered, iterative, preorder encoding of one term.
 ///
 /// The traversal uses an explicit worklist and pushes children in reverse,
@@ -405,9 +423,12 @@ fn encode_term(
     let mut worklist: Vec<(&Term, usize)> = Vec::new();
     let mut max_depth = 1usize;
 
-    // The root is charged and validated first: preorder node index 0.
+    // The root is charged and inspected first. Pending children are admitted
+    // before any native name, encoded node, or queue entry is materialized.
     resources.record_term_node()?;
-    let (root, children) = classify(signature, term, namespace, variables, resources, 0)?;
+    let (inspected, children) = inspect(signature, term, variables, resources, 0)?;
+    resources.ensure_term_nodes(children.map_or(0, <[Term]>::len))?;
+    let root = materialize(inspected, namespace);
     schedule(&mut worklist, children, 2);
 
     while let Some((current, depth)) = worklist.pop() {
@@ -421,10 +442,9 @@ fn encode_term(
         }
         max_depth = max_depth.max(depth);
         let node_index = descendants.len().saturating_add(1);
-        let (node, children) = classify(
-            signature, current, namespace, variables, resources, node_index,
-        )?;
-        descendants.push(node);
+        let (inspected, children) = inspect(signature, current, variables, resources, node_index)?;
+        resources.ensure_term_nodes(children.map_or(0, <[Term]>::len))?;
+        descendants.push(materialize(inspected, namespace));
         schedule(&mut worklist, children, depth.saturating_add(1));
     }
 
@@ -444,28 +464,34 @@ fn schedule<'a>(worklist: &mut Vec<(&'a Term, usize)>, children: Option<&'a [Ter
     }
 }
 
-/// Validate one node and classify it as a variable occurrence or an
-/// application.
-fn classify<'a>(
+/// Validate one node without naming it or allocating encoded IR.
+fn inspect<'a>(
     signature: &Signature,
     term: &'a Term,
-    namespace: Namespace,
     variables: &mut Variables,
     resources: &mut SmtResources,
     node: usize,
-) -> Result<(Node, Option<&'a [Term]>), SmtError> {
+) -> Result<(InspectedNode<'a>, Option<&'a [Term]>), SmtError> {
     match term {
         Term::Var(variable) => {
+            if variable.as_str().len() > Signature::MAX_IDENTIFIER_BYTES {
+                return Err(SmtError::IdentifierTooLong {
+                    node,
+                    value: variable.as_str().len(),
+                    limit: Signature::MAX_IDENTIFIER_BYTES,
+                });
+            }
             let index = variables.intern(variable, resources)?;
-            Ok((
-                Node::Var {
-                    index,
-                    name: namespace.name(index),
-                },
-                None,
-            ))
+            Ok((InspectedNode::Var { index }, None))
         }
         Term::Sym(symbol, args) => {
+            if symbol.as_str().len() > Signature::MAX_IDENTIFIER_BYTES {
+                return Err(SmtError::IdentifierTooLong {
+                    node,
+                    value: symbol.as_str().len(),
+                    limit: Signature::MAX_IDENTIFIER_BYTES,
+                });
+            }
             let Some(declared) = signature.arity_of(symbol.as_str()) else {
                 return Err(SmtError::UndeclaredSymbol {
                     node,
@@ -489,14 +515,33 @@ fn classify<'a>(
                 });
             };
             Ok((
-                Node::App {
+                InspectedNode::App {
                     ordinal,
-                    function: symbol_name(symbol.as_str(), declared),
                     arity: args.len(),
+                    name: symbol.as_str(),
                 },
                 Some(args.as_slice()),
             ))
         }
+    }
+}
+
+/// Materialize a validated node only after its pending children fit.
+fn materialize(inspected: InspectedNode<'_>, namespace: Namespace) -> Node {
+    match inspected {
+        InspectedNode::Var { index } => Node::Var {
+            index,
+            name: namespace.name(index),
+        },
+        InspectedNode::App {
+            ordinal,
+            arity,
+            name,
+        } => Node::App {
+            ordinal,
+            function: symbol_name(name, arity),
+            arity,
+        },
     }
 }
 
@@ -562,8 +607,7 @@ fn apply(
 fn symbol_name(name: &str, arity: usize) -> CanonicalName {
     let mut payload = Vec::new();
     push_text(&mut payload, name);
-    let arity = u32::try_from(arity).unwrap_or(u32::MAX);
-    payload.extend_from_slice(&arity.to_le_bytes());
+    payload.extend_from_slice(&(arity as u64).to_le_bytes());
     prefixed('f', &Sha256Digest::framed(SYMBOL_FRAME, &payload))
 }
 

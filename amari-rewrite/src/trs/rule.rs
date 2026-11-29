@@ -63,6 +63,13 @@ impl Rule {
         true
     }
 
+    /// Consume the rule without cloning either side. Crate-internal bounded
+    /// rejection cleanup uses this to dismantle deep terms iteratively.
+    #[cfg(feature = "smt")]
+    pub(crate) fn into_terms(self) -> (Term, Term) {
+        (self.lhs, self.rhs)
+    }
+
     /// Match the LHS against `term`.
     pub fn matches(&self, term: &Term) -> Option<Substitution> {
         match_pattern(&self.lhs, term)

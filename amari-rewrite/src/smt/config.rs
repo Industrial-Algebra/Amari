@@ -72,13 +72,13 @@ impl SmtConfig {
 
     /// Tighten the rule ceiling.
     pub fn with_rules(self, max_rules: usize) -> Result<Self, SmtError> {
-        check_limit("smt rules", max_rules, Self::MAX_RULES)?;
+        check_limit("smt rules", max_rules, self.max_rules)?;
         Ok(Self { max_rules, ..self })
     }
 
     /// Tighten the symbol ceiling.
     pub fn with_symbols(self, max_symbols: usize) -> Result<Self, SmtError> {
-        check_limit("smt symbols", max_symbols, Self::MAX_SYMBOLS)?;
+        check_limit("smt symbols", max_symbols, self.max_symbols)?;
         Ok(Self {
             max_symbols,
             ..self
@@ -87,7 +87,7 @@ impl SmtConfig {
 
     /// Tighten the variable ceiling.
     pub fn with_variables(self, max_variables: usize) -> Result<Self, SmtError> {
-        check_limit("smt variables", max_variables, Self::MAX_VARIABLES)?;
+        check_limit("smt variables", max_variables, self.max_variables)?;
         Ok(Self {
             max_variables,
             ..self
@@ -96,7 +96,7 @@ impl SmtConfig {
 
     /// Tighten the term-node ceiling.
     pub fn with_term_nodes(self, max_term_nodes: usize) -> Result<Self, SmtError> {
-        check_limit("smt term nodes", max_term_nodes, Self::MAX_TERM_NODES)?;
+        check_limit("smt term nodes", max_term_nodes, self.max_term_nodes)?;
         Ok(Self {
             max_term_nodes,
             ..self
@@ -105,7 +105,7 @@ impl SmtConfig {
 
     /// Tighten the assertion ceiling.
     pub fn with_assertions(self, max_assertions: usize) -> Result<Self, SmtError> {
-        check_limit("smt assertions", max_assertions, Self::MAX_ASSERTIONS)?;
+        check_limit("smt assertions", max_assertions, self.max_assertions)?;
         Ok(Self {
             max_assertions,
             ..self
@@ -207,6 +207,17 @@ impl SmtResources {
             symbols: 0,
             assertions: 0,
         }
+    }
+
+    /// Check that pending children fit BEFORE they are named or scheduled.
+    pub fn ensure_term_nodes(&self, additional: usize) -> Result<(), SmtError> {
+        if self.term_nodes.saturating_add(additional) > self.max_term_nodes {
+            return Err(SmtError::LimitExceeded {
+                resource: "smt term nodes",
+                limit: self.max_term_nodes,
+            });
+        }
+        Ok(())
     }
 
     /// Charge one term node.

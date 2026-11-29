@@ -749,14 +749,13 @@ fn pending_children_are_rejected_before_naming_or_queue_allocation() {
         .with_term_nodes(1)
         .expect("one-node budget");
     let mut resources = SmtResources::new(&config);
-    let (bytes, outcome) = measure_bytes(|| {
-        encode_query(
-            &signature,
-            &sym("f", &[sym("g", &[])]),
-            &var("x"),
-            &mut resources,
-        )
-    });
+    let lhs = sym("f", &[sym("g", &[])]);
+    let rhs = var("x");
+    // Warm up any one-time test-runtime initialization outside the measured
+    // region; the second call performs the same admission under a fresh meter.
+    let mut warmup = SmtResources::new(&config);
+    let _ = encode_query(&signature, &lhs, &rhs, &mut warmup);
+    let (bytes, outcome) = measure_bytes(|| encode_query(&signature, &lhs, &rhs, &mut resources));
     limit_exceeded(outcome, "smt term nodes", 1);
     assert_eq!(
         bytes, 0,

@@ -33,6 +33,9 @@ impl Signature {
     /// Hard ceiling on symbol rank.
     pub const MAX_RANK: usize = 16;
 
+    /// Hard ceiling on symbol-name bytes, checked before sorting or lookup.
+    pub const MAX_IDENTIFIER_BYTES: usize = 256;
+
     /// Validate and canonicalize a symbol set.
     ///
     /// Admission order: emptiness, symbol count, and rank all fail before
@@ -47,6 +50,17 @@ impl Signature {
                 resource: "smt symbols",
                 value: symbols.len(),
                 ceiling: Self::MAX_SYMBOLS,
+            });
+        }
+        if let Some((ordinal, symbol)) = symbols
+            .iter()
+            .enumerate()
+            .find(|(_, symbol)| symbol.name().len() > Self::MAX_IDENTIFIER_BYTES)
+        {
+            return Err(SmtError::IdentifierTooLong {
+                node: ordinal,
+                value: symbol.name().len(),
+                limit: Self::MAX_IDENTIFIER_BYTES,
             });
         }
         if let Some((ordinal, symbol)) = symbols

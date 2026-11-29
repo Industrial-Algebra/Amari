@@ -66,55 +66,75 @@ impl Z3RewriteSolver {
         system: TermSystem,
         config: SmtConfig,
     ) -> Result<Self, SmtError> {
-        let rules = system.rules().len();
-        let assertions = rules.saturating_add(1);
-        if assertions > config.max_assertions() {
-            return Err(SmtError::LimitExceeded {
-                resource: "smt assertions",
-                limit: config.max_assertions(),
-            });
-        }
-        if rules > config.max_rules() {
-            return Err(SmtError::LimitExceeded {
-                resource: "smt rules",
-                limit: config.max_rules(),
-            });
-        }
-        if signature.symbol_count() > config.max_symbols() {
-            return Err(SmtError::LimitExceeded {
-                resource: "smt symbols",
-                limit: config.max_symbols(),
-            });
-        }
-
-        let mut construction = SmtResources::new(&config);
-        for _ in signature.symbols() {
-            construction.record_symbol()?;
-        }
-
-        let mut rule_nodes = 0usize;
-        for rule in system.rules() {
-            // Each rule gets a fresh meter, so the per-term ceiling is the
-            // per-rule budget; the total is then bounded by the same
-            // ceiling because it is the obligation's term budget.
-            let mut rule_resources = SmtResources::new(&config);
-            encode_rule(&signature, rule, &mut rule_resources)?;
-            let total = rule_nodes.saturating_add(rule_resources.term_nodes());
-            if total > config.max_term_nodes() {
+        let admitted = (|| {
+            let rules = system.rules().len();
+            let assertions = rules.saturating_add(1);
+            if assertions > config.max_assertions() {
                 return Err(SmtError::LimitExceeded {
-                    resource: "smt term nodes",
-                    limit: config.max_term_nodes(),
+                    resource: "smt assertions",
+                    limit: config.max_assertions(),
                 });
             }
-            rule_nodes = total;
-        }
+            if rules > config.max_rules() {
+                return Err(SmtError::LimitExceeded {
+                    resource: "smt rules",
+                    limit: config.max_rules(),
+                });
+            }
+            if signature.symbol_count() > config.max_symbols() {
+                return Err(SmtError::LimitExceeded {
+                    resource: "smt symbols",
+                    limit: config.max_symbols(),
+                });
+            }
 
-        Ok(Self {
-            signature,
-            system,
-            config,
-            rule_nodes,
-        })
+            let mut construction = SmtResources::new(&config);
+            for _ in signature.symbols() {
+                construction.record_symbol()?;
+            }
+
+            let mut rule_nodes = 0usize;
+            for rule in system.rules() {
+                let remaining = config.max_term_nodes().saturating_sub(rule_nodes);
+                if remaining == 0 {
+                    return Err(SmtError::LimitExceeded {
+                        resource: "smt term nodes",
+                        limit: config.max_term_nodes(),
+                    });
+                }
+                // Each rule gets only the remaining aggregate allowance;
+                // its variable namespace and variable meter remain per-rule.
+                let rule_config = config.with_term_nodes(remaining)?;
+                let mut rule_resources = SmtResources::new(&rule_config);
+                encode_rule(&signature, rule, &mut rule_resources).map_err(
+                    |error| match error {
+                        SmtError::LimitExceeded {
+                            resource: "smt term nodes",
+                            ..
+                        } => SmtError::LimitExceeded {
+                            resource: "smt term nodes",
+                            limit: config.max_term_nodes(),
+                        },
+                        other => other,
+                    },
+                )?;
+                rule_nodes = rule_nodes.saturating_add(rule_resources.term_nodes());
+            }
+            Ok(rule_nodes)
+        })();
+
+        match admitted {
+            Ok(rule_nodes) => Ok(Self {
+                signature,
+                system,
+                config,
+                rule_nodes,
+            }),
+            Err(error) => {
+                drop_system_stack_safe(system);
+                Err(error)
+            }
+        }
     }
 
     /// The validated signature.
@@ -154,51 +174,73 @@ impl Z3RewriteSolver {
             query: query_hash(lhs, rhs),
         };
 
-        let sort = term_sort(&self.signature);
-        let solver = Tactic::new(SolverProfile::TACTIC).solver();
-        solver.set_params(&SolverProfile::parameters(self.config.timeout_ms()));
+        let mut context = z3::Config::new();
+        context.set_model_generation(true);
+        z3::with_z3_config(&context, move || {
+            let sort = term_sort(&self.signature);
+            let solver = Tactic::new(SolverProfile::TACTIC).solver();
+            solver.set_params(&SolverProfile::parameters(self.config.timeout_ms()));
 
-        let mut recomputed_nodes = 0usize;
-        for rule in self.system.rules() {
-            let mut rule_resources = SmtResources::new(&self.config);
-            let encoded_rule = encode_rule(&self.signature, rule, &mut rule_resources)?;
-            solver.assert(build_axiom(&encoded_rule, &sort));
-            recomputed_nodes = recomputed_nodes.saturating_add(rule_resources.term_nodes());
+            let mut recomputed_nodes = 0usize;
+            for rule in self.system.rules() {
+                let mut rule_resources = SmtResources::new(&self.config);
+                let encoded_rule = encode_rule(&self.signature, rule, &mut rule_resources)?;
+                solver.assert(build_axiom(&encoded_rule, &sort));
+                recomputed_nodes = recomputed_nodes.saturating_add(rule_resources.term_nodes());
+            }
+
+            let built = build_query(&encoded, &self.signature);
+            solver.assert(built.lhs.ne(built.rhs.clone()));
+
+            let evidence = match solver.check() {
+                SatResult::Unsat => EquivalenceEvidence::Proved,
+                SatResult::Sat => EquivalenceEvidence::Refuted(summarize(&solver, &built)?),
+                SatResult::Unknown => EquivalenceEvidence::Unknown(classify_unknown_reason(
+                    solver.get_reason_unknown().as_deref(),
+                )),
+            };
+
+            // Construction and this per-obligation pass run the same
+            // deterministic encoder over the same rules, so the totals agree;
+            // the recomputed total is authoritative and never silently
+            // disagrees, because no axiom was skipped.
+            let rule_nodes = if recomputed_nodes == self.rule_nodes {
+                self.rule_nodes
+            } else {
+                recomputed_nodes
+            };
+            let observation = ResourceObservation {
+                term_nodes: rule_nodes.saturating_add(encoded.node_count()),
+                free_variables: encoded.free_variables().len(),
+                rules: self.system.rules().len(),
+                assertions: self.system.rules().len().saturating_add(1),
+            };
+
+            Ok(EquivalenceCertificate::issue(
+                evidence,
+                SolverIdentity::fixed(),
+                bindings,
+                observation,
+            ))
+        })
+    }
+}
+
+/// Drop an owned rejected system without recursive `Term` destruction. Each
+/// node's children are moved onto the explicit worklist before that node is
+/// dropped, so a depth-rejected million-node chain cannot overflow the stack
+/// while the typed error is being returned.
+fn drop_system_stack_safe(system: TermSystem) {
+    let mut pending = Vec::new();
+    for rule in system.into_rules() {
+        let (lhs, rhs) = rule.into_terms();
+        pending.push(lhs);
+        pending.push(rhs);
+    }
+    while let Some(term) = pending.pop() {
+        if let Term::Sym(_, mut children) = term {
+            pending.append(&mut children);
         }
-
-        let built = build_query(&encoded, &self.signature);
-        solver.assert(built.lhs.ne(built.rhs.clone()));
-
-        let evidence = match solver.check() {
-            SatResult::Unsat => EquivalenceEvidence::Proved,
-            SatResult::Sat => EquivalenceEvidence::Refuted(summarize(&solver, &built)?),
-            SatResult::Unknown => EquivalenceEvidence::Unknown(classify_unknown_reason(
-                solver.get_reason_unknown().as_deref(),
-            )),
-        };
-
-        // Construction and this per-obligation pass run the same
-        // deterministic encoder over the same rules, so the totals agree;
-        // the recomputed total is authoritative and never silently
-        // disagrees, because no axiom was skipped.
-        let rule_nodes = if recomputed_nodes == self.rule_nodes {
-            self.rule_nodes
-        } else {
-            recomputed_nodes
-        };
-        let observation = ResourceObservation {
-            term_nodes: rule_nodes.saturating_add(encoded.node_count()),
-            free_variables: encoded.free_variables().len(),
-            rules: self.system.rules().len(),
-            assertions: self.system.rules().len().saturating_add(1),
-        };
-
-        Ok(EquivalenceCertificate::issue(
-            evidence,
-            SolverIdentity::fixed(),
-            bindings,
-            observation,
-        ))
     }
 }
 
@@ -252,6 +294,12 @@ fn summarize(solver: &Solver, query: &BuiltQuery) -> Result<RefutationSummary, S
     let Some(model) = solver.get_model() else {
         return Err(unavailable);
     };
+    let separates = model
+        .eval(&query.lhs.ne(query.rhs.clone()), true)
+        .and_then(|value| value.as_bool());
+    if !matches!(separates, Some(true)) {
+        return Err(unavailable);
+    }
     let mut representatives: Vec<Dynamic> = Vec::new();
     for variable in &query.variables {
         let Some(value) = model.eval(variable, true) else {

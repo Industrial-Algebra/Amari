@@ -139,6 +139,22 @@ pub enum SmtError {
         /// The offending arity.
         arity: usize,
     },
+    /// A rule RHS introduces a variable absent from its LHS.
+    #[error("smt rule RHS introduces an unbound variable at canonical ordinal {ordinal}")]
+    UnboundRuleVariable {
+        /// First RHS-only variable's canonical ordinal.
+        ordinal: usize,
+    },
+    /// An identifier exceeds the borrowed-byte admission ceiling.
+    #[error("identifier at node {node} has {value} bytes (limit {limit})")]
+    IdentifierTooLong {
+        /// Input/canonical node ordinal.
+        node: usize,
+        /// Identifier length in bytes.
+        value: usize,
+        /// Fixed identifier-byte ceiling.
+        limit: usize,
+    },
     /// A term applies a symbol the signature does not declare.
     #[error("term node {node} applies an undeclared symbol of arity {arity}")]
     UndeclaredSymbol {
@@ -170,10 +186,11 @@ pub enum SmtError {
 /// The Z3 Rust binding panics rather than returning an error when a
 /// tactic, solver, or parameter cannot be constructed, and this module
 /// validates every input itself, so a *returned* backend failure is
-/// possible only for a reported-`sat` result that supplies no model.
+/// possible only for a reported-`sat` result that supplies no usable,
+/// separating model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BackendFailureKind {
-    /// The solver reported satisfiable but supplied no model.
+    /// The solver reported satisfiable but supplied no usable separating model.
     #[error("the solver reported satisfiable but supplied no model")]
     ModelUnavailable,
 }
