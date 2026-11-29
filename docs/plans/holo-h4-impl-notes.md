@@ -306,3 +306,25 @@ amari-gpu/src/holographic.rs:1181:12: error[E0308]: mismatched types: expected `
 amari-gpu/src/holographic.rs:1592:20: error[E0599]: no method named `encode` found for enum `std::result::Result<T, E>` in the current scope: method not found in `std::result::Result<GeometricLeeEncoder, OpticalError>`
 error: could not compile `amari-gpu` (lib) due to 12 previous errors
 ```
+
+U6 catalog RED (`aa083f9e` plus new test): `cargo test -p amari-discovery --test h4_optical_surface`, 1 selected, exit 101 before regeneration:
+```text
+running 1 test
+test optical_catalog_distinguishes_width_and_field_amplitude ... FAILED
+
+failures:
+
+---- optical_catalog_distinguishes_width_and_field_amplitude stdout ----
+
+thread 'optical_catalog_distinguishes_width_and_field_amplitude' (3188270) panicked at amari-discovery/tests/h4_optical_surface.rs:33:13:
+missing WasmGeometricLeeEncoder.encodeAmplitude
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    optical_catalog_distinguishes_width_and_field_amplitude
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p amari-discovery --test h4_optical_surface`
+```
