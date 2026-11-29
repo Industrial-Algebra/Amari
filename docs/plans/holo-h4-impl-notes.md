@@ -400,3 +400,30 @@ cargo doc -p amari-holographic -p amari-wasm -p amari-gpu -p amari-fusion -p ama
 ```
 
 Resolution: explicit duty ignores the envelope; exponent sign is attached to the positive carrier bin. The JS mask constructor still accepts unpacked binary values, while `fromPacked` validates literal mask bytes. On GPU bind the shader supplies the direction; the envelope is admitted from the f64 host product to prevent device denormal flushing from changing the law. Host rescaling protects the f32 similarity shader. Neither of the two recorded stops is open. No H5 selector closure, hardware, release, or independent-review claim.
+
+## Implementation review R1 — P1: represented GPU directions
+
+RED on `672a84c5` plus tests only, certified lavapipe environment, `cargo test -p amari-gpu --features holographic --test h4_optical_parity -- --nocapture`: exit 101, one selected. Distinct fields dispatched before testing exact identity on a separately allocated clone.
+```text
+running 1 test
+optical adapter: AdapterInfo { name: "llvmpipe (LLVM 21.1.8, 256 bits)", vendor: 65541, device: 0, device_type: Cpu, driver: "llvmpipe", driver_info: "Mesa 26.1.4 (LLVM 21.1.8)", backend: Vulkan }
+optical path: shader=false pixels=1024 masks=10 bytes_per_mask=128 (each byte and row checked)
+optical adapter: AdapterInfo { name: "llvmpipe (LLVM 21.1.8, 256 bits)", vendor: 65541, device: 0, device_type: Cpu, driver: "llvmpipe", driver_info: "Mesa 26.1.4 (LLVM 21.1.8)", backend: Vulkan }
+distinct-field WGSL cosine=0.32242775 CPU=0.32242775, pixels=4096
+
+thread 'h4_optical_parity' (3334101) panicked at amari-gpu/tests/h4_optical_parity.rs:30:17:
+assertion `left == right` failed
+  left: 0.99999994
+ right: 1.0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test h4_optical_parity ... FAILED
+
+failures:
+
+failures:
+    h4_optical_parity
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `-p amari-gpu --test h4_optical_parity`
+```
