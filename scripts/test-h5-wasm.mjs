@@ -19,6 +19,19 @@ close(s.softMinPair(...book, 1).amplitudeAt(0, 0), .90511650924);
 reject('ShapeMismatch', () => s.nearestCodeword(book[0], [...book, F.identity(1, 2)]));
 reject('EmptyInput', () => s.nearestCodeword(book[0], []));
 reject('InvalidFieldList', () => s.minAbsPhase([book[0], null]));
+// Admission must finish before borrowing any field, even for an array proxy.
+const throwingElement = Object.defineProperty([book[0]], 0, { get() { throw Error('getter'); } });
+const throwingLength = new Proxy(book, { get(target, key) {
+  if (key === 'length') throw Error('length');
+  return Reflect.get(target, key);
+} });
+const revoked = Proxy.revocable(book, {});
+revoked.revoke();
+const ingressErrors = [throwingElement, throwingLength, revoked.proxy].map(fields => {
+  try { s.minAbsPhase(fields); return 'accepted'; }
+  catch (e) { return e instanceof Error && !(e instanceof WebAssembly.RuntimeError) ? e.code : 'not a JS Error'; }
+});
+assert.deepEqual(ingressErrors, Array(3).fill('InvalidFieldList'));
 const freed = book[0].clone(); freed.free();
 reject('InvalidFieldList', () => s.maxAbsPhase([freed]));
 reject('InvalidBeta', () => s.softMinPair(...book, NaN));

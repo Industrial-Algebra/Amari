@@ -293,3 +293,78 @@ cargo clippy -p amari-holographic -p amari-wasm -p amari-gpu -p amari-fusion -p 
 cargo clippy -p amari-holographic --no-default-features --all-targets -- -D warnings 
 cargo doc -p amari-holographic -p amari-wasm -p amari-gpu -p amari-fusion -p amari-discovery --all-features --no-deps 
 ```
+
+## Implementation review R1: P2 #1 — typed list admission
+
+RED on `9bc9894c`, fresh `wasm-pack build --dev --target web` followed by `node scripts/test-h5-wasm.mjs "$pkg"`: build exit 0, Node exit 1. Verbatim:
+```text
+Amari WASM module initialized with complete mathematical computing support
+wasm-bindgen: imported JS function that was not marked as `catch` threw an error: getter
+
+Stack:
+Error: getter
+    at Array.get (file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h5-wasm.mjs:23:77)
+    at file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:22515:29
+    at logError (file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:23493:18)
+    at __wbg_get_d7176cfb76d71114 (file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:22514:57)
+    at amari_wasm.wasm.<js_sys[370c9384405b62c6]::Array<_>>::get::__wbg_get_d7176cfb76d71114 externref shim (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[38885]:0x82453b)
+    at amari_wasm.wasm.<js_sys[370c9384405b62c6]::Array>::get (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[10996]:0x632756)
+    at amari_wasm.wasm.amari_wasm[7c8ef35e6c92f00f]::optical::copy_fields (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[2539]:0x3a38b7)
+    at amari_wasm.wasm.<amari_wasm[7c8ef35e6c92f00f]::optical::WasmPhaseSelector>::min_abs_phase (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[3667]:0x44225b)
+    at amari_wasm.wasm.<amari_wasm[7c8ef35e6c92f00f]::optical::WasmPhaseSelector>::min_abs_phase::_::__wasm_bindgen_generated_WasmPhaseSelector_minAbsPhase::{closure#0} (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[3374]:0x41dc74)
+    at amari_wasm.wasm.wasm_bindgen[921f6625e59f6a0d]::__rt::maybe_catch_unwind::<<amari_wasm[7c8ef35e6c92f00f]::optical::WasmPhaseSelector>::min_abs_phase::_::__wasm_bindgen_generated_WasmPhaseSelector_minAbsPhase::{closure#0}, core[d941ad8722425d2e]::result::Result<amari_wasm[7c8ef35e6c92f00f]::optical::WasmOpticalRotorField, wasm_bindgen[921f6625e59f6a0d]::JsValue>> (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[22786]:0x774a8a)
+wasm-bindgen: imported JS function that was not marked as `catch` threw an error: length
+
+Stack:
+Error: length
+    at Object.get (file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h5-wasm.mjs:25:31)
+    at file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:22528:30
+    at logError (file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:23493:18)
+    at __wbg_length_b03a0fabb109b1e9 (file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:22527:60)
+    at amari_wasm.wasm.<js_sys[370c9384405b62c6]::Array<_>>::length::__wbg_length_b03a0fabb109b1e9 externref shim (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[40396]:0x82a8b3)
+    at amari_wasm.wasm.<js_sys[370c9384405b62c6]::Array>::length (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[15094]:0x6cce5e)
+    at amari_wasm.wasm.amari_wasm[7c8ef35e6c92f00f]::optical::copy_fields (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[2539]:0x3a3832)
+    at amari_wasm.wasm.<amari_wasm[7c8ef35e6c92f00f]::optical::WasmPhaseSelector>::min_abs_phase (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[3667]:0x44225b)
+    at amari_wasm.wasm.<amari_wasm[7c8ef35e6c92f00f]::optical::WasmPhaseSelector>::min_abs_phase::_::__wasm_bindgen_generated_WasmPhaseSelector_minAbsPhase::{closure#0} (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[3374]:0x41dc74)
+    at amari_wasm.wasm.wasm_bindgen[921f6625e59f6a0d]::__rt::maybe_catch_unwind::<<amari_wasm[7c8ef35e6c92f00f]::optical::WasmPhaseSelector>::min_abs_phase::_::__wasm_bindgen_generated_WasmPhaseSelector_minAbsPhase::{closure#0}, core[d941ad8722425d2e]::result::Result<amari_wasm[7c8ef35e6c92f00f]::optical::WasmOpticalRotorField, wasm_bindgen[921f6625e59f6a0d]::JsValue>> (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[22786]:0x774a8a)
+wasm-bindgen: imported JS function that was not marked as `catch` threw an error: Cannot perform 'IsArray' on a proxy that has been revoked
+
+Stack:
+TypeError: Cannot perform 'IsArray' on a proxy that has been revoked
+    at Array.isArray (<anonymous>)
+    at file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:22523:31
+    at logError (file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:23493:18)
+    at __wbg_isArray_bcf1376d0d732d08 (file:///tmp/tmp.ekLUq7DjCv/amari_wasm.js:22522:61)
+    at amari_wasm.wasm.<js_sys[370c9384405b62c6]::Array>::is_array::__wbg_isArray_bcf1376d0d732d08 externref shim (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[40402]:0x82a8e9)
+    at amari_wasm.wasm.<js_sys[370c9384405b62c6]::Array>::is_array (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[16693]:0x6f9d14)
+    at amari_wasm.wasm.<js_sys[370c9384405b62c6]::Array as wasm_bindgen[921f6625e59f6a0d]::cast::JsCast>::is_type_of (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[26680]:0x7ac42d)
+    at amari_wasm.wasm.<wasm_bindgen[921f6625e59f6a0d]::JsValue as wasm_bindgen[921f6625e59f6a0d]::cast::JsCast>::has_type::<js_sys[370c9384405b62c6]::Array> (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[27787]:0x7ba192)
+    at amari_wasm.wasm.<wasm_bindgen[921f6625e59f6a0d]::JsValue as wasm_bindgen[921f6625e59f6a0d]::cast::JsCast>::dyn_ref::<js_sys[370c9384405b62c6]::Array> (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[20740]:0x7515c0)
+    at amari_wasm.wasm.amari_wasm[7c8ef35e6c92f00f]::optical::copy_fields (wasm://wasm/amari_wasm.wasm-04160b2a:wasm-function[2539]:0x3a3775)
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
++   undefined,
++   undefined,
++   undefined
+-   'InvalidFieldList',
+-   'InvalidFieldList',
+-   'InvalidFieldList'
+  ]
+
+    at file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h5-wasm.mjs:34:8 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [ undefined, undefined, undefined ],
+  expected: [ 'InvalidFieldList', 'InvalidFieldList', 'InvalidFieldList' ],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.18.0
+```
