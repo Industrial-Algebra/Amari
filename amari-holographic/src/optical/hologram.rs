@@ -54,11 +54,26 @@ fn packed_len(n: usize) -> usize {
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serialize", serde(try_from = "MaskWire"))]
 pub struct BinaryHologram {
     /// Packed binary pattern (1 bit per pixel)
     data: Vec<u8>,
     /// Pattern dimensions (width, height)
     dimensions: (usize, usize),
+}
+
+#[cfg(feature = "serialize")]
+#[derive(Deserialize)]
+struct MaskWire {
+    data: Vec<u8>,
+    dimensions: (usize, usize),
+}
+#[cfg(feature = "serialize")]
+impl TryFrom<MaskWire> for BinaryHologram {
+    type Error = OpticalError;
+    fn try_from(w: MaskWire) -> Result<Self, Self::Error> {
+        Self::from_packed(w.data, w.dimensions)
+    }
 }
 
 impl BinaryHologram {

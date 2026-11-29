@@ -54,6 +54,7 @@ impl core::fmt::Display for SymbolId {
 /// Deterministic codebook generation parameters.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serialize", serde(try_from = "BookConfigWire"))]
 pub struct CodebookConfig {
     /// Grid dimensions for all fields.
     dimensions: (usize, usize),
@@ -62,6 +63,20 @@ pub struct CodebookConfig {
     /// Symbol-specific seeds are derived from this base seed
     /// combined with the symbol name.
     base_seed: u64,
+}
+
+#[cfg(feature = "serialize")]
+#[derive(Deserialize)]
+struct BookConfigWire {
+    dimensions: (usize, usize),
+    base_seed: u64,
+}
+#[cfg(feature = "serialize")]
+impl TryFrom<BookConfigWire> for CodebookConfig {
+    type Error = OpticalError;
+    fn try_from(w: BookConfigWire) -> Result<Self, Self::Error> {
+        Self::new(w.dimensions, w.base_seed)
+    }
 }
 
 impl CodebookConfig {

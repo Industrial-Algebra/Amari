@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 /// private so an invalid shape cannot be installed afterwards.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serialize", serde(try_from = "LeeConfigWire"))]
 pub struct LeeEncoderConfig {
     /// Carrier spatial frequency (cycles per pixel).
     ///
@@ -40,6 +41,21 @@ pub struct LeeEncoderConfig {
 
     /// Grid dimensions (width, height).
     dimensions: (usize, usize),
+}
+
+#[cfg(feature = "serialize")]
+#[derive(Deserialize)]
+struct LeeConfigWire {
+    carrier_frequency: f32,
+    carrier_angle: f32,
+    dimensions: (usize, usize),
+}
+#[cfg(feature = "serialize")]
+impl TryFrom<LeeConfigWire> for LeeEncoderConfig {
+    type Error = OpticalError;
+    fn try_from(w: LeeConfigWire) -> Result<Self, Self::Error> {
+        Self::with_angle(w.dimensions, w.carrier_frequency, w.carrier_angle)
+    }
 }
 
 impl LeeEncoderConfig {

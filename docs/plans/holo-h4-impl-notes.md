@@ -273,3 +273,5 @@ test result: FAILED. 3 passed; 8 failed; 0 ignored; 0 measured; 10 filtered out;
 
 error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
 ```
+
+GREEN: serde-enabled all-feature debug and release H4 21/21 each, all-feature crate 241 passed / 15 ignored, exit 0. Raw decode routes through the same storage/config constructors.

@@ -80,6 +80,7 @@ fn phase_rotor(phase: f32) -> (f32, f32) {
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serialize", serde(try_from = "FieldWire"))]
 pub struct OpticalRotorField {
     /// Scalar parts: cos(φ) terms
     pub(crate) scalar: Vec<f32>,
@@ -89,6 +90,22 @@ pub struct OpticalRotorField {
     pub(crate) amplitude: Vec<f32>,
     /// Grid dimensions (width, height)
     pub(crate) dimensions: (usize, usize),
+}
+
+#[cfg(feature = "serialize")]
+#[derive(Deserialize)]
+struct FieldWire {
+    scalar: Vec<f32>,
+    bivector: Vec<f32>,
+    amplitude: Vec<f32>,
+    dimensions: (usize, usize),
+}
+#[cfg(feature = "serialize")]
+impl TryFrom<FieldWire> for OpticalRotorField {
+    type Error = OpticalError;
+    fn try_from(w: FieldWire) -> Result<Self, Self::Error> {
+        Self::from_components(w.scalar, w.bivector, w.amplitude, w.dimensions)
+    }
 }
 
 /// Admit an arithmetic envelope without erasing a nonzero value on narrowing.
