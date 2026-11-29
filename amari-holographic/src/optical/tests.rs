@@ -53,7 +53,7 @@ fn test_inverse_negates_phase() {
     let algebra = OpticalFieldAlgebra::new((4, 1)).unwrap();
     let field = OpticalRotorField::from_phase(vec![0.0, FRAC_PI_4, FRAC_PI_2, PI], (4, 1)).unwrap();
 
-    let inv = algebra.inverse(&field).unwrap();
+    let inv = algebra.checked_inverse(&field).unwrap();
 
     assert_approx_eq!(inv.phase_at(0, 0).unwrap(), 0.0);
     assert_approx_eq!(inv.phase_at(1, 0).unwrap(), -FRAC_PI_4);
@@ -67,7 +67,7 @@ fn test_bind_inverse_identity() {
     let algebra = OpticalFieldAlgebra::new((64, 64)).unwrap();
     let field = OpticalRotorField::random((64, 64), 42).unwrap();
 
-    let inv = algebra.inverse(&field).unwrap();
+    let inv = algebra.checked_inverse(&field).unwrap();
     let product = algebra.bind(&field, &inv).unwrap();
 
     // Should be identity (phase = 0 everywhere)
@@ -409,8 +409,10 @@ fn test_zero_amplitude_handling() {
     let zero_amp = OpticalRotorField::uniform(FRAC_PI_4, 0.0, (4, 1)).unwrap();
 
     // Similarity should handle zero amplitude gracefully
-    let sim = algebra.similarity(&normal, &zero_amp).unwrap();
-    assert!(sim.abs() < 0.1 || !sim.is_nan());
+    assert_eq!(
+        algebra.similarity(&normal, &zero_amp),
+        Err(OpticalError::ZeroNorm)
+    );
 }
 
 #[test]
@@ -420,7 +422,7 @@ fn test_phase_wrapping() {
 
     let near_pi =
         OpticalRotorField::from_phase(vec![PI - 0.01, -PI + 0.01, PI, -PI], (4, 1)).unwrap();
-    let inv = algebra.inverse(&near_pi).unwrap();
+    let inv = algebra.checked_inverse(&near_pi).unwrap();
 
     // Inverse should have opposite phases (mod 2π)
     for i in 0..4 {

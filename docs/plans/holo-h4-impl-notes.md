@@ -141,3 +141,5 @@ amari-holographic/tests/h4_optical.rs:153:14: error[E0599]: no method named `che
 amari-holographic/tests/h4_optical.rs:197:32: error[E0599]: no method named `conjugate` found for struct `OpticalFieldAlgebra` in the current scope: method not found in `OpticalFieldAlgebra`
 error: could not compile `amari-holographic` (test "h4_optical") due to 5 previous errors
 ```
+
+GREEN: `cargo test -p amari-holographic --all-features --test h4_optical` debug and release each 6/6; unfiltered `cargo test -p amari-holographic --all-features` 227 passed / 16 ignored, exit 0.

@@ -91,7 +91,23 @@ pub struct OpticalRotorField {
     pub(crate) dimensions: (usize, usize),
 }
 
+/// Admit an arithmetic envelope without erasing a nonzero value on narrowing.
+pub(super) fn envelope(value: f64) -> Result<f32, OpticalError> {
+    let rounded = value as f32;
+    if !rounded.is_finite() || value < 0.0 || (value != 0.0 && rounded == 0.0) {
+        Err(OpticalError::Unrepresentable)
+    } else {
+        Ok(rounded)
+    }
+}
+
 impl OpticalRotorField {
+    pub(super) fn direction(&self, i: usize) -> (f64, f64) {
+        let (s, b) = (f64::from(self.scalar[i]), f64::from(self.bivector[i]));
+        let norm = s.hypot(b);
+        (s / norm, b / norm)
+    }
+
     /// Checked constructor from stored subalgebra components.
     ///
     /// This is the single validated ingress for already-separated scalar,
@@ -384,20 +400,18 @@ impl OpticalRotorField {
     /// # Errors
     ///
     /// [`OpticalError::ZeroNorm`] when every envelope is zero, and
-    /// [`OpticalError::NonFinite`] when the reciprocal scale is not
-    /// representable.
+    /// [`OpticalError::Unrepresentable`] when a nonzero normalized pixel would round to zero.
     pub fn normalize(&mut self) -> Result<(), OpticalError> {
         let energy = self.total_energy();
         if energy == 0.0 {
             return Err(OpticalError::ZeroNorm);
         }
-        let scale = 1.0 / energy.sqrt();
-        if !scale.is_finite() {
-            return Err(OpticalError::NonFinite);
-        }
-        for a in &mut self.amplitude {
-            *a = (*a as f64 * scale) as f32;
-        }
+        let norm = energy.sqrt();
+        self.amplitude = self
+            .amplitude
+            .iter()
+            .map(|&a| envelope(f64::from(a) / norm))
+            .collect::<Result<_, _>>()?;
         Ok(())
     }
 

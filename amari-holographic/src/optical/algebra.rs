@@ -3,16 +3,18 @@
 //! Provides VSA (Vector Symbolic Architecture) operations on optical
 //! rotor fields using geometric algebra.
 
-use super::rotor_field::OpticalRotorField;
+use super::rotor_field::{envelope, OpticalRotorField};
 use super::{field_area, OpticalError};
 
 /// Algebra instance for optical rotor fields.
 ///
 /// Provides binding algebra operations on `OpticalRotorField`:
-/// - **Binding**: Rotor multiplication (phase addition)
-/// - **Bundling**: Weighted rotor sum with normalization
-/// - **Similarity**: Normalized inner product
-/// - **Inverse**: Rotor reverse (phase negation)
+/// - **Binding**: Complex multiplication of the represented directions
+///   (phase addition) with the envelope product
+/// - **Bundling**: Weighted complex sum, polar-decomposed per pixel
+/// - **Similarity**: Normalized inner product over the full complex field
+/// - **Conjugate**: Rotor reverse (phase negation), envelope unchanged
+/// - **Checked inverse**: Certified reciprocal `conj(u)/A` with identity checks
 ///
 /// # Example
 ///
@@ -28,10 +30,10 @@ use super::{field_area, OpticalError};
 /// // Binding adds phases
 /// let bound = algebra.bind(&field_a, &field_b).unwrap();
 ///
-/// // Inverse negates phase
-/// let inv = algebra.inverse(&field_a).unwrap();
+/// // Checked inverse negates phase and reciprocates the envelope
+/// let inv = algebra.checked_inverse(&field_a).unwrap();
 ///
-/// // bind(a, inverse(a)) ≈ identity
+/// // bind(a, checked_inverse(a)) ≈ identity
 /// let identity = algebra.bind(&field_a, &inv).unwrap();
 /// assert!((identity.phase_at(0, 0).unwrap()).abs() < 1e-5);
 ///
@@ -104,7 +106,9 @@ impl OpticalFieldAlgebra {
     ///
     /// Returns [`OpticalError::ShapeMismatch`] if either field has dimensions
     /// other than the algebra's checked shape. The arithmetic result is
-    /// validated before it is returned.
+    /// validated before it is returned, and
+    /// [`OpticalError::Unrepresentable`] is returned when the envelope product
+    /// overflows or a nonzero product would round to zero.
     pub fn bind(
         &self,
         a: &OpticalRotorField,
@@ -118,25 +122,20 @@ impl OpticalFieldAlgebra {
         let mut bivector = Vec::with_capacity(n);
         let mut amplitude = Vec::with_capacity(n);
 
-        let a_s = a.scalars();
-        let a_b = a.bivectors();
-        let b_s = b.scalars();
-        let b_b = b.bivectors();
         let a_amp = a.amplitudes();
         let b_amp = b.amplitudes();
 
         for i in 0..n {
-            // Rotor product: (a_s + a_b·e₁₂)(b_s + b_b·e₁₂)
-            // Scalar part: a_s·b_s - a_b·b_b
-            // Bivector part: a_s·b_b + a_b·b_s
-            let (x, y) = (f64::from(a_s[i]), f64::from(a_b[i]));
-            let (u, v) = (f64::from(b_s[i]), f64::from(b_b[i]));
-            let (s, b) = (x * u - y * v, x * v + y * u);
-            let norm = s.hypot(b);
+            // Complex multiplication of the represented directions.
+            let (x, y) = a.direction(i);
+            let (u, v) = b.direction(i);
+            let (s, bv) = (x * u - y * v, x * v + y * u);
+            let norm = s.hypot(bv);
+            // Reproject the product direction separately from the envelope.
             scalar.push((s / norm) as f32);
-            bivector.push((b / norm) as f32);
-            // Amplitudes multiply
-            amplitude.push(a_amp[i] * b_amp[i]);
+            bivector.push((bv / norm) as f32);
+            // Envelopes multiply; narrowing is checked for overflow/underflow.
+            amplitude.push(envelope(f64::from(a_amp[i]) * f64::from(b_amp[i]))?);
         }
 
         OpticalRotorField::from_components(scalar, bivector, amplitude, self.dimensions)
@@ -144,13 +143,14 @@ impl OpticalFieldAlgebra {
 
     /// Bundling via weighted rotor sum.
     ///
-    /// Computes a weighted superposition of rotor fields:
+    /// Computes the weighted complex sum of the represented coefficients:
     /// ```text
-    /// R_sum = Σ wᵢ · Aᵢ · Rᵢ
+    /// z_sum = Σ wᵢ · Aᵢ · uᵢ
     /// ```
     ///
-    /// The result is normalized so that the rotor part is unit length.
-    /// The amplitude is set to the magnitude of the weighted sum.
+    /// Each pixel is polar-decomposed into a unit direction and a nonnegative
+    /// envelope, with no fixed tiny-signal floor. An exactly-zero resultant
+    /// becomes the identity direction `(1, 0)` with envelope zero.
     ///
     /// # Arguments
     ///
@@ -162,8 +162,9 @@ impl OpticalFieldAlgebra {
     /// Returns [`OpticalError::LengthMismatch`] if `elements` and `weights`
     /// differ in length, [`OpticalError::EmptyInput`] for an empty bundle,
     /// [`OpticalError::ShapeMismatch`] for a field with the wrong dimensions,
-    /// and [`OpticalError::NonFinite`] for a non-finite weight. The arithmetic
-    /// result is validated before it is returned.
+    /// [`OpticalError::NonFinite`] for a non-finite weight, and
+    /// [`OpticalError::Unrepresentable`] when a nonzero resultant envelope
+    /// overflows or would round to zero.
     pub fn bundle(
         &self,
         elements: &[OpticalRotorField],
@@ -181,36 +182,39 @@ impl OpticalFieldAlgebra {
         }
 
         let n = elements[0].len();
-        let mut scalar = vec![0.0f32; n];
-        let mut bivector = vec![0.0f32; n];
-        let mut amplitude = vec![0.0f32; n];
+        // Accumulate the full complex sum in f64, with signed weights.
+        let mut real = vec![0.0f64; n];
+        let mut imag = vec![0.0f64; n];
 
         for (elem, &w) in elements.iter().zip(weights) {
             if !w.is_finite() {
                 return Err(OpticalError::NonFinite);
             }
+            let weight = f64::from(w);
+            let amp = elem.amplitudes();
             for i in 0..n {
-                // Weight applies to full rotor (including amplitude)
-                let weighted_amp = w * elem.amplitudes()[i];
-                scalar[i] += weighted_amp * elem.scalars()[i];
-                bivector[i] += weighted_amp * elem.bivectors()[i];
+                let (s, b) = elem.direction(i);
+                let scaled = weight * f64::from(amp[i]);
+                real[i] += scaled * s;
+                imag[i] += scaled * b;
             }
         }
 
-        // Compute resulting amplitude and normalize rotor parts
-        for i in 0..n {
-            let s = scalar[i];
-            let b = bivector[i];
-            let r = (s * s + b * b).sqrt();
+        let mut scalar = Vec::with_capacity(n);
+        let mut bivector = Vec::with_capacity(n);
+        let mut amplitude = Vec::with_capacity(n);
 
-            if r > 1e-10 {
-                amplitude[i] = r;
-                scalar[i] = s / r;
-                bivector[i] = b / r;
+        // Polar-decompose each pixel with no fixed tiny-signal floor.
+        for i in 0..n {
+            let r = real[i].hypot(imag[i]);
+            if r == 0.0 {
+                scalar.push(1.0);
+                bivector.push(0.0);
+                amplitude.push(0.0);
             } else {
-                amplitude[i] = 0.0;
-                scalar[i] = 1.0;
-                bivector[i] = 0.0;
+                scalar.push((real[i] / r) as f32);
+                bivector.push((imag[i] / r) as f32);
+                amplitude.push(envelope(r)?);
             }
         }
 
@@ -232,25 +236,25 @@ impl OpticalFieldAlgebra {
         self.bundle(elements, &weights)
     }
 
-    /// Similarity via normalized rotor inner product.
+    /// Similarity via the normalized complex inner product.
     ///
-    /// Computes:
+    /// With `z_i = A_i·u_i` written per pixel, computes in `f64`:
     /// ```text
-    /// sim(a, b) = ⟨R_a† · R_b⟩₀ integrated over field / (||a|| · ||b||)
+    /// sim(a, b) = Re Σ conj(z_a) z_b / (sqrt(Σ A_a²) · sqrt(Σ A_b²))
     /// ```
-    ///
-    /// where R† is the rotor reverse (complex conjugate).
     ///
     /// # Properties
     ///
-    /// - `similarity(a, a) = 1.0`
-    /// - `similarity(a, inverse(a)) = 1.0` (same phase magnitude)
+    /// - `similarity(a, a) = 1.0` for any nonzero field
+    /// - Antipodal phase fields give `-1.0`; quadrature gives `0.0`
     /// - Random fields have near-zero similarity (quasi-orthogonal)
     ///
     /// # Errors
     ///
     /// Returns [`OpticalError::ShapeMismatch`] if either field has dimensions
-    /// other than the algebra's checked shape.
+    /// other than the algebra's checked shape, and
+    /// [`OpticalError::ZeroNorm`] when either field has zero total energy
+    /// (there is no fixed norm floor).
     pub fn similarity(
         &self,
         a: &OpticalRotorField,
@@ -260,58 +264,121 @@ impl OpticalFieldAlgebra {
         self.check_shape(b)?;
 
         let n = a.len();
-        let mut sum = 0.0f32;
-        let mut norm_a = 0.0f32;
-        let mut norm_b = 0.0f32;
+        let mut sum = 0.0f64;
+        let mut norm_a = 0.0f64;
+        let mut norm_b = 0.0f64;
 
-        let a_s = a.scalars();
-        let a_b = a.bivectors();
-        let b_s = b.scalars();
-        let b_b = b.bivectors();
         let a_amp = a.amplitudes();
         let b_amp = b.amplitudes();
 
         for i in 0..n {
-            // R_a† · R_b = (a_s - a_b·e₁₂)(b_s + b_b·e₁₂)
-            // Scalar part = a_s·b_s + a_b·b_b (note: + because of conjugate)
-            let inner = a_s[i] * b_s[i] + a_b[i] * b_b[i];
-            sum += a_amp[i] * b_amp[i] * inner;
-            norm_a += a_amp[i] * a_amp[i];
-            norm_b += b_amp[i] * b_amp[i];
+            // Re(z_a^* z_b) = A_a A_b Re(u_a^* u_b), with z = A u.
+            let (ax, ay) = a.direction(i);
+            let (bx, by) = b.direction(i);
+            let aa = f64::from(a_amp[i]);
+            let bb = f64::from(b_amp[i]);
+            sum += aa * bb * (ax * bx + ay * by);
+            norm_a += aa * aa;
+            norm_b += bb * bb;
         }
 
-        let denom = (norm_a * norm_b).sqrt();
-        let result = if denom > 1e-10 { sum / denom } else { 0.0 };
+        if norm_a == 0.0 || norm_b == 0.0 {
+            return Err(OpticalError::ZeroNorm);
+        }
+        let denom = norm_a.sqrt() * norm_b.sqrt();
+        if denom == 0.0 || !denom.is_finite() || !sum.is_finite() {
+            return Err(OpticalError::NonFinite);
+        }
+        // Rounding can only push a normalized inner product just outside
+        // [-1, 1]; clamp so every successful result is a valid cosine.
+        let result = (sum / denom).clamp(-1.0, 1.0);
         if !result.is_finite() {
             return Err(OpticalError::NonFinite);
         }
-        Ok(result)
+        Ok(result as f32)
     }
 
-    /// Inverse via rotor reverse (= phase negation).
+    /// Conjugate via rotor reverse (= phase negation).
     ///
     /// The reverse of a rotor negates its bivector part:
     /// ```text
     /// (a_s + a_b·e₁₂)† = a_s - a_b·e₁₂
     /// ```
     ///
-    /// This corresponds to phase negation:
-    /// ```text
-    /// exp(φ·e₁₂)† = exp(-φ·e₁₂)
-    /// ```
+    /// Writing a field as `z = A·u`, conjugation maps `(u, A) → (conj(u), A)`:
+    /// the represented direction is reversed but the envelope is unchanged.
+    /// This is an adjoint, not a reciprocal; see [`Self::checked_inverse`] for
+    /// the operation that also inverts the envelope.
     ///
-    /// # Property
+    /// # Errors
     ///
-    /// `bind(a, inverse(a)) = identity` (approximately, for unit rotors)
-    pub fn inverse(&self, a: &OpticalRotorField) -> Result<OpticalRotorField, OpticalError> {
-        self.check_shape(a)?;
-        let bivector = a.bivectors().iter().map(|&b| -b).collect();
+    /// Returns [`OpticalError::ShapeMismatch`] for a field with dimensions
+    /// other than the algebra's checked shape.
+    pub fn conjugate(&self, field: &OpticalRotorField) -> Result<OpticalRotorField, OpticalError> {
+        self.check_shape(field)?;
+        let bivector = field.bivectors().iter().map(|&b| -b).collect();
         OpticalRotorField::from_components(
-            a.scalars().to_vec(),
+            field.scalars().to_vec(),
             bivector,
-            a.amplitudes().to_vec(),
+            field.amplitudes().to_vec(),
             self.dimensions,
         )
+    }
+
+    /// Certified reciprocal: `(u, A) → (conj(u), 1/A)` per pixel.
+    ///
+    /// Unlike [`Self::conjugate`], this also inverts the envelope, so both
+    /// `bind(key, checked_inverse(key))` and `bind(checked_inverse(key), key)`
+    /// reproduce the identity `1 + 0i` within the certified residual.
+    ///
+    /// # Errors
+    ///
+    /// - [`OpticalError::ShapeMismatch`] for the wrong receiver shape;
+    /// - [`OpticalError::SingularEnvelope`] for any exactly-zero envelope
+    ///   pixel (there is no epsilon singularity cutoff);
+    /// - [`OpticalError::Unrepresentable`] when `1/A` overflows or when a
+    ///   nonzero reciprocal would round to a zero `f32`;
+    /// - [`OpticalError::InverseResidual`] when either full identity product
+    ///   exceeds the per-pixel `5e-7` absolute residual bound.
+    pub fn checked_inverse(
+        &self,
+        field: &OpticalRotorField,
+    ) -> Result<OpticalRotorField, OpticalError> {
+        const IDENTITY_RESIDUAL: f64 = 5e-7;
+
+        self.check_shape(field)?;
+        let n = field.len();
+        let mut scalar = Vec::with_capacity(n);
+        let mut bivector = Vec::with_capacity(n);
+        let mut amplitude = Vec::with_capacity(n);
+
+        for i in 0..n {
+            let a = f64::from(field.amplitudes()[i]);
+            if a == 0.0 {
+                return Err(OpticalError::SingularEnvelope);
+            }
+            let reciprocal = envelope(1.0 / a)?;
+            let (s, b) = field.direction(i);
+            scalar.push(s as f32);
+            bivector.push((-b) as f32);
+            amplitude.push(reciprocal);
+        }
+
+        let inverse =
+            OpticalRotorField::from_components(scalar, bivector, amplitude, self.dimensions)?;
+
+        // Certify both full identity products against 1 + 0i.
+        for product in [self.bind(field, &inverse)?, self.bind(&inverse, field)?] {
+            for i in 0..product.len() {
+                let (s, b) = product.direction(i);
+                let a = f64::from(product.amplitudes()[i]);
+                if (a * s - 1.0).abs() > IDENTITY_RESIDUAL || (a * b).abs() > IDENTITY_RESIDUAL {
+                    return Err(OpticalError::InverseResidual);
+                }
+            }
+        }
+
+        Ok(inverse)
     }
 
     /// Unbind operation: retrieve associated value.
@@ -319,7 +386,9 @@ impl OpticalFieldAlgebra {
     /// Given `bound = bind(key, value)`, calling `unbind(key, bound)`
     /// returns (approximately) `value`.
     ///
-    /// This is equivalent to `bind(inverse(key), bound)`.
+    /// This is `bind(checked_inverse(key)?, bound)`, so a zero or
+    /// unrepresentable key envelope and any arithmetic failure propagate
+    /// instead of silently renormalizing.
     pub fn unbind(
         &self,
         key: &OpticalRotorField,
@@ -327,11 +396,21 @@ impl OpticalFieldAlgebra {
     ) -> Result<OpticalRotorField, OpticalError> {
         self.check_shape(key)?;
         self.check_shape(bound)?;
-        let key_inv = self.inverse(key)?;
+        let key_inv = self.checked_inverse(key)?;
         self.bind(&key_inv, bound)
     }
 
-    /// Scale a field's amplitude by a constant factor.
+    /// Scale a field by a real factor.
+    ///
+    /// The represented direction rotates by π for a negative factor, while
+    /// the envelope is scaled by `|factor|` and stays nonnegative.
+    ///
+    /// # Errors
+    ///
+    /// [`OpticalError::ShapeMismatch`] for the wrong receiver shape,
+    /// [`OpticalError::NonFinite`] for a non-finite factor, and
+    /// [`OpticalError::Unrepresentable`] when the scaled envelope overflows or
+    /// a nonzero envelope would round to zero.
     pub fn scale(
         &self,
         field: &OpticalRotorField,
@@ -341,13 +420,21 @@ impl OpticalFieldAlgebra {
         if !factor.is_finite() {
             return Err(OpticalError::NonFinite);
         }
-        let amplitude = field.amplitudes().iter().map(|&a| a * factor).collect();
-        OpticalRotorField::from_components(
-            field.scalars().to_vec(),
-            field.bivectors().to_vec(),
-            amplitude,
-            self.dimensions,
-        )
+        let magnitude = f64::from(factor).abs();
+        let amplitude = field
+            .amplitudes()
+            .iter()
+            .map(|&a| envelope(f64::from(a) * magnitude))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (scalar, bivector) = if factor < 0.0 {
+            (
+                field.scalars().iter().map(|&s| -s).collect(),
+                field.bivectors().iter().map(|&b| -b).collect(),
+            )
+        } else {
+            (field.scalars().to_vec(), field.bivectors().to_vec())
+        };
+        OpticalRotorField::from_components(scalar, bivector, amplitude, self.dimensions)
     }
 
     /// Add a constant phase to all pixels.
@@ -367,12 +454,25 @@ impl OpticalFieldAlgebra {
     }
 
     /// Compute the average phase (circular mean) of a field.
+    ///
+    /// # Errors
+    ///
+    /// [`OpticalError::ShapeMismatch`] for the wrong receiver shape,
+    /// [`OpticalError::UndefinedPhase`] when the rotor resultant is exactly
+    /// zero, and [`OpticalError::NonFinite`] if the angle is not finite.
     pub fn mean_phase(&self, field: &OpticalRotorField) -> Result<f32, OpticalError> {
         self.check_shape(field)?;
-        let n = field.len() as f32;
-        let sum_s: f32 = field.scalars().iter().sum();
-        let sum_b: f32 = field.bivectors().iter().sum();
-        let result = (sum_b / n).atan2(sum_s / n);
+        let mut sum_s = 0.0f64;
+        let mut sum_b = 0.0f64;
+        for i in 0..field.len() {
+            let (s, b) = field.direction(i);
+            sum_s += s;
+            sum_b += b;
+        }
+        if sum_s == 0.0 && sum_b == 0.0 {
+            return Err(OpticalError::UndefinedPhase);
+        }
+        let result = sum_b.atan2(sum_s) as f32;
         if !result.is_finite() {
             return Err(OpticalError::NonFinite);
         }
@@ -380,13 +480,23 @@ impl OpticalFieldAlgebra {
     }
 
     /// Compute phase variance (circular variance) of a field.
+    ///
+    /// # Errors
+    ///
+    /// [`OpticalError::ShapeMismatch`] for the wrong receiver shape, and
+    /// [`OpticalError::NonFinite`] if the variance is not finite.
     pub fn phase_variance(&self, field: &OpticalRotorField) -> Result<f32, OpticalError> {
         self.check_shape(field)?;
-        let n = field.len() as f32;
-        let sum_s: f32 = field.scalars().iter().sum();
-        let sum_b: f32 = field.bivectors().iter().sum();
-        let r = ((sum_s / n).powi(2) + (sum_b / n).powi(2)).sqrt();
-        let result = 1.0 - r;
+        let n = field.len();
+        let mut sum_s = 0.0f64;
+        let mut sum_b = 0.0f64;
+        for i in 0..n {
+            let (s, b) = field.direction(i);
+            sum_s += s;
+            sum_b += b;
+        }
+        let resultant = sum_s.hypot(sum_b) / n as f64;
+        let result = (1.0 - resultant) as f32;
         if !result.is_finite() {
             return Err(OpticalError::NonFinite);
         }
@@ -426,12 +536,12 @@ mod tests {
     }
 
     #[test]
-    fn test_inverse_negates_phase() {
+    fn test_checked_inverse_negates_phase() {
         let algebra = OpticalFieldAlgebra::new((4, 1)).unwrap();
         let field =
             OpticalRotorField::from_phase(vec![0.0, FRAC_PI_4, FRAC_PI_2, PI], (4, 1)).unwrap();
 
-        let inv = algebra.inverse(&field).unwrap();
+        let inv = algebra.checked_inverse(&field).unwrap();
 
         assert!(approx_eq(inv.phase_at(0, 0).unwrap(), 0.0, 1e-5));
         assert!(approx_eq(inv.phase_at(1, 0).unwrap(), -FRAC_PI_4, 1e-5));
@@ -450,7 +560,7 @@ mod tests {
         let algebra = OpticalFieldAlgebra::new((64, 64)).unwrap();
         let field = OpticalRotorField::random((64, 64), 42).unwrap();
 
-        let inv = algebra.inverse(&field).unwrap();
+        let inv = algebra.checked_inverse(&field).unwrap();
         let product = algebra.bind(&field, &inv).unwrap();
 
         // Should be identity (phase = 0 everywhere)
@@ -619,11 +729,17 @@ mod tests {
             OpticalError::ShapeMismatch
         );
         assert_eq!(
-            algebra.inverse(&wrong).unwrap_err(),
+            algebra.checked_inverse(&wrong).unwrap_err(),
             OpticalError::ShapeMismatch
         );
         assert_eq!(
-            algebra.bundle(&[wrong.clone()], &[1.0]).unwrap_err(),
+            algebra.conjugate(&wrong).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+        assert_eq!(
+            algebra
+                .bundle(std::slice::from_ref(&wrong), &[1.0])
+                .unwrap_err(),
             OpticalError::ShapeMismatch
         );
         assert_eq!(
