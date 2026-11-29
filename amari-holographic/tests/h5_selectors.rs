@@ -60,6 +60,48 @@ fn exact_cancellation_has_canonical_direction() {
 }
 
 #[test]
+fn query_changes_winner() {
+    let s = PhaseSelector::new((1, 1)).unwrap();
+    let book = [one(1., 0.), one(2., 1.)];
+    for index in [1, 0] {
+        let m = s.nearest_codeword(&book[index], &book).unwrap();
+        assert_eq!((m.index, m.mean_distance), (index, 0.));
+    }
+    let a = &book[1];
+    assert_eq!(
+        s.nearest_codeword(a, &[a.clone(), a.clone()])
+            .unwrap()
+            .index,
+        0
+    );
+    close(
+        s.mean_phase_distance(
+            &one(std::f32::consts::PI - 0.01, 1.),
+            &one(-std::f32::consts::PI + 0.01, 1.),
+        )
+        .unwrap(),
+        0.02,
+    );
+    assert_eq!(s.nearest_codeword(a, &[]).unwrap_err(), E::EmptyInput);
+    assert_eq!(
+        s.nearest_codeword(a, &[a.clone(), F::identity((1, 2)).unwrap()])
+            .unwrap_err(),
+        E::ShapeMismatch
+    );
+}
+
+#[test]
+fn nearest_is_a_book_entry() {
+    let s = PhaseSelector::new((2, 1)).unwrap();
+    let q = F::identity(s.dimensions()).unwrap();
+    let book = [[0., 2.], [1., 0.]].map(|p| F::from_phase(p.into(), s.dimensions()).unwrap());
+    close(s.mean_phase_distance(&q, &book[0]).unwrap(), 1.);
+    let m = s.nearest_codeword(&q, &book).unwrap();
+    assert_eq!(m.index, 1);
+    close(m.mean_distance, 0.5);
+}
+
+#[test]
 fn rotation_does_not_distribute() {
     let s = PhaseSelector::new((1, 1)).unwrap();
     let g = OpticalFieldAlgebra::new(s.dimensions()).unwrap();
