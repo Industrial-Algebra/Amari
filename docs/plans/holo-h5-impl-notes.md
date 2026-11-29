@@ -370,3 +370,39 @@ Node.js v24.18.0
 ```
 
 GREEN: fresh dev web build and same Node script, both exit 0. Throwing index getter, throwing length getter and revoked array proxy all produce `InvalidFieldList`; input handles remain usable. All list properties are read into a JS-reference snapshot before borrowing its fields.
+
+## Implementation review R1: P2 #2 — simulator phase wrap
+
+RED on `ff125cad`: in `examples-suite`, `vitest run src/pages/Holographic.test.tsx` ran the actual card with fixed draws, 1 failed, exit 1. Verbatim:
+```text
+ FAIL  src/pages/Holographic.test.tsx > selects the nearest complete codeword across the phase wrap
+AssertionError: expected [ 'Codeword 0: 0.110000', …(2) ] to deeply equal [ 'Codeword 0: 0.110000', …(2) ]
+
+- Expected
++ Received
+
+  [
+    "Codeword 0: 0.110000",
+-   "Codeword 1: 0.050000 ← selected",
+-   "Codeword 2: 0.080000",
++   "Codeword 1: -0.050000",
++   "Codeword 2: -0.080000 ← selected",
+  ]
+
+ ❯ src/pages/Holographic.test.tsx:17:63
+     15|     fireEvent.click(run);
+     16|     const output = await within(card).findByText(/Query distances to c…
+     17|     expect(output.textContent?.match(/Codeword \d: [^\n]+/g)).toEqual([
+       |                                                               ^
+     18|       'Codeword 0: 0.110000', 'Codeword 1: 0.050000 ← selected', 'Code…
+     19|     ]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  17:45:11
+   Duration  942ms (environment 33%, tests 27%, import 25%, setup 8%, transform 7%, worker 1%)
+
+```
