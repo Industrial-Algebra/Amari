@@ -275,3 +275,34 @@ error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
 ```
 
 GREEN: serde-enabled all-feature debug and release H4 21/21 each, all-feature crate 241 passed / 15 ignored, exit 0. Raw decode routes through the same storage/config constructors.
+
+## U6 — executable boundaries
+
+Node RED against a fresh `wasm-pack build --dev --target web` on archived pre-migration `83e32879`, `node scripts/test-h4-wasm.mjs /tmp/h4-run/base-web`, exit 1:
+```text
+Amari WASM module initialized with complete mathematical computing support
+file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h4-wasm.mjs:14
+  const mask=encoder.encodeAmplitude(field), expected=new Uint8Array(128);
+                     ^
+
+TypeError: encoder.encodeAmplitude is not a function
+    at file:///home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/scripts/test-h4-wasm.mjs:14:22
+
+Node.js v24.18.0
+```
+GPU RED on preceding U5 green plus tests, `cargo test -p amari-gpu --features holographic --test h4_optical_parity --message-format short`, one intended, zero ran, exit 101:
+```text
+amari-gpu/src/holographic.rs:1338:12: error[E0308]: mismatched types: expected `OpticalRotorField`, found `Result<OpticalRotorField, OpticalError>`
+amari-gpu/src/holographic.rs:1569:19: error[E0616]: field `dimensions` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1572:32: error[E0616]: field `dimensions` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1572:54: error[E0616]: field `dimensions` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1601:29: error[E0616]: field `dimensions` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1604:32: error[E0616]: field `carrier_angle` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1605:32: error[E0616]: field `carrier_angle` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1612:56: error[E0616]: field `carrier_frequency` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1741:56: error[E0616]: field `dimensions` of struct `LeeEncoderConfig` is private: private field
+amari-gpu/src/holographic.rs:1741:12: error[E0308]: mismatched types: expected `BinaryHologram`, found `Result<BinaryHologram, OpticalError>`
+amari-gpu/src/holographic.rs:1181:12: error[E0308]: mismatched types: expected `OpticalRotorField`, found `Result<OpticalRotorField, OpticalError>`
+amari-gpu/src/holographic.rs:1592:20: error[E0599]: no method named `encode` found for enum `std::result::Result<T, E>` in the current scope: method not found in `std::result::Result<GeometricLeeEncoder, OpticalError>`
+error: could not compile `amari-gpu` (lib) due to 12 previous errors
+```
