@@ -408,3 +408,7 @@ AssertionError: expected [ 'Codeword 0: 0.110000', …(2) ] to deeply equal [ 'C
 ```
 
 GREEN: same actual 32×32 simulator card, 1/1. Unsigned principal distances `[0.11, 0.05, 0.08]` select index 1. Only the simulator changed; Rust phase distance was already correct.
+
+### R1 combined verification
+
+Clean implementation head `49f4cac0` passed all six §6 groups plus `examples-suite` typecheck and Vitest (59/59 across 13 files). The same 37-command battery is repeated after committing this evidence; exact-HEAD outputs are recorded in `/tmp/h5-log/final-<HEAD>-*/{commands,results,sha}`. Rewrite: 569 passed, zero ignored. Discovery: 1,241 passed / 1 ignored, including the 31-test trait suite, with 18 standard-probe/wire tests run separately and no regenerated catalog drift. H1 and H4 dispatched parity passed under lavapipe, including 101 WGSL records. All web scripts, strict generated-declaration TS checks, host/web/consumer matrix, both Clippy configurations, formatting and docs passed. No R1 edits to rewrite or H1–H3, no stop-events, no push.
