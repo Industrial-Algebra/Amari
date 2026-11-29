@@ -469,8 +469,8 @@ mod guidance {
                     right.score.goal_alignment.to_bits()
                 );
                 assert_eq!(
-                    left.score.path_alignment.to_bits(),
-                    right.score.path_alignment.to_bits()
+                    left.score.path_alignment.map(f64::to_bits),
+                    right.score.path_alignment.map(f64::to_bits)
                 );
             }
         }
@@ -526,7 +526,10 @@ mod guidance {
                 expected.0
             );
             assert!(close(entry.score.goal_alignment, expected.1));
-            assert!(close(entry.score.path_alignment, expected.2));
+            assert!(close(
+                entry.score.path_alignment.expect("both traces have paths"),
+                expected.2
+            ));
 
             // Each lane is exactly the canonical similarity of the published
             // parts, so the evidence is recomputable by any caller.
@@ -546,8 +549,12 @@ mod guidance {
                 BindingAlgebra::similarity(&encoded_query.goal, &encoded.goal).expect("similarity must succeed on this Euclidean fixture — D3 migration; a panic here is a behavior change, not a test failure to silence").to_bits()
             );
             assert_eq!(
-                entry.score.path_alignment.to_bits(),
-                BindingAlgebra::similarity(&encoded_query.path, &encoded.path).expect("similarity must succeed on this Euclidean fixture — D3 migration; a panic here is a behavior change, not a test failure to silence").to_bits()
+                entry.score.path_alignment.map(f64::to_bits),
+                Some(
+                    BindingAlgebra::similarity(&encoded_query.path, &encoded.path)
+                        .expect("similarity must succeed on this Euclidean fixture")
+                        .to_bits()
+                )
             );
         }
 
@@ -560,11 +567,11 @@ mod guidance {
             .expect("the short trace is admitted");
         assert!(close(short_entry.score.combined, SCORE_SHORT.0));
         assert!(close(short_entry.score.goal_alignment, 1.0));
-        assert!(short_entry.score.path_alignment < 0.0);
+        assert!(short_entry.score.path_alignment.expect("path") < 0.0);
         assert!(
             !close(
                 short_entry.score.combined,
-                short_entry.score.goal_alignment + short_entry.score.path_alignment
+                short_entry.score.goal_alignment + short_entry.score.path_alignment.expect("path")
             ),
             "the lanes are independent evidence, never summed into the total"
         );
@@ -590,7 +597,10 @@ mod guidance {
         );
         assert!(close(outcome.matches[0].score.combined, 1.0));
         assert!(close(outcome.matches[0].score.goal_alignment, 1.0));
-        assert!(close(outcome.matches[0].score.path_alignment, 1.0));
+        assert!(close(
+            outcome.matches[0].score.path_alignment.expect("path"),
+            1.0
+        ));
 
         // Descending: no later match may outrank an earlier one, and the
         // order agrees with the raw (HIGHER-is-better) lane, not its negation.
@@ -683,6 +693,10 @@ mod guidance {
             .recall(&query, 1)
             .expect("a zero-step query remains a supported recall shape");
         assert_eq!(outcome.matches.len(), 1);
+        assert_eq!(
+            outcome.matches[0].score.path_alignment, None,
+            "a zero-step query has absent, not zero-valued, path evidence"
+        );
     }
 
     /// The configured trace-term ceiling applies to queries as well as corpus

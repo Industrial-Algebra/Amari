@@ -46,10 +46,11 @@
 //!
 //! ## Similarity evidence and its direction
 //!
-//! Each match exposes three independently measured lanes (`combined`,
-//! `goal_alignment`, `path_alignment`), each the canonical
+//! Each match exposes the combined and goal similarities plus optional path
+//! alignment. A zero-step trace has no path, so `path_alignment = None` rather
+//! than a fabricated zero cosine. Every computed lane uses canonical
 //! [`BindingAlgebra::similarity`](amari_holographic::BindingAlgebra::similarity)
-//! of one pair of published vector parts. **Preferred is HIGHER** — see
+//! and propagates its typed failure. **Preferred is HIGHER** — see
 //! [`SCORE_DIRECTION`] — and recall ranks descending by `combined`, with the
 //! trace identity as a total tiebreak. The lanes are evidence, not an additive
 //! score: no weighting and no hybrid scoring exists on this surface.

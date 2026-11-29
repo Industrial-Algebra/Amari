@@ -345,7 +345,7 @@ mod core {
         // The convention is published, non-empty, and pinned by a digest; the
         // digest is stable and distinct from the scorer and guidance identities.
         assert!(NORMALIZATION_CONVENTION.contains("lower"));
-        assert_eq!(HYBRID_SCHEMA_VERSION, 1);
+        assert_eq!(HYBRID_SCHEMA_VERSION, 2);
         assert_eq!(normalization_hash(), normalization_hash());
         assert_ne!(normalization_hash(), scorer_hash());
         assert_ne!(
@@ -2003,6 +2003,19 @@ mod recall_backend {
         assert_ne!(first.recall_hash(), other_query.recall_hash());
         let other_encoder = lane(&system, SEED + 1, query.clone(), vec![b.clone()]);
         assert_ne!(first.recall_hash(), other_encoder.recall_hash());
+        let tight = RecallLane::new(
+            &system,
+            encoder(SEED),
+            RecallConfig::new(8, 2, 8).expect("a tighter query-term cap"),
+            query.clone(),
+            vec![b.clone()],
+        )
+        .expect("the two-term query and trace fit");
+        assert_ne!(
+            first.recall_hash(),
+            tight.recall_hash(),
+            "the configured query-term ceiling is part of the lane identity"
+        );
 
         // The hybrid identity folds the lane's identity in.
         let strategies = |lane: &RecallLane<DIMENSION>| {

@@ -142,11 +142,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::inverse::bounded::{measure_borrowed_detailed, BorrowedMeasurementError};
 use crate::inverse::guidance::{scorer_hash, validate_ranking};
 use crate::inverse::{
     GuidanceCandidate, GuidanceFailure, GuidanceFailureKind, GuidanceRequest, GuidanceStrategy,
 };
-use crate::relation::Sha256Digest;
+use crate::relation::{RelationLimits, RelationResources, Sha256Digest};
 
 /// Frame of the hybrid scorer identity.
 pub const HYBRID_FRAME: &str = "amari.inverse.hybrid/v1";
@@ -156,7 +157,7 @@ pub const NORMALIZATION_FRAME: &str = "amari.inverse.hybrid-normalization/v1";
 
 /// The hybrid schema version. Bumped only by a deliberate change to the
 /// evidence layout, the normalization, or the combination rule.
-pub const HYBRID_SCHEMA_VERSION: u32 = 1;
+pub const HYBRID_SCHEMA_VERSION: u32 = 2;
 
 /// The published normalization convention, pinned by [`normalization_hash`].
 ///
@@ -167,6 +168,22 @@ pub const NORMALIZATION_CONVENTION: &str = "ordinal-fraction-v1: each available 
      in its own native direction (symbolic, neural, and geometric prefer lower; recall prefers higher) \
      with its own content tie-break, and each candidate's normalized score is its position in that \
      order divided by (n - 1), or 0 when n = 1; lower normalized is more preferred";
+
+/// Hard ceiling on a caller-built provenance position admitted by the hybrid.
+/// It matches the engine's term-depth ceiling; longer paths cannot have come
+/// from an admissible engine round and are rejected before key construction.
+pub const MAX_HYBRID_PROVENANCE_PATH: usize = 64;
+
+/// Version of the recall scoring policy folded into [`RecallBackend::recall_hash`].
+/// Version 2 covers H2's checked cosine, absent zero-step path evidence, and
+/// the configured query-term ceiling. Trace and encoder identities are unchanged.
+#[cfg(feature = "holographic-guidance")]
+pub const RECALL_SCORING_POLICY_VERSION: u32 = 2;
+
+/// Human-readable scoring policy bound by version into the lane identity.
+#[cfg(feature = "holographic-guidance")]
+pub const RECALL_SCORING_POLICY: &str =
+    "h2-checked-cosine; zero-step-path=None; query-terms=corpus-max-terms";
 
 /// Hard ceiling on the candidates one hybrid ranking round may admit.
 ///
@@ -686,8 +703,9 @@ pub trait RecallBackend: recall_sealed::Sealed {
     /// Identity of the system whose replay evidence this memory carries.
     fn recall_system(&self) -> Sha256Digest;
 
-    /// This memory's identity: the encoder, the original system, the query, the
-    /// admitted trace identities, and the ceilings that can change an answer.
+    /// This memory's identity: the encoder, scoring-policy version, original
+    /// system, query, admitted trace identities, configured query-term ceiling,
+    /// and every other ceiling that can change an answer.
     fn recall_hash(&self) -> Sha256Digest;
 
     /// Score one round: per-candidate native similarity (**higher is better**),
@@ -857,6 +875,10 @@ impl<const D: usize> RecallBackend for RecallLane<D> {
         let mut payload = Vec::with_capacity(176 + self.traces.len() * 32);
         payload.extend_from_slice(&(D as u64).to_le_bytes());
         payload.extend_from_slice(self.corpus.encoder_digest().as_bytes());
+        payload.extend_from_slice(&RECALL_SCORING_POLICY_VERSION.to_le_bytes());
+        payload.extend_from_slice(&(RECALL_SCORING_POLICY.len() as u32).to_le_bytes());
+        payload.extend_from_slice(RECALL_SCORING_POLICY.as_bytes());
+        payload.extend_from_slice(&(self.corpus.config().max_terms() as u64).to_le_bytes());
         payload.extend_from_slice(self.system.as_bytes());
         payload.extend_from_slice(self.query.trace_hash().as_bytes());
         payload.extend_from_slice(self.query.query_hash().as_bytes());
@@ -885,6 +907,7 @@ impl<const D: usize> RecallBackend for RecallLane<D> {
         candidates: &[GuidanceCandidate<'_>],
     ) -> Result<Vec<RecallProjection>, GuidanceFailure> {
         let total = candidates.len();
+        admit_projection_terms(candidates)?;
         let recall = self
             .corpus
             .recall(&self.query, self.limit)
@@ -1083,9 +1106,10 @@ impl<'a> HybridStrategy<'a> {
     ///
     /// # Errors
     ///
-    /// [`GuidanceFailureKind::LimitExceeded`] when the round exceeds the
-    /// effective admission ceiling. Nothing is scored and nothing is allocated
-    /// per candidate in that case. Backend-level failures are *not* errors: they
+    /// [`GuidanceFailureKind::LimitExceeded`] when the round exceeds its
+    /// candidate, provenance-path, term-shape, or shared operation ceiling.
+    /// Admission precedes every content key, projection hash, and backend call.
+    /// Backend-level failures after admission are *not* errors: they
     /// are reported as [`HybridAvailability::Failed`] evidence while the
     /// remaining evidence still ranks the round.
     pub fn evaluate(
@@ -1106,6 +1130,7 @@ impl<'a> HybridStrategy<'a> {
                 0,
             ));
         }
+        admit_round_candidates(candidates)?;
         // One canonical content key per candidate: the total tie-break, computed
         // once so every lane and the final order agree on it.
         let keys: Vec<Vec<u8>> = candidates.iter().map(content_key).collect();
@@ -1485,6 +1510,78 @@ fn recall_round(
             .then_with(|| keys[left].cmp(&keys[right]))
     });
     BackendRound::available_recall(similarities, order, projections)
+}
+
+/// Map borrowed-shape admission onto the guidance seam without losing the
+/// measured value. All worklists hold borrowed nodes and are abandoned at the
+/// ceiling; no digest or proportional key is built on rejection.
+fn admit_term(
+    term: &crate::trs::Term,
+    resources: &mut RelationResources,
+    total: usize,
+    index: usize,
+) -> Result<(), GuidanceFailure> {
+    measure_borrowed_detailed(term, resources)
+        .map(|_| ())
+        .map_err(|error| {
+            let (resource, value, limit) = match error {
+                BorrowedMeasurementError::Shape {
+                    resource,
+                    value,
+                    limit,
+                } => (resource, value, limit),
+                BorrowedMeasurementError::Operations { limit } => {
+                    ("operations", limit.saturating_add(1), limit)
+                }
+            };
+            GuidanceFailure::new(
+                GuidanceFailureKind::LimitExceeded {
+                    resource,
+                    value,
+                    limit,
+                },
+                total,
+                index,
+            )
+        })
+}
+
+/// Admit every caller-built round shape before canonical keys or backend calls.
+/// One shared operation meter bounds the whole round; node/depth ceilings are
+/// per term. Both the state and predecessor are measured because public
+/// `GuidanceRequest` values can pair them arbitrarily.
+fn admit_round_candidates(candidates: &[GuidanceCandidate<'_>]) -> Result<(), GuidanceFailure> {
+    let total = candidates.len();
+    let mut resources = RelationResources::new(&RelationLimits::default());
+    for (index, candidate) in candidates.iter().enumerate() {
+        let path = candidate.predecessor.provenance.position.as_slice().len();
+        if path > MAX_HYBRID_PROVENANCE_PATH {
+            return Err(GuidanceFailure::new(
+                GuidanceFailureKind::LimitExceeded {
+                    resource: "hybrid provenance path",
+                    value: path,
+                    limit: MAX_HYBRID_PROVENANCE_PATH,
+                },
+                total,
+                index,
+            ));
+        }
+        admit_term(candidate.state.term(), &mut resources, total, index)?;
+        admit_term(&candidate.predecessor.term, &mut resources, total, index)?;
+    }
+    Ok(())
+}
+
+/// Defend the public recall-backend seam as well as `HybridStrategy::evaluate`:
+/// projection never hashes an unadmitted caller-built candidate term.
+#[cfg(feature = "holographic-guidance")]
+fn admit_projection_terms(candidates: &[GuidanceCandidate<'_>]) -> Result<(), GuidanceFailure> {
+    let total = candidates.len();
+    let mut resources = RelationResources::new(&RelationLimits::default());
+    for (index, candidate) in candidates.iter().enumerate() {
+        admit_term(candidate.state.term(), &mut resources, total, index)?;
+    }
+    Ok(())
 }
 
 /// The canonical content key that settles every remaining tie.
