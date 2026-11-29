@@ -1275,6 +1275,72 @@ fn fabricated_transitions_cannot_mint_witnesses() {
     assert_eq!(graph.node_digest(sink), Some(b.canonical_digest()));
 }
 
+/// Cohort 9 closeout: deserialization must not be able to pair arbitrary
+/// content with a genuine state's digest and then pass that identity through
+/// witness minting and graph insertion.
+#[cfg(feature = "serialize")]
+#[test]
+fn deserialized_state_cannot_forge_a_witnessed_graph_identity() {
+    let limits = limits();
+    let system = system(vec![Rule::new(parse("a"), parse("b")).unwrap()]);
+    let round = Round::of(&system, &parse("b"));
+    let candidates = round.candidates();
+    let genuine = candidates
+        .iter()
+        .find(|candidate| candidate.state.term() == &parse("a"))
+        .expect("the engine derives a");
+    let mut wire = serde_json::to_value(genuine.state).expect("serialize genuine state");
+    wire["term"] = serde_json::to_value(parse("f(unrelated)")).expect("serialize forged term");
+    match serde_json::from_value::<SymbolicState>(wire) {
+        Err(error) => {
+            assert!(
+                error.to_string().contains("digest"),
+                "the rejection names the content/digest invariant: {error}"
+            );
+        }
+        Ok(forged) => {
+            let candidate = GuidanceCandidate {
+                state: &forged,
+                predecessor: genuine.predecessor,
+                score: genuine.score,
+            };
+            let mut graph = InverseSearchGraph::new(InverseGraphConfig::default());
+            if let Ok(witness) =
+                TransitionWitness::validate(&system, &round.parent, &candidate, &limits)
+            {
+                let _ = graph.connect(
+                    witness,
+                    GraphNodeInput::new(&round.parent, 0, 0),
+                    GraphNodeInput::of_candidate(&candidate),
+                );
+                assert_eq!(
+                    graph.num_edges(),
+                    0,
+                    "forged content must never be inserted under the genuine identity"
+                );
+            }
+            panic!("a state whose stored digest does not match its content must not deserialize");
+        }
+    }
+}
+
+/// Identifier bytes are admitted before deserialization rehashes even a
+/// one-node term. A digest mismatch must not mask the cheap shape rejection.
+#[cfg(feature = "serialize")]
+#[test]
+fn deserialized_state_rejects_oversized_identifier_before_rehashing() {
+    let genuine = state(parse("a"));
+    let mut wire = serde_json::to_value(&genuine).expect("serialize genuine state");
+    wire["term"] = serde_json::to_value(Term::constant("x".repeat(257)))
+        .expect("serialize oversized identifier");
+    let error = serde_json::from_value::<SymbolicState>(wire)
+        .expect_err("the 257-byte identifier exceeds the fixed 256-byte admission ceiling");
+    assert!(
+        error.to_string().contains("identifier bytes"),
+        "the cheap identifier rejection precedes digest recomputation: {error}"
+    );
+}
+
 /// **F3 reproduction (PR #382 round 1).** Two variable names sharing a 16 MiB
 /// prefix make the descriptor's sort/dedup scan unbounded bytes with no
 /// admission and no charge. The identifier ceiling (Task 40 doctrine) is

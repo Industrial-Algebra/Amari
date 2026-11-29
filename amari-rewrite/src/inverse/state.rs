@@ -21,10 +21,54 @@ use crate::relation::{ConstraintSet, Sha256Digest, TermConstraint};
 use crate::trs::Term;
 use crate::RewriteError;
 
+/// Serde wire shape for [`SymbolicState`]. Deserialization admits the borrowed
+/// content under the ordinary relation ceilings, recomputes its identity, and
+/// rejects a stored digest that does not belong to that content.
+#[cfg(feature = "serialize")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SymbolicStateWire {
+    term: Term,
+    constraints: ConstraintSet,
+    digest: Sha256Digest,
+}
+
+#[cfg(feature = "serialize")]
+impl TryFrom<SymbolicStateWire> for SymbolicState {
+    type Error = RewriteError;
+
+    fn try_from(wire: SymbolicStateWire) -> Result<Self, Self::Error> {
+        let limits = crate::relation::RelationLimits::default();
+        let mut resources = crate::relation::RelationResources::new(&limits);
+        resources.record_constraints(wire.constraints.len())?;
+        super::bounded::measure_borrowed_with_identifiers(&wire.term, &mut resources)?;
+        for constraint in wire.constraints.constraints() {
+            let (left, right) = match constraint {
+                TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
+                    (left, right)
+                }
+            };
+            super::bounded::measure_borrowed_with_identifiers(left, &mut resources)?;
+            super::bounded::measure_borrowed_with_identifiers(right, &mut resources)?;
+        }
+        let state = Self::new(wire.term, wire.constraints);
+        if state.digest != wire.digest {
+            return Err(RewriteError::ResidualMismatch {
+                message: String::from("symbolic state digest does not match its content"),
+            });
+        }
+        Ok(state)
+    }
+}
+
 /// A symbolic search state: term plus residual constraints, compared
 /// by joint alpha-canonical digest.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serialize",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "SymbolicStateWire")
+)]
 pub struct SymbolicState {
     term: Term,
     constraints: ConstraintSet,

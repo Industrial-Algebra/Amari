@@ -345,7 +345,7 @@ mod core {
         // The convention is published, non-empty, and pinned by a digest; the
         // digest is stable and distinct from the scorer and guidance identities.
         assert!(NORMALIZATION_CONVENTION.contains("lower"));
-        assert_eq!(HYBRID_SCHEMA_VERSION, 1);
+        assert_eq!(HYBRID_SCHEMA_VERSION, 2);
         assert_eq!(normalization_hash(), normalization_hash());
         assert_ne!(normalization_hash(), scorer_hash());
         assert_ne!(
@@ -1911,6 +1911,25 @@ mod recall_backend {
     }
 
     #[test]
+    fn zero_step_recall_query_still_ranks_through_hybrid() {
+        let system = system(vec![Rule::new(parse("a"), parse("b")).unwrap()]);
+        let round = Round::of(&system, &parse("b"));
+        let query = RecallTrace::validate(&system, &certificate(&system, &parse("a"), &parse("a")))
+            .expect("a zero-step query is replay-valid");
+        let remembered =
+            RecallTrace::validate(&system, &certificate(&system, &parse("b"), &parse("a")))
+                .expect("the one-step trace is replay-valid");
+        let lane = lane(&system, SEED, query, vec![remembered]);
+        let strategy = HybridStrategy::new(config(weights(0.0, 0.0, 0.0, 1.0))).with_recall(&lane);
+        let mode = GuidanceMode::CompleteWithinLimits;
+        let candidates = round.candidates();
+        let order = strategy
+            .rank(&round.request(&candidates, &mode))
+            .expect("absent path evidence is not a positive-weight lane failure");
+        assert_eq!(order, vec![0]);
+    }
+
+    #[test]
     fn foreign_system_traces_are_rejected() {
         let system = two_witness_system();
         let foreign = TermSystem::new(vec![Rule::new(parse("p"), parse("q")).unwrap()]);
@@ -1971,6 +1990,11 @@ mod recall_backend {
         assert_eq!(first.system(), system_hash(&system));
         let same = lane(&system, SEED, query.clone(), vec![b.clone()]);
         assert_eq!(first.recall_hash(), same.recall_hash());
+        assert_ne!(
+            first.recall_hash().to_hex(),
+            "dfd9a40e4750598aa131739fc4338c40fa42901a9b78842cb8f8c249950f3665",
+            "the H2 scoring/absence policy must version the lane identity"
+        );
 
         // A different trace set, query, or encoder is a different memory.
         let other_traces = lane(&system, SEED, query.clone(), vec![b.clone(), query.clone()]);
@@ -1979,6 +2003,19 @@ mod recall_backend {
         assert_ne!(first.recall_hash(), other_query.recall_hash());
         let other_encoder = lane(&system, SEED + 1, query.clone(), vec![b.clone()]);
         assert_ne!(first.recall_hash(), other_encoder.recall_hash());
+        let tight = RecallLane::new(
+            &system,
+            encoder(SEED),
+            RecallConfig::new(8, 2, 8).expect("a tighter query-term cap"),
+            query.clone(),
+            vec![b.clone()],
+        )
+        .expect("the two-term query and trace fit");
+        assert_ne!(
+            first.recall_hash(),
+            tight.recall_hash(),
+            "the configured query-term ceiling is part of the lane identity"
+        );
 
         // The hybrid identity folds the lane's identity in.
         let strategies = |lane: &RecallLane<DIMENSION>| {
