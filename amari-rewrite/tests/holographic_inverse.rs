@@ -672,6 +672,42 @@ mod guidance {
         assert_eq!(corpus.len(), 1);
     }
 
+    /// Cohort 9 closeout: H2 makes a zero-norm similarity fallible. A
+    /// zero-step query has no path evidence, but it is still a valid query and
+    /// must recall through its nonzero combined and goal lanes.
+    #[test]
+    fn zero_step_query_recalls_without_inventing_path_evidence() {
+        let query = validated(&chain_system(), &constant("a"), &constant("a"));
+        assert!(query.steps().is_empty());
+        let outcome = corpus(&[&short_trace()])
+            .recall(&query, 1)
+            .expect("a zero-step query remains a supported recall shape");
+        assert_eq!(outcome.matches.len(), 1);
+    }
+
+    /// The configured trace-term ceiling applies to queries as well as corpus
+    /// entries, before the query is encoded.
+    #[test]
+    fn configured_trace_term_ceiling_bounds_queries() {
+        let tight = TraceCorpus::<DIMENSION>::new(
+            encoder(),
+            RecallConfig::new(8, 2, 4).expect("bounded config"),
+        );
+        let mut tight = tight;
+        tight.admit(&short_trace()).expect("two terms fit");
+        let error = tight
+            .recall(&full_trace(), 1)
+            .expect_err("the same three-term shape is rejected as a query");
+        assert_eq!(
+            error,
+            HolographicError::LimitExceeded {
+                resource: "trace terms",
+                value: 3,
+                limit: 2,
+            }
+        );
+    }
+
     /// Oversized requests are typed rejections at every ceiling: corpus size,
     /// trace length, dimension, and the recall limit.
     #[test]
