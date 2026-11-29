@@ -129,3 +129,15 @@ Owner: H4 optical multiplication. The failing line is the first reverse unbindin
 Stopped on the unit gate before committing U1 GREEN or starting U2 implementation. Remaining U1 release and final gates not run. Worktree patch: `/tmp/h4-run/u1-gate.patch`, SHA-256 `f272cef3583cc09b02dea0e45f39afca420c84663a6ad29782e66fcda7b6cb99`; full output `/tmp/h4-run/u1-all`. No changes in protected components.
 
 U1 GREEN after authorized reprojection: the unit direction of each bind product is projected using f64 hypot before storing f32; the envelope and 2e-7 bound are unchanged. This portion of U2 landed early because bind constructs fields. No U2 reciprocal/identity-product RED is waived. All-features `cargo test -p amari-holographic --all-features` and release `cargo test -p amari-holographic --release --test h4_optical` (3/3), both exit 0. Raw output `/tmp/h4-run/u1-final-all` and `/tmp/h4-run/u1-rel`.
+
+## U2 — checked reciprocal and coefficient geometry
+
+RED on `2dab46f9` plus tests, `cargo test -p amari-holographic --test h4_optical --message-format short`, 6 intended, 0 executed, exit 101:
+```text
+amari-holographic/tests/h4_optical.rs:131:20: error[E0599]: no method named `conjugate` found for struct `OpticalFieldAlgebra` in the current scope: method not found in `OpticalFieldAlgebra`
+amari-holographic/tests/h4_optical.rs:139:21: error[E0599]: no method named `checked_inverse` found for struct `OpticalFieldAlgebra` in the current scope: method not found in `OpticalFieldAlgebra`
+amari-holographic/tests/h4_optical.rs:147:18: error[E0599]: no method named `checked_inverse` found for struct `OpticalFieldAlgebra` in the current scope: method not found in `OpticalFieldAlgebra`
+amari-holographic/tests/h4_optical.rs:153:14: error[E0599]: no method named `checked_inverse` found for struct `OpticalFieldAlgebra` in the current scope: method not found in `OpticalFieldAlgebra`
+amari-holographic/tests/h4_optical.rs:197:32: error[E0599]: no method named `conjugate` found for struct `OpticalFieldAlgebra` in the current scope: method not found in `OpticalFieldAlgebra`
+error: could not compile `amari-holographic` (test "h4_optical") due to 5 previous errors
+```
