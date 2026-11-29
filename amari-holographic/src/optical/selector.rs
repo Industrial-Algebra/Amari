@@ -8,6 +8,15 @@ pub struct PhaseSelector {
     dimensions: (usize, usize),
 }
 
+/// Nearest complete book entry, with angular distance in radians per pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhaseMatch {
+    /// Position in the supplied, ordered book.
+    pub index: usize,
+    /// Mean of the unsigned principal distances from the query.
+    pub mean_distance: f64,
+}
+
 fn radius(f: &Field, i: usize) -> f64 {
     f64::from(f.bivector[i]).abs().atan2(f64::from(f.scalar[i]))
 }
@@ -29,6 +38,38 @@ impl PhaseSelector {
         } else {
             Ok(())
         }
+    }
+
+    /// Mean unsigned angular separation, independent of the envelopes.
+    pub fn mean_phase_distance(&self, a: &Field, b: &Field) -> Result<f64, OpticalError> {
+        self.check(a)?;
+        self.check(b)?;
+        let mut sum = 0.;
+        for i in 0..a.len() {
+            let (s, t) = (f64::from(a.scalar[i]), f64::from(a.bivector[i]));
+            let (u, v) = (f64::from(b.scalar[i]), f64::from(b.bivector[i]));
+            sum += (s * v - t * u).abs().atan2(s * u + t * v);
+        }
+        Ok(sum / a.len() as f64)
+    }
+    /// Scan complete fields in book order; ties retain their first index.
+    pub fn nearest_codeword(
+        &self,
+        query: &Field,
+        book: &[Field],
+    ) -> Result<PhaseMatch, OpticalError> {
+        self.check(query)?;
+        let mut best: Option<PhaseMatch> = None;
+        for (index, word) in book.iter().enumerate() {
+            let mean_distance = self.mean_phase_distance(query, word)?;
+            if best.is_none_or(|m| mean_distance < m.mean_distance) {
+                best = Some(PhaseMatch {
+                    index,
+                    mean_distance,
+                });
+            }
+        }
+        best.ok_or(OpticalError::EmptyInput)
     }
 
     /// Copy the closest pixel to identity at each position (first on ties).

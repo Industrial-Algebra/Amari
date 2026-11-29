@@ -67,7 +67,7 @@ pub use codebook::{CodebookConfig, OpticalCodebook, SymbolId};
 pub use hologram::BinaryHologram;
 pub use lee_encoder::{GeometricLeeEncoder, LeeEncoderConfig};
 pub use rotor_field::OpticalRotorField;
-pub use selector::PhaseSelector;
+pub use selector::{PhaseMatch, PhaseSelector};
 pub use tropical::TropicalOpticalAlgebra;
 
 /// Admission, geometry and arithmetic failures in optical operations.

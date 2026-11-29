@@ -42,3 +42,5 @@ amari-holographic/tests/h5_selectors.rs:98:13: error[E0599]: no method named `me
 amari-holographic/tests/h5_selectors.rs:99:15: error[E0599]: no method named `nearest_codeword` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
 error: could not compile `amari-holographic` (test "h5_selectors") due to 7 previous errors
 ```
+
+GREEN: same features, 7/7. Exact self matches switch index 1→0; two-pixel scores 1 vs 0.5 rad/pixel; wrap, duplicate and late mismatch checked.
