@@ -475,3 +475,5 @@ AssertionError [ERR_ASSERTION]: Missing expected exception.
 
 Node.js v24.18.0
 ```
+
+GREEN on `16c72cae` plus tolerance check: same native test 1/1, and the Node test on a fresh web build passed, exits 0. The float inputs on the legacy tropical surface are β and tolerance. β already refused nonfinite inputs; tolerance now does likewise after shape validation but before cloning, iteration or shortcuts. The native and JS tests cover NaN and both infinities. Dimensions and iteration count are integers; the existing JS safe wasm32-integer checks remain in force. No H5 selection algorithm change.

@@ -344,6 +344,9 @@ impl TropicalOpticalAlgebra {
             self.check_shape(attractor)?;
         }
 
+        if !tolerance.is_finite() {
+            return Err(OpticalError::NonFinite);
+        }
         let mut current = initial.clone();
 
         for i in 0..max_iterations {
