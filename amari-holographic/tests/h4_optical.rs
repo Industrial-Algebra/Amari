@@ -61,7 +61,7 @@ fn receiver_shape_precedes_shortcuts() {
     assert_eq!(t.tropical_sum([&f]).unwrap_err(), E::ShapeMismatch);
     assert_eq!(t.attractor_step(&f, &[]).unwrap_err(), E::ShapeMismatch);
     assert_eq!(
-        t.attractor_converge(&alg.identity(), &[f.clone()], 0, 0.)
+        t.attractor_converge(&alg.identity(), std::slice::from_ref(&f), 0, 0.)
             .unwrap_err(),
         E::ShapeMismatch
     );
@@ -155,6 +155,18 @@ fn inverse_is_not_conjugate() {
         E::SingularEnvelope
     );
 }
+#[test]
+fn singular_suffix_is_not_hidden_by_reciprocal_overflow() {
+    let f = F::new(vec![0.; 2], vec![f32::from_bits(1), 0.], (2, 1)).unwrap();
+    assert_eq!(
+        OpticalFieldAlgebra::new((2, 1))
+            .unwrap()
+            .checked_inverse(&f)
+            .unwrap_err(),
+        E::SingularEnvelope
+    );
+}
+
 #[test]
 fn no_scale_cutoff() {
     let g = OpticalFieldAlgebra::new((1, 1)).unwrap();

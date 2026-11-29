@@ -328,3 +328,24 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 error: test failed, to rerun pass `-p amari-discovery --test h4_optical_surface`
 ```
+
+Extra U2 boundary check during consumer migration (`bbb8cf2d` + tests), `cargo test -p amari-holographic --test h4_optical singular_suffix_is_not_hidden_by_reciprocal_overflow -- --exact`. Under “any zero key pixel”, a later singularity takes priority over an earlier unrepresentable reciprocal. RED 1 selected, exit 101:
+```text
+failures:
+
+---- singular_suffix_is_not_hidden_by_reciprocal_overflow stdout ----
+
+thread 'singular_suffix_is_not_hidden_by_reciprocal_overflow' (3190000) panicked at amari-holographic/tests/h4_optical.rs:161:5:
+assertion `left == right` failed
+  left: Unrepresentable
+ right: SingularEnvelope
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    singular_suffix_is_not_hidden_by_reciprocal_overflow
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
+```
