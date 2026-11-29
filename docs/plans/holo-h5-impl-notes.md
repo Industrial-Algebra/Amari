@@ -9,3 +9,5 @@ RED: `cargo test -p amari-holographic --test h5_selectors --message-format short
 amari-holographic/tests/h5_selectors.rs:2:69: error[E0432]: unresolved import `amari_holographic::optical::PhaseSelector`: no `PhaseSelector` in `optical`
 error: could not compile `amari-holographic` (test "h5_selectors") due to 1 previous error
 ```
+
+GREEN: same native binary, default features, 3/3 passed (−1 vs 0 rad, signed ties, dark envelopes, mosaic and transposed grids).

@@ -56,6 +56,7 @@ mod codebook;
 mod hologram;
 mod lee_encoder;
 mod rotor_field;
+mod selector;
 mod tropical;
 
 #[cfg(test)]
@@ -66,6 +67,7 @@ pub use codebook::{CodebookConfig, OpticalCodebook, SymbolId};
 pub use hologram::BinaryHologram;
 pub use lee_encoder::{GeometricLeeEncoder, LeeEncoderConfig};
 pub use rotor_field::OpticalRotorField;
+pub use selector::PhaseSelector;
 pub use tropical::TropicalOpticalAlgebra;
 
 /// Admission, geometry and arithmetic failures in optical operations.
