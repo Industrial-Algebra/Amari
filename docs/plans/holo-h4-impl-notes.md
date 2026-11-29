@@ -427,3 +427,5 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 error: test failed, to rerun pass `-p amari-gpu --test h4_optical_parity`
 ```
+
+GREEN on `ed3ab641` plus P1 fix: same adapter-required command, 1/1, exit 0. Equality compares all three arrays bitwise after receiver/finite checks, and still rejects identical dark fields. Distinct fields run the normalized-direction shader; 4,096-pixel comparison matched the CPU within `5e-7`. The clamp is unchanged.

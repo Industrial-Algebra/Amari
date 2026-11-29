@@ -1374,6 +1374,22 @@ impl GpuOpticalField {
     ) -> GpuHolographicResult<f32> {
         self.check_pair(a, b)?;
 
+        // Structural identity is exact, even for separately allocated clones.
+        // Compare representations, not approximate coefficients or their cosine.
+        let same_bits = |x: &[f32], y: &[f32]| {
+            bytemuck::cast_slice::<f32, u32>(x) == bytemuck::cast_slice::<f32, u32>(y)
+        };
+        if same_bits(a.scalars(), b.scalars())
+            && same_bits(a.bivectors(), b.bivectors())
+            && same_bits(a.amplitudes(), b.amplitudes())
+        {
+            return if a.amplitudes().iter().any(|&amp| amp > 0.0) {
+                Ok(1.0)
+            } else {
+                Err(OpticalError::ZeroNorm.into())
+            };
+        }
+
         // For small fields, use the checked f64 CPU law.
         if !Self::should_use_gpu(self.field_size()) {
             return self.algebra.similarity(a, b).map_err(Into::into);
@@ -2081,8 +2097,11 @@ fn main(
         let a_amp = a_amplitude[idx];
         let b_amp = b_amplitude[idx];
 
-        // Inner product: a_s*b_s + a_b*b_b (note: + because of conjugate)
-        let inner = a_s * b_s + a_b * b_b;
+        // Coefficients store near-unit rotors. The represented phase is their
+        // direction, so envelope normalization alone is not enough.
+        let u = normalize(vec2<f32>(a_s, a_b));
+        let v = normalize(vec2<f32>(b_s, b_b));
+        let inner = dot(u, v);
         local_sum = a_amp * b_amp * inner;
         local_norm_a = a_amp * a_amp;
         local_norm_b = b_amp * b_amp;
