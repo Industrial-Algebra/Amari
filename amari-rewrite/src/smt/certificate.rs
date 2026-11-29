@@ -257,6 +257,10 @@ impl EquivalenceCertificate {
 
 /// Alpha-canonical digest of a rule system under this signature.
 ///
+/// **Unbounded pure helper:** raw caller terms are not admitted here. The
+/// bounded authority is a validated [`Z3RewriteSolver`](crate::smt::Z3RewriteSolver):
+/// call this with its `signature()` and `system()` accessors.
+///
 /// Each rule's two sides are canonicalized under a namespace shared across
 /// that rule only, so rule-variable renaming is invisible while the rule
 /// order remains bound.
@@ -275,6 +279,12 @@ pub fn system_hash(signature: &Signature, system: &TermSystem) -> Sha256Digest {
 }
 
 /// Alpha-canonical digest of one ordered query under a shared namespace.
+///
+/// **Unbounded pure helper:** raw caller terms are not admitted here and the
+/// canonical side payloads may be large. Use [`encode_query`](crate::smt::encode_query)
+/// with an [`SmtResources`](crate::smt::SmtResources) budget before hashing,
+/// or use the fully admitted [`Z3RewriteSolver`](crate::smt::Z3RewriteSolver)
+/// certificate path.
 pub fn query_hash(lhs: &Term, rhs: &Term) -> Sha256Digest {
     let sides = Sha256Digest::canonical_terms(QUERY_TERM_FRAME, &[lhs, rhs]);
     let mut payload = Vec::new();

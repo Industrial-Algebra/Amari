@@ -11,9 +11,9 @@
 
 use amari_rewrite::smt::{
     bound_variable_name, classify_unknown_reason, encode_query, encode_rule, free_variable_name,
-    function_name, query_hash, system_hash, term_sort_name, EquivalenceEvidence, RankedSymbol,
-    RewriteSolver, Signature, SmtConfig, SmtError, SmtResources, SolverProfile, UnknownReason,
-    Z3RewriteSolver, MAX_TERM_DEPTH,
+    function_name, function_name_checked, query_hash, system_hash, term_sort_name,
+    EquivalenceEvidence, RankedSymbol, RewriteSolver, Signature, SmtConfig, SmtError, SmtResources,
+    SolverProfile, UnknownReason, Z3RewriteSolver, MAX_TERM_DEPTH,
 };
 use amari_rewrite::trs::{Rule, Term, TermSystem, Variable};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -243,7 +243,7 @@ fn resource_meter_charges_work_and_reports_typed_exhaustion() {
 
 #[test]
 fn solver_profile_is_fixed_and_versioned() {
-    assert_eq!(SolverProfile::ID, "amari.smt.profile/v1");
+    assert_eq!(SolverProfile::ID, "amari.smt.profile/v2");
     assert_eq!(SolverProfile::TACTIC, "smt");
     assert_eq!(SolverProfile::RANDOM_SEED, 0);
     assert_eq!(
@@ -461,6 +461,26 @@ fn signature_rejects_oversized_identifiers_before_sorting_or_hashing() {
         format!("{error:?}").contains("Identifier"),
         "unexpected rejection: {error:?}"
     );
+}
+
+#[test]
+fn checked_function_name_admits_identifier_and_rank() {
+    assert_eq!(
+        function_name_checked(&ranked("f", 1)).expect("admitted"),
+        function_name(&ranked("f", 1))
+    );
+    assert!(matches!(
+        function_name_checked(&ranked(&"N".repeat(257), 0)),
+        Err(SmtError::IdentifierTooLong {
+            value: 257,
+            limit: 256,
+            ..
+        })
+    ));
+    assert!(matches!(
+        function_name_checked(&ranked("f", Signature::MAX_RANK + 1)),
+        Err(SmtError::RankTooLarge { ordinal: 0, .. })
+    ));
 }
 
 #[test]

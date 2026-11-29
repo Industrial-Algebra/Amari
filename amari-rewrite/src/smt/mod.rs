@@ -64,8 +64,8 @@ pub use signature::Signature;
 pub use solver::{classify_unknown_reason, Z3RewriteSolver};
 pub use translate::{
     bound_variable_name, encode_query, encode_rule, free_variable_name, function_name,
-    term_sort_name, CanonicalName, EncodedQuery, EncodedRule, EncodedTerm, Variables,
-    MAX_TERM_DEPTH,
+    function_name_checked, term_sort_name, CanonicalName, EncodedQuery, EncodedRule, EncodedTerm,
+    Variables, MAX_TERM_DEPTH,
 };
 
 /// Interface for solver-backed rewrite validation.
@@ -190,6 +190,9 @@ pub enum SmtError {
 /// separating model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BackendFailureKind {
+    /// Process-global logging or resource settings cannot be made local.
+    #[error("process-global Z3 logging or resource limits are not supported")]
+    AmbientConfiguration,
     /// The solver reported satisfiable but supplied no usable separating model.
     #[error("the solver reported satisfiable but supplied no model")]
     ModelUnavailable,

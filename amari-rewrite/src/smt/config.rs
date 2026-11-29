@@ -280,7 +280,7 @@ pub struct SolverProfile;
 
 impl SolverProfile {
     /// Profile version tag, bound into every certificate.
-    pub const ID: &'static str = "amari.smt.profile/v1";
+    pub const ID: &'static str = "amari.smt.profile/v2";
     /// The one tactic this module ever instantiates.
     pub const TACTIC: &'static str = "smt";
     /// Automatic parameter derivation is disabled: the vector is fixed.
@@ -291,6 +291,11 @@ impl SolverProfile {
     pub const MBQI: bool = true;
     /// E-matching quantifier instantiation, at Z3's default.
     pub const EMATCHING: bool = true;
+    /// Local context policy, applied before any native solver exists. It
+    /// overrides ambient logging and resource defaults without mutating them.
+    /// Global logging is rejected rather than redirected; the local resource
+    /// limit is zero only after the global guard has accepted the environment.
+    pub const CONTEXT_POLICY: &'static str = "reject-global-log-and-rlimit;model=true;rlimit=0";
     /// Every parameter name this module sets, in the order it sets them.
     pub const PARAMETERS: [&'static str; 5] = [
         "auto_config",
@@ -312,6 +317,7 @@ impl SolverProfile {
         push_text(&mut payload, Self::ID);
         push_text(&mut payload, Self::TACTIC);
         push_text(&mut payload, Self::z3_version());
+        push_text(&mut payload, Self::CONTEXT_POLICY);
 
         let values: [(u8, u64); Self::PARAMETERS.len()] = [
             (PARAMETER_TAG_BOOL, u64::from(u8::from(Self::AUTO_CONFIG))),
@@ -326,6 +332,15 @@ impl SolverProfile {
             payload.extend_from_slice(&value.to_le_bytes());
         }
         Sha256Digest::framed(PROFILE_FRAME, &payload)
+    }
+
+    /// Build a fresh context with local diagnostics/resource authority. No
+    /// process-global parameter is read or changed by this module.
+    pub(crate) fn context() -> z3::Config {
+        let mut context = z3::Config::new();
+        context.set_model_generation(true);
+        context.set_param_value("rlimit", "0");
+        context
     }
 
     /// Build the exact parameter vector.

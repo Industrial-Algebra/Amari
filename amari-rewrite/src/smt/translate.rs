@@ -75,8 +75,32 @@ pub fn term_sort_name(signature: &Signature) -> CanonicalName {
 /// Content-addressed over `(name, arity)` alone, so the name is stable per
 /// symbol and distinct per distinct ranked symbol, independent of any
 /// signature.
+///
+/// **Unbounded pure helper:** this intentionally infallible utility copies and
+/// hashes the supplied name without admission. Do not call it on raw caller
+/// text. Use [`function_name_checked`] for the 256-byte/rank-admitted API, or
+/// [`Z3RewriteSolver`](crate::smt::Z3RewriteSolver) for complete validation.
 pub fn function_name(symbol: &RankedSymbol) -> CanonicalName {
     symbol_name(symbol.name(), symbol.arity())
+}
+
+/// Checked counterpart to [`function_name`], enforcing the same identifier
+/// and rank ceilings as [`Signature`].
+pub fn function_name_checked(symbol: &RankedSymbol) -> Result<CanonicalName, SmtError> {
+    if symbol.name().len() > Signature::MAX_IDENTIFIER_BYTES {
+        return Err(SmtError::IdentifierTooLong {
+            node: 0,
+            value: symbol.name().len(),
+            limit: Signature::MAX_IDENTIFIER_BYTES,
+        });
+    }
+    if symbol.arity() > Signature::MAX_RANK {
+        return Err(SmtError::RankTooLarge {
+            ordinal: 0,
+            arity: symbol.arity(),
+        });
+    }
+    Ok(function_name(symbol))
 }
 
 /// The positional free-variable identifier `v<index>`.
@@ -140,19 +164,15 @@ impl Variables {
 /// One preorder node of an encoded term.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Node {
-    /// A variable occurrence: its positional index and emitted name.
+    /// A variable occurrence: its positional index in the namespace.
     Var {
         /// Positional index in the obligation's namespace.
         index: usize,
-        /// The emitted `v<i>` or `b<i>` identifier.
-        name: CanonicalName,
     },
     /// A symbol application.
     App {
         /// Canonical signature ordinal.
         ordinal: usize,
-        /// The content-addressed function name.
-        function: CanonicalName,
         /// Applied arity.
         arity: usize,
     },
@@ -267,20 +287,8 @@ pub fn encode_query(
     resources: &mut SmtResources,
 ) -> Result<EncodedQuery, SmtError> {
     let mut free_variables = Variables::fresh();
-    let encoded_lhs = encode_term(
-        signature,
-        lhs,
-        Namespace::Free,
-        &mut free_variables,
-        resources,
-    )?;
-    let encoded_rhs = encode_term(
-        signature,
-        rhs,
-        Namespace::Free,
-        &mut free_variables,
-        resources,
-    )?;
+    let encoded_lhs = encode_term(signature, lhs, &mut free_variables, resources)?;
+    let encoded_rhs = encode_term(signature, rhs, &mut free_variables, resources)?;
     Ok(EncodedQuery {
         lhs: encoded_lhs,
         rhs: encoded_rhs,
@@ -295,21 +303,9 @@ pub fn encode_rule(
     resources: &mut SmtResources,
 ) -> Result<EncodedRule, SmtError> {
     let mut bound_variables = Variables::fresh();
-    let encoded_lhs = encode_term(
-        signature,
-        rule.lhs(),
-        Namespace::Bound,
-        &mut bound_variables,
-        resources,
-    )?;
+    let encoded_lhs = encode_term(signature, rule.lhs(), &mut bound_variables, resources)?;
     let lhs_variables = bound_variables.len();
-    let encoded_rhs = encode_term(
-        signature,
-        rule.rhs(),
-        Namespace::Bound,
-        &mut bound_variables,
-        resources,
-    )?;
+    let encoded_rhs = encode_term(signature, rule.rhs(), &mut bound_variables, resources)?;
     if bound_variables.len() != lhs_variables {
         return Err(SmtError::UnboundRuleVariable {
             ordinal: lhs_variables,
@@ -341,8 +337,20 @@ pub(crate) struct BuiltQuery {
 pub(crate) fn build_query(encoded: &EncodedQuery, signature: &Signature) -> BuiltQuery {
     let sort = term_sort(signature);
     let mut declarations = BTreeMap::new();
-    let lhs = build_term(encoded.lhs(), &mut declarations, &sort);
-    let rhs = build_term(encoded.rhs(), &mut declarations, &sort);
+    let lhs = build_term(
+        encoded.lhs(),
+        &mut declarations,
+        &sort,
+        signature,
+        Namespace::Free,
+    );
+    let rhs = build_term(
+        encoded.rhs(),
+        &mut declarations,
+        &sort,
+        signature,
+        Namespace::Free,
+    );
     let variables = encoded
         .free_variables()
         .names()
@@ -359,13 +367,25 @@ pub(crate) fn build_query(encoded: &EncodedQuery, signature: &Signature) -> Buil
 
 /// Build one axiom `forall b0..bk. lhs = rhs` on the solving thread.
 ///
-/// The obligation's sort is supplied by the caller so every axiom and the
-/// query share one sort; the encoder has already baked each application's
-/// content-addressed function name and arity into the IR.
-pub(crate) fn build_axiom(encoded: &EncodedRule, sort: &Sort) -> Bool {
+/// The obligation's signature and sort are supplied by the caller so every
+/// axiom and the query share one signature and sort. The admitted IR stores
+/// only ordinals, arities, and variable indices; names are constructed here.
+pub(crate) fn build_axiom(encoded: &EncodedRule, signature: &Signature, sort: &Sort) -> Bool {
     let mut declarations = BTreeMap::new();
-    let lhs = build_term(encoded.lhs(), &mut declarations, sort);
-    let rhs = build_term(encoded.rhs(), &mut declarations, sort);
+    let lhs = build_term(
+        encoded.lhs(),
+        &mut declarations,
+        sort,
+        signature,
+        Namespace::Bound,
+    );
+    let rhs = build_term(
+        encoded.rhs(),
+        &mut declarations,
+        sort,
+        signature,
+        Namespace::Bound,
+    );
     let bound: Vec<Dynamic> = encoded
         .bound_variables()
         .names()
@@ -396,18 +416,6 @@ impl Namespace {
     }
 }
 
-/// A node validated without allocating a native name or encoded IR.
-enum InspectedNode<'a> {
-    Var {
-        index: usize,
-    },
-    App {
-        ordinal: usize,
-        arity: usize,
-        name: &'a str,
-    },
-}
-
 /// Metered, iterative, preorder encoding of one term.
 ///
 /// The traversal uses an explicit worklist and pushes children in reverse,
@@ -415,7 +423,6 @@ enum InspectedNode<'a> {
 fn encode_term(
     signature: &Signature,
     term: &Term,
-    namespace: Namespace,
     variables: &mut Variables,
     resources: &mut SmtResources,
 ) -> Result<EncodedTerm, SmtError> {
@@ -428,7 +435,7 @@ fn encode_term(
     resources.record_term_node()?;
     let (inspected, children) = inspect(signature, term, variables, resources, 0)?;
     resources.ensure_term_nodes(children.map_or(0, <[Term]>::len))?;
-    let root = materialize(inspected, namespace);
+    let root = inspected;
     schedule(&mut worklist, children, 2);
 
     while let Some((current, depth)) = worklist.pop() {
@@ -443,8 +450,12 @@ fn encode_term(
         max_depth = max_depth.max(depth);
         let node_index = descendants.len().saturating_add(1);
         let (inspected, children) = inspect(signature, current, variables, resources, node_index)?;
-        resources.ensure_term_nodes(children.map_or(0, <[Term]>::len))?;
-        descendants.push(materialize(inspected, namespace));
+        resources.ensure_term_nodes(
+            worklist
+                .len()
+                .saturating_add(children.map_or(0, <[Term]>::len)),
+        )?;
+        descendants.push(inspected);
         schedule(&mut worklist, children, depth.saturating_add(1));
     }
 
@@ -471,7 +482,7 @@ fn inspect<'a>(
     variables: &mut Variables,
     resources: &mut SmtResources,
     node: usize,
-) -> Result<(InspectedNode<'a>, Option<&'a [Term]>), SmtError> {
+) -> Result<(Node, Option<&'a [Term]>), SmtError> {
     match term {
         Term::Var(variable) => {
             if variable.as_str().len() > Signature::MAX_IDENTIFIER_BYTES {
@@ -482,7 +493,7 @@ fn inspect<'a>(
                 });
             }
             let index = variables.intern(variable, resources)?;
-            Ok((InspectedNode::Var { index }, None))
+            Ok((Node::Var { index }, None))
         }
         Term::Sym(symbol, args) => {
             if symbol.as_str().len() > Signature::MAX_IDENTIFIER_BYTES {
@@ -515,33 +526,13 @@ fn inspect<'a>(
                 });
             };
             Ok((
-                InspectedNode::App {
+                Node::App {
                     ordinal,
                     arity: args.len(),
-                    name: symbol.as_str(),
                 },
                 Some(args.as_slice()),
             ))
         }
-    }
-}
-
-/// Materialize a validated node only after its pending children fit.
-fn materialize(inspected: InspectedNode<'_>, namespace: Namespace) -> Node {
-    match inspected {
-        InspectedNode::Var { index } => Node::Var {
-            index,
-            name: namespace.name(index),
-        },
-        InspectedNode::App {
-            ordinal,
-            arity,
-            name,
-        } => Node::App {
-            ordinal,
-            function: symbol_name(name, arity),
-            arity,
-        },
     }
 }
 
@@ -554,28 +545,35 @@ fn materialize(inspected: InspectedNode<'_>, namespace: Namespace) -> Node {
 /// and variable index.
 fn build_term(
     encoded: &EncodedTerm,
-    declarations: &mut BTreeMap<CanonicalName, FuncDecl>,
+    declarations: &mut BTreeMap<usize, FuncDecl>,
     sort: &Sort,
+    signature: &Signature,
+    namespace: Namespace,
 ) -> Dynamic {
     let mut values: Vec<Dynamic> = Vec::new();
     for node in encoded.descendants.iter().rev() {
         match node {
-            Node::Var { name, .. } => values.push(term_constant(name, sort)),
-            Node::App {
-                function, arity, ..
-            } => {
+            Node::Var { index } => values.push(term_constant(&namespace.name(*index), sort)),
+            Node::App { ordinal, arity } => {
                 let mut arguments = values.split_off(values.len().saturating_sub(*arity));
                 arguments.reverse();
-                values.push(apply(function, &arguments, declarations, sort));
+                values.push(apply(
+                    *ordinal,
+                    *arity,
+                    &arguments,
+                    declarations,
+                    sort,
+                    signature,
+                ));
             }
         }
     }
     match &encoded.root {
-        Node::Var { name, .. } => term_constant(name, sort),
-        Node::App { function, .. } => {
+        Node::Var { index } => term_constant(&namespace.name(*index), sort),
+        Node::App { ordinal, arity } => {
             let mut arguments = values;
             arguments.reverse();
-            apply(function, &arguments, declarations, sort)
+            apply(*ordinal, *arity, &arguments, declarations, sort, signature)
         }
     }
 }
@@ -587,13 +585,18 @@ fn term_constant(name: &CanonicalName, sort: &Sort) -> Dynamic {
 
 /// Apply a function, declaring it once per obligation.
 fn apply(
-    function: &CanonicalName,
+    ordinal: usize,
+    arity: usize,
     arguments: &[Dynamic],
-    declarations: &mut BTreeMap<CanonicalName, FuncDecl>,
+    declarations: &mut BTreeMap<usize, FuncDecl>,
     sort: &Sort,
+    signature: &Signature,
 ) -> Dynamic {
-    let declaration = declarations.entry(function.clone()).or_insert_with(|| {
-        let domain: Vec<&Sort> = core::iter::repeat_n(sort, arguments.len()).collect();
+    let declaration = declarations.entry(ordinal).or_insert_with(|| {
+        // The encoder admitted this ordinal and arity, so indexing cannot
+        // fail and the name is hashed only on the first application.
+        let function = symbol_name(signature.symbols()[ordinal].name(), arity);
+        let domain: Vec<&Sort> = core::iter::repeat_n(sort, arity).collect();
         FuncDecl::new(function.as_str(), &domain, sort)
     });
     let references: Vec<&dyn Ast> = arguments
@@ -626,4 +629,42 @@ fn prefixed(prefix: char, digest: &Sha256Digest) -> CanonicalName {
     text.push('_');
     text.push_str(&digest.to_hex());
     CanonicalName::new(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::smt::{SmtConfig, SmtResources, SolverProfile};
+
+    #[test]
+    fn native_builders_emit_distinct_free_and_bound_names() {
+        let signature = Signature::new(vec![RankedSymbol::new("f", 1)]).expect("valid signature");
+        let variable = Term::var("x");
+        let mut query_resources = SmtResources::new(&SmtConfig::default());
+        let query = encode_query(
+            &signature,
+            &Term::sym("f", [variable.clone()]),
+            &variable,
+            &mut query_resources,
+        )
+        .expect("valid query");
+        let rule = Rule::new(Term::sym("f", [variable]), Term::var("x")).expect("checked rule");
+        let mut rule_resources = SmtResources::new(&SmtConfig::default());
+        let encoded_rule = encode_rule(&signature, &rule, &mut rule_resources).expect("valid rule");
+        let context = SolverProfile::context();
+        let (free, bound) = z3::with_z3_config(&context, || {
+            let built = build_query(&query, &signature);
+            let axiom = build_axiom(&encoded_rule, &signature, &term_sort(&signature));
+            (built.variables[0].to_string(), axiom.to_string())
+        });
+        assert_eq!(free, "v0");
+        assert!(
+            bound.contains("b0"),
+            "the native quantifier must bind b0: {bound}"
+        );
+        assert!(
+            !bound.contains("v0"),
+            "the native axiom must not use the free namespace: {bound}"
+        );
+    }
 }

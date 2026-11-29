@@ -15,6 +15,7 @@
 //! strings never leave this module.
 
 use alloc::vec::Vec;
+use std::sync::Mutex;
 
 use z3::ast::Dynamic;
 use z3::{SatResult, Solver, Tactic};
@@ -40,6 +41,11 @@ const TIMEOUT_MARKERS: [&str; 5] = [
     "max. resource limit exceeded",
     "resource limit",
 ];
+
+/// Process-local serialization boundary for all Amari Z3 construction and
+/// solving. Host globals are never mutated; local reads and context creation
+/// cannot race another Amari solve in this process.
+static Z3_BOUNDARY: Mutex<()> = Mutex::new(());
 
 /// A validated obligation set over vendored Z3.
 ///
@@ -163,6 +169,18 @@ impl Z3RewriteSolver {
         lhs: &Term,
         rhs: &Term,
     ) -> Result<EquivalenceCertificate, SmtError> {
+        let _guard = Z3_BOUNDARY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.check_equivalence_locked(lhs, rhs)
+    }
+
+    fn check_equivalence_locked(
+        &self,
+        lhs: &Term,
+        rhs: &Term,
+    ) -> Result<EquivalenceCertificate, SmtError> {
+        enforce_process_global_boundary()?;
         let mut resources = SmtResources::new(&self.config);
         let encoded = encode_query(&self.signature, lhs, rhs, &mut resources)?;
 
@@ -174,8 +192,7 @@ impl Z3RewriteSolver {
             query: query_hash(lhs, rhs),
         };
 
-        let mut context = z3::Config::new();
-        context.set_model_generation(true);
+        let context = SolverProfile::context();
         z3::with_z3_config(&context, move || {
             let sort = term_sort(&self.signature);
             let solver = Tactic::new(SolverProfile::TACTIC).solver();
@@ -185,7 +202,7 @@ impl Z3RewriteSolver {
             for rule in self.system.rules() {
                 let mut rule_resources = SmtResources::new(&self.config);
                 let encoded_rule = encode_rule(&self.signature, rule, &mut rule_resources)?;
-                solver.assert(build_axiom(&encoded_rule, &sort));
+                solver.assert(build_axiom(&encoded_rule, &self.signature, &sort));
                 recomputed_nodes = recomputed_nodes.saturating_add(rule_resources.term_nodes());
             }
 
@@ -231,17 +248,56 @@ impl Z3RewriteSolver {
 /// dropped, so a depth-rejected million-node chain cannot overflow the stack
 /// while the typed error is being returned.
 fn drop_system_stack_safe(system: TermSystem) {
-    let mut pending = Vec::new();
     for rule in system.into_rules() {
         let (lhs, rhs) = rule.into_terms();
-        pending.push(lhs);
-        pending.push(rhs);
+        drop_term_stack_safe(lhs);
+        drop_term_stack_safe(rhs);
     }
-    while let Some(term) = pending.pop() {
-        if let Term::Sym(_, mut children) = term {
-            pending.append(&mut children);
+}
+
+/// Dispose of one term using its existing child iterators. Unary chains need
+/// no auxiliary entries, and a wide application never copies its sibling list
+/// into a second vector. Only nonempty branching iterators are retained.
+fn drop_term_stack_safe(root: Term) {
+    let mut ancestors: Vec<alloc::vec::IntoIter<Term>> = Vec::new();
+    let mut current = Some(root);
+    while let Some(term) = current.take() {
+        if let Term::Sym(_, children) = term {
+            let mut children = children.into_iter();
+            if let Some(first) = children.next() {
+                if children.len() > 0 {
+                    ancestors.push(children);
+                }
+                current = Some(first);
+                continue;
+            }
+        }
+        while let Some(children) = ancestors.last_mut() {
+            if let Some(next) = children.next() {
+                current = Some(next);
+                break;
+            }
+            ancestors.pop();
+        }
+        if current.is_none() && ancestors.is_empty() {
+            break;
         }
     }
+}
+
+/// Reject host-global settings Z3 would otherwise read before Amari's local
+/// parameters take effect. No value is changed and no diagnostic text is kept.
+fn enforce_process_global_boundary() -> Result<(), SmtError> {
+    let logging = z3::get_global_param("solver.smtlib2_log")
+        .is_some_and(|value| !value.is_empty() && value != "default");
+    let limited =
+        z3::get_global_param("rlimit").is_some_and(|value| value != "0" && value != "default");
+    if logging || limited {
+        return Err(SmtError::Backend {
+            kind: BackendFailureKind::AmbientConfiguration,
+        });
+    }
+    Ok(())
 }
 
 impl RewriteSolver for Z3RewriteSolver {
@@ -340,6 +396,7 @@ mod tests {
 
     #[test]
     fn process_global_logging_and_rlimit_cannot_enter_the_solver() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
             .expect("valid solver");
@@ -348,7 +405,7 @@ mod tests {
         z3::set_global_param("solver.smtlib2_log", "/amari-no-such-directory/solver.log");
         z3::set_global_param("rlimit", "1");
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            solver.check_equivalence(&Term::var("x"), &Term::var("y"))
+            solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
         }));
         match old_log {
             Some(value) => z3::set_global_param("solver.smtlib2_log", &value),
@@ -358,14 +415,46 @@ mod tests {
             Some(value) => z3::set_global_param("rlimit", &value),
             None => z3::set_global_param("rlimit", "0"),
         }
-        let certificate = outcome
+        let error = outcome
             .expect("ambient native logging must not panic solver construction")
-            .expect("local policy overrides ambient diagnostics and resource limits");
-        match certificate.evidence() {
-            EquivalenceEvidence::Refuted(summary) => {
-                assert_eq!(summary.distinct_classes(), 2);
+            .expect_err("process-global settings are a typed setup rejection");
+        assert_eq!(
+            error,
+            SmtError::Backend {
+                kind: BackendFailureKind::AmbientConfiguration,
             }
-            other => panic!("expected a refutation, got {other:?}"),
+        );
+    }
+
+    #[test]
+    fn process_global_rlimit_alone_is_rejected() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
+        let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
+            .expect("valid solver");
+        let old_log = z3::get_global_param("solver.smtlib2_log");
+        let old_rlimit = z3::get_global_param("rlimit");
+        z3::set_global_param("solver.smtlib2_log", "");
+        z3::set_global_param("rlimit", "1");
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
+        }));
+        match old_log {
+            Some(value) => z3::set_global_param("solver.smtlib2_log", &value),
+            None => z3::set_global_param("solver.smtlib2_log", ""),
         }
+        match old_rlimit {
+            Some(value) => z3::set_global_param("rlimit", &value),
+            None => z3::set_global_param("rlimit", "0"),
+        }
+        let error = outcome
+            .expect("ambient resource limits must not panic solver construction")
+            .expect_err("a nonzero global rlimit is a typed setup rejection");
+        assert_eq!(
+            error,
+            SmtError::Backend {
+                kind: BackendFailureKind::AmbientConfiguration,
+            }
+        );
     }
 }
