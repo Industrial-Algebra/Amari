@@ -61,3 +61,34 @@ test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 20 filtered out;
 
 error: doctest failed, to rerun pass `-p amari-holographic --doc`
 ```
+
+## Stop — §6.4 adapter preflight (before U1 GREEN)
+
+On an isolated `git archive 83e32879` with the worktree Cargo.lock, native target, default GPU features plus `holographic`, ran the mandatory H1 adapter job as a preflight, not as final-HEAD evidence. The selected Mesa ICD existed. Command (with the Rust environment above):
+```sh
+CARGO_TARGET_DIR=/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/target \
+VK_ICD_FILENAMES=/run/opengl-driver/share/vulkan/icd.d/lvp_icd.x86_64.json \
+WGPU_BACKEND=vulkan CI=true cargo test -p amari-gpu --features holographic --test h1_shader_parity -- --ignored --nocapture
+```
+Expected 1 pass / 101 WGSL records. Selected 1, failed 1, no dispatch/readback. Exit 101:
+```text
+running 1 test
+
+thread 'h1_shader_parity' (3129334) panicked at amari-gpu/tests/h1_shader_parity.rs:30:5:
+Vulkan adapter enumeration is required
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test h1_shader_parity ... FAILED
+
+failures:
+
+failures:
+    h1_shader_parity
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p amari-gpu --test h1_shader_parity`
+```
+
+Host diagnosis: `LD_LIBRARY_PATH` was unset; `ctypes.CDLL("libvulkan.so.1")` returned `libvulkan.so.1: cannot open shared object file: No such file or directory`. The loader exists at `/nix/store/xin0b9mlvl6w1qqhvr2nfdcv5qns1b13-vulkan-loader-1.4.350.0/lib`, as documented in `holo-h1-impl-notes.md`. Owner: local verification environment. Resume with the documented loader path and rerun this job; no environment fix has been certified here. No skip, fallback or retry counted as evidence.
+
+Implementation stopped at U1 RED commit `344b5334`; partial U1 edits remain uncommitted. U2–U6 and the six-item final-HEAD battery have not run. No rewrite/H1/H2/H3 change or push. No frozen law or threshold changed.
