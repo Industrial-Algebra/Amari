@@ -4,6 +4,7 @@
 //! rotor fields using geometric algebra.
 
 use super::rotor_field::OpticalRotorField;
+use super::{field_area, OpticalError};
 
 /// Algebra instance for optical rotor fields.
 ///
@@ -19,23 +20,23 @@ use super::rotor_field::OpticalRotorField;
 /// use amari_holographic::optical::{OpticalFieldAlgebra, OpticalRotorField};
 /// use std::f32::consts::FRAC_PI_4;
 ///
-/// let algebra = OpticalFieldAlgebra::new((64, 64));
+/// let algebra = OpticalFieldAlgebra::new((64, 64)).unwrap();
 ///
-/// let field_a = OpticalRotorField::random((64, 64), 1);
-/// let field_b = OpticalRotorField::random((64, 64), 2);
+/// let field_a = OpticalRotorField::random((64, 64), 1).unwrap();
+/// let field_b = OpticalRotorField::random((64, 64), 2).unwrap();
 ///
 /// // Binding adds phases
-/// let bound = algebra.bind(&field_a, &field_b);
+/// let bound = algebra.bind(&field_a, &field_b).unwrap();
 ///
 /// // Inverse negates phase
-/// let inv = algebra.inverse(&field_a);
+/// let inv = algebra.inverse(&field_a).unwrap();
 ///
 /// // bind(a, inverse(a)) ≈ identity
-/// let identity = algebra.bind(&field_a, &inv);
-/// assert!((identity.phase_at(0, 0)).abs() < 1e-5);
+/// let identity = algebra.bind(&field_a, &inv).unwrap();
+/// assert!((identity.phase_at(0, 0).unwrap()).abs() < 1e-5);
 ///
 /// // Self-similarity is 1.0
-/// let sim = algebra.similarity(&field_a, &field_a);
+/// let sim = algebra.similarity(&field_a, &field_a).unwrap();
 /// assert!((sim - 1.0).abs() < 1e-5);
 /// ```
 #[derive(Clone, Debug)]
@@ -45,8 +46,13 @@ pub struct OpticalFieldAlgebra {
 
 impl OpticalFieldAlgebra {
     /// Create a new algebra for fields of the given dimensions.
-    pub fn new(dimensions: (usize, usize)) -> Self {
-        Self { dimensions }
+    ///
+    /// Returns [`OpticalError::EmptyDimension`] if either axis is zero and
+    /// [`OpticalError::SizeOverflow`] if the grid area or storage layout is
+    /// not representable.
+    pub fn new(dimensions: (usize, usize)) -> Result<Self, OpticalError> {
+        field_area(dimensions)?;
+        Ok(Self { dimensions })
     }
 
     /// Get the dimensions this algebra operates on.
@@ -56,7 +62,15 @@ impl OpticalFieldAlgebra {
 
     /// Total number of pixels.
     pub fn field_size(&self) -> usize {
+        // `new` checked the shape, so this product cannot overflow.
         self.dimensions.0 * self.dimensions.1
+    }
+
+    fn check_shape(&self, field: &OpticalRotorField) -> Result<(), OpticalError> {
+        if field.dimensions() != self.dimensions {
+            return Err(OpticalError::ShapeMismatch);
+        }
+        Ok(())
     }
 
     /// Create the identity field for this algebra.
@@ -65,11 +79,13 @@ impl OpticalFieldAlgebra {
     /// It satisfies: `bind(x, identity()) = x`.
     pub fn identity(&self) -> OpticalRotorField {
         OpticalRotorField::identity(self.dimensions)
+            .expect("algebra dimensions are validated by construction")
     }
 
     /// Create a random field for this algebra.
     pub fn random(&self, seed: u64) -> OpticalRotorField {
         OpticalRotorField::random(self.dimensions, seed)
+            .expect("algebra dimensions are validated by construction")
     }
 
     /// Binding via rotor multiplication (= phase addition).
@@ -84,12 +100,18 @@ impl OpticalFieldAlgebra {
     /// exp(φ_a · e₁₂) · exp(φ_b · e₁₂) = exp((φ_a + φ_b) · e₁₂)
     /// ```
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if field dimensions don't match the algebra dimensions.
-    pub fn bind(&self, a: &OpticalRotorField, b: &OpticalRotorField) -> OpticalRotorField {
-        assert_eq!(a.dimensions(), b.dimensions());
-        assert_eq!(a.dimensions(), self.dimensions);
+    /// Returns [`OpticalError::ShapeMismatch`] if either field has dimensions
+    /// other than the algebra's checked shape. The arithmetic result is
+    /// validated before it is returned.
+    pub fn bind(
+        &self,
+        a: &OpticalRotorField,
+        b: &OpticalRotorField,
+    ) -> Result<OpticalRotorField, OpticalError> {
+        self.check_shape(a)?;
+        self.check_shape(b)?;
 
         let n = a.len();
         let mut scalar = Vec::with_capacity(n);
@@ -107,18 +129,17 @@ impl OpticalFieldAlgebra {
             // Rotor product: (a_s + a_b·e₁₂)(b_s + b_b·e₁₂)
             // Scalar part: a_s·b_s - a_b·b_b
             // Bivector part: a_s·b_b + a_b·b_s
-            scalar.push(a_s[i] * b_s[i] - a_b[i] * b_b[i]);
-            bivector.push(a_s[i] * b_b[i] + a_b[i] * b_s[i]);
+            let (x, y) = (f64::from(a_s[i]), f64::from(a_b[i]));
+            let (u, v) = (f64::from(b_s[i]), f64::from(b_b[i]));
+            let (s, b) = (x * u - y * v, x * v + y * u);
+            let norm = s.hypot(b);
+            scalar.push((s / norm) as f32);
+            bivector.push((b / norm) as f32);
             // Amplitudes multiply
             amplitude.push(a_amp[i] * b_amp[i]);
         }
 
-        OpticalRotorField {
-            scalar,
-            bivector,
-            amplitude,
-            dimensions: self.dimensions,
-        }
+        OpticalRotorField::from_components(scalar, bivector, amplitude, self.dimensions)
     }
 
     /// Bundling via weighted rotor sum.
@@ -136,16 +157,27 @@ impl OpticalFieldAlgebra {
     /// * `elements` - Fields to bundle
     /// * `weights` - Weights for each field
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if `elements` and `weights` have different lengths,
-    /// or if any field has wrong dimensions.
-    pub fn bundle(&self, elements: &[OpticalRotorField], weights: &[f32]) -> OpticalRotorField {
-        assert_eq!(elements.len(), weights.len());
-        assert!(!elements.is_empty(), "Cannot bundle empty list");
+    /// Returns [`OpticalError::LengthMismatch`] if `elements` and `weights`
+    /// differ in length, [`OpticalError::EmptyInput`] for an empty bundle,
+    /// [`OpticalError::ShapeMismatch`] for a field with the wrong dimensions,
+    /// and [`OpticalError::NonFinite`] for a non-finite weight. The arithmetic
+    /// result is validated before it is returned.
+    pub fn bundle(
+        &self,
+        elements: &[OpticalRotorField],
+        weights: &[f32],
+    ) -> Result<OpticalRotorField, OpticalError> {
+        if elements.len() != weights.len() {
+            return Err(OpticalError::LengthMismatch);
+        }
+        if elements.is_empty() {
+            return Err(OpticalError::EmptyInput);
+        }
 
         for e in elements {
-            assert_eq!(e.dimensions(), self.dimensions);
+            self.check_shape(e)?;
         }
 
         let n = elements[0].len();
@@ -154,6 +186,9 @@ impl OpticalFieldAlgebra {
         let mut amplitude = vec![0.0f32; n];
 
         for (elem, &w) in elements.iter().zip(weights) {
+            if !w.is_finite() {
+                return Err(OpticalError::NonFinite);
+            }
             for i in 0..n {
                 // Weight applies to full rotor (including amplitude)
                 let weighted_amp = w * elem.amplitudes()[i];
@@ -179,18 +214,19 @@ impl OpticalFieldAlgebra {
             }
         }
 
-        OpticalRotorField {
-            scalar,
-            bivector,
-            amplitude,
-            dimensions: self.dimensions,
-        }
+        OpticalRotorField::from_components(scalar, bivector, amplitude, self.dimensions)
     }
 
     /// Bundle with uniform weights.
     ///
     /// Convenience method that bundles with equal weights (1/n).
-    pub fn bundle_uniform(&self, elements: &[OpticalRotorField]) -> OpticalRotorField {
+    pub fn bundle_uniform(
+        &self,
+        elements: &[OpticalRotorField],
+    ) -> Result<OpticalRotorField, OpticalError> {
+        if elements.is_empty() {
+            return Err(OpticalError::EmptyInput);
+        }
         let weight = 1.0 / elements.len() as f32;
         let weights = vec![weight; elements.len()];
         self.bundle(elements, &weights)
@@ -211,11 +247,17 @@ impl OpticalFieldAlgebra {
     /// - `similarity(a, inverse(a)) = 1.0` (same phase magnitude)
     /// - Random fields have near-zero similarity (quasi-orthogonal)
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if field dimensions don't match.
-    pub fn similarity(&self, a: &OpticalRotorField, b: &OpticalRotorField) -> f32 {
-        assert_eq!(a.dimensions(), b.dimensions());
+    /// Returns [`OpticalError::ShapeMismatch`] if either field has dimensions
+    /// other than the algebra's checked shape.
+    pub fn similarity(
+        &self,
+        a: &OpticalRotorField,
+        b: &OpticalRotorField,
+    ) -> Result<f32, OpticalError> {
+        self.check_shape(a)?;
+        self.check_shape(b)?;
 
         let n = a.len();
         let mut sum = 0.0f32;
@@ -239,11 +281,11 @@ impl OpticalFieldAlgebra {
         }
 
         let denom = (norm_a * norm_b).sqrt();
-        if denom > 1e-10 {
-            sum / denom
-        } else {
-            0.0
+        let result = if denom > 1e-10 { sum / denom } else { 0.0 };
+        if !result.is_finite() {
+            return Err(OpticalError::NonFinite);
         }
+        Ok(result)
     }
 
     /// Inverse via rotor reverse (= phase negation).
@@ -261,13 +303,15 @@ impl OpticalFieldAlgebra {
     /// # Property
     ///
     /// `bind(a, inverse(a)) = identity` (approximately, for unit rotors)
-    pub fn inverse(&self, a: &OpticalRotorField) -> OpticalRotorField {
-        OpticalRotorField {
-            scalar: a.scalar.clone(),
-            bivector: a.bivector.iter().map(|&b| -b).collect(),
-            amplitude: a.amplitude.clone(),
-            dimensions: a.dimensions,
-        }
+    pub fn inverse(&self, a: &OpticalRotorField) -> Result<OpticalRotorField, OpticalError> {
+        self.check_shape(a)?;
+        let bivector = a.bivectors().iter().map(|&b| -b).collect();
+        OpticalRotorField::from_components(
+            a.scalars().to_vec(),
+            bivector,
+            a.amplitudes().to_vec(),
+            self.dimensions,
+        )
     }
 
     /// Unbind operation: retrieve associated value.
@@ -276,44 +320,77 @@ impl OpticalFieldAlgebra {
     /// returns (approximately) `value`.
     ///
     /// This is equivalent to `bind(inverse(key), bound)`.
-    pub fn unbind(&self, key: &OpticalRotorField, bound: &OpticalRotorField) -> OpticalRotorField {
-        let key_inv = self.inverse(key);
+    pub fn unbind(
+        &self,
+        key: &OpticalRotorField,
+        bound: &OpticalRotorField,
+    ) -> Result<OpticalRotorField, OpticalError> {
+        self.check_shape(key)?;
+        self.check_shape(bound)?;
+        let key_inv = self.inverse(key)?;
         self.bind(&key_inv, bound)
     }
 
     /// Scale a field's amplitude by a constant factor.
-    pub fn scale(&self, field: &OpticalRotorField, factor: f32) -> OpticalRotorField {
-        OpticalRotorField {
-            scalar: field.scalar.clone(),
-            bivector: field.bivector.clone(),
-            amplitude: field.amplitude.iter().map(|&a| a * factor).collect(),
-            dimensions: field.dimensions,
+    pub fn scale(
+        &self,
+        field: &OpticalRotorField,
+        factor: f32,
+    ) -> Result<OpticalRotorField, OpticalError> {
+        self.check_shape(field)?;
+        if !factor.is_finite() {
+            return Err(OpticalError::NonFinite);
         }
+        let amplitude = field.amplitudes().iter().map(|&a| a * factor).collect();
+        OpticalRotorField::from_components(
+            field.scalars().to_vec(),
+            field.bivectors().to_vec(),
+            amplitude,
+            self.dimensions,
+        )
     }
 
     /// Add a constant phase to all pixels.
     ///
     /// Equivalent to binding with a uniform field of the given phase.
-    pub fn add_phase(&self, field: &OpticalRotorField, phase: f32) -> OpticalRotorField {
-        let uniform = OpticalRotorField::uniform(phase, 1.0, self.dimensions);
+    pub fn add_phase(
+        &self,
+        field: &OpticalRotorField,
+        phase: f32,
+    ) -> Result<OpticalRotorField, OpticalError> {
+        self.check_shape(field)?;
+        if !phase.is_finite() {
+            return Err(OpticalError::NonFinite);
+        }
+        let uniform = OpticalRotorField::uniform(phase, 1.0, self.dimensions)?;
         self.bind(field, &uniform)
     }
 
     /// Compute the average phase (circular mean) of a field.
-    pub fn mean_phase(&self, field: &OpticalRotorField) -> f32 {
+    pub fn mean_phase(&self, field: &OpticalRotorField) -> Result<f32, OpticalError> {
+        self.check_shape(field)?;
         let n = field.len() as f32;
         let sum_s: f32 = field.scalars().iter().sum();
         let sum_b: f32 = field.bivectors().iter().sum();
-        (sum_b / n).atan2(sum_s / n)
+        let result = (sum_b / n).atan2(sum_s / n);
+        if !result.is_finite() {
+            return Err(OpticalError::NonFinite);
+        }
+        Ok(result)
     }
 
     /// Compute phase variance (circular variance) of a field.
-    pub fn phase_variance(&self, field: &OpticalRotorField) -> f32 {
+    pub fn phase_variance(&self, field: &OpticalRotorField) -> Result<f32, OpticalError> {
+        self.check_shape(field)?;
         let n = field.len() as f32;
         let sum_s: f32 = field.scalars().iter().sum();
         let sum_b: f32 = field.bivectors().iter().sum();
         let r = ((sum_s / n).powi(2) + (sum_b / n).powi(2)).sqrt();
-        1.0 - r
+        let result = 1.0 - r;
+        if !result.is_finite() {
+            return Err(OpticalError::NonFinite);
+        }
+        Ok(result)
     }
 }
 
@@ -328,34 +405,39 @@ mod tests {
 
     #[test]
     fn test_binding_is_phase_addition() {
-        let algebra = OpticalFieldAlgebra::new((3, 1));
+        let algebra = OpticalFieldAlgebra::new((3, 1)).unwrap();
 
         let phase_a = vec![0.0, FRAC_PI_4, FRAC_PI_2];
         let phase_b = vec![FRAC_PI_4, FRAC_PI_4, FRAC_PI_4];
 
-        let field_a = OpticalRotorField::from_phase(phase_a, (3, 1));
-        let field_b = OpticalRotorField::from_phase(phase_b, (3, 1));
+        let field_a = OpticalRotorField::from_phase(phase_a, (3, 1)).unwrap();
+        let field_b = OpticalRotorField::from_phase(phase_b, (3, 1)).unwrap();
 
-        let bound = algebra.bind(&field_a, &field_b);
+        let bound = algebra.bind(&field_a, &field_b).unwrap();
 
         // Phases should add
-        assert!(approx_eq(bound.phase_at(0, 0), FRAC_PI_4, 1e-5));
-        assert!(approx_eq(bound.phase_at(1, 0), FRAC_PI_2, 1e-5));
-        assert!(approx_eq(bound.phase_at(2, 0), 3.0 * FRAC_PI_4, 1e-5));
+        assert!(approx_eq(bound.phase_at(0, 0).unwrap(), FRAC_PI_4, 1e-5));
+        assert!(approx_eq(bound.phase_at(1, 0).unwrap(), FRAC_PI_2, 1e-5));
+        assert!(approx_eq(
+            bound.phase_at(2, 0).unwrap(),
+            3.0 * FRAC_PI_4,
+            1e-5
+        ));
     }
 
     #[test]
     fn test_inverse_negates_phase() {
-        let algebra = OpticalFieldAlgebra::new((4, 1));
-        let field = OpticalRotorField::from_phase(vec![0.0, FRAC_PI_4, FRAC_PI_2, PI], (4, 1));
+        let algebra = OpticalFieldAlgebra::new((4, 1)).unwrap();
+        let field =
+            OpticalRotorField::from_phase(vec![0.0, FRAC_PI_4, FRAC_PI_2, PI], (4, 1)).unwrap();
 
-        let inv = algebra.inverse(&field);
+        let inv = algebra.inverse(&field).unwrap();
 
-        assert!(approx_eq(inv.phase_at(0, 0), 0.0, 1e-5));
-        assert!(approx_eq(inv.phase_at(1, 0), -FRAC_PI_4, 1e-5));
-        assert!(approx_eq(inv.phase_at(2, 0), -FRAC_PI_2, 1e-5));
+        assert!(approx_eq(inv.phase_at(0, 0).unwrap(), 0.0, 1e-5));
+        assert!(approx_eq(inv.phase_at(1, 0).unwrap(), -FRAC_PI_4, 1e-5));
+        assert!(approx_eq(inv.phase_at(2, 0).unwrap(), -FRAC_PI_2, 1e-5));
         // -π and π are equivalent (wrap around)
-        let phase_3 = inv.phase_at(3, 0);
+        let phase_3 = inv.phase_at(3, 0).unwrap();
         assert!(
             approx_eq(phase_3.abs(), PI, 1e-5),
             "Expected ±π, got {}",
@@ -365,16 +447,16 @@ mod tests {
 
     #[test]
     fn test_bind_inverse_identity() {
-        let algebra = OpticalFieldAlgebra::new((64, 64));
-        let field = OpticalRotorField::random((64, 64), 42);
+        let algebra = OpticalFieldAlgebra::new((64, 64)).unwrap();
+        let field = OpticalRotorField::random((64, 64), 42).unwrap();
 
-        let inv = algebra.inverse(&field);
-        let product = algebra.bind(&field, &inv);
+        let inv = algebra.inverse(&field).unwrap();
+        let product = algebra.bind(&field, &inv).unwrap();
 
         // Should be identity (phase = 0 everywhere)
         for y in 0..64 {
             for x in 0..64 {
-                let phase = product.phase_at(x, y);
+                let phase = product.phase_at(x, y).unwrap();
                 assert!(
                     phase.abs() < 1e-5,
                     "Expected 0, got {} at ({}, {})",
@@ -388,10 +470,10 @@ mod tests {
 
     #[test]
     fn test_similarity_self_is_one() {
-        let algebra = OpticalFieldAlgebra::new((64, 64));
-        let field = OpticalRotorField::random((64, 64), 42);
+        let algebra = OpticalFieldAlgebra::new((64, 64)).unwrap();
+        let field = OpticalRotorField::random((64, 64), 42).unwrap();
 
-        let sim = algebra.similarity(&field, &field);
+        let sim = algebra.similarity(&field, &field).unwrap();
         assert!(
             approx_eq(sim, 1.0, 1e-5),
             "Self-similarity should be 1.0, got {}",
@@ -401,21 +483,21 @@ mod tests {
 
     #[test]
     fn test_random_fields_quasi_orthogonal() {
-        let algebra = OpticalFieldAlgebra::new((64, 64));
+        let algebra = OpticalFieldAlgebra::new((64, 64)).unwrap();
 
         let fields: Vec<_> = (0..10)
-            .map(|i| OpticalRotorField::random((64, 64), i))
+            .map(|i| OpticalRotorField::random((64, 64), i).unwrap())
             .collect();
 
         // Self-similarity should be 1
         for f in &fields {
-            assert!(approx_eq(algebra.similarity(f, f), 1.0, 1e-5));
+            assert!(approx_eq(algebra.similarity(f, f).unwrap(), 1.0, 1e-5));
         }
 
         // Cross-similarity should be small (quasi-orthogonal)
         for i in 0..fields.len() {
             for j in (i + 1)..fields.len() {
-                let sim = algebra.similarity(&fields[i], &fields[j]);
+                let sim = algebra.similarity(&fields[i], &fields[j]).unwrap();
                 assert!(
                     sim.abs() < 0.2,
                     "Fields {} and {} too similar: {}",
@@ -429,16 +511,18 @@ mod tests {
 
     #[test]
     fn test_bundle_preserves_similarity() {
-        let algebra = OpticalFieldAlgebra::new((64, 64));
+        let algebra = OpticalFieldAlgebra::new((64, 64)).unwrap();
 
-        let field_a = OpticalRotorField::random((64, 64), 1);
-        let field_b = OpticalRotorField::random((64, 64), 2);
+        let field_a = OpticalRotorField::random((64, 64), 1).unwrap();
+        let field_b = OpticalRotorField::random((64, 64), 2).unwrap();
 
-        let bundled = algebra.bundle(&[field_a.clone(), field_b.clone()], &[0.5, 0.5]);
+        let bundled = algebra
+            .bundle(&[field_a.clone(), field_b.clone()], &[0.5, 0.5])
+            .unwrap();
 
         // Bundled should be similar to both inputs
-        let sim_a = algebra.similarity(&bundled, &field_a);
-        let sim_b = algebra.similarity(&bundled, &field_b);
+        let sim_a = algebra.similarity(&bundled, &field_a).unwrap();
+        let sim_b = algebra.similarity(&bundled, &field_b).unwrap();
 
         assert!(
             sim_a > 0.3,
@@ -454,16 +538,16 @@ mod tests {
 
     #[test]
     fn test_unbind_retrieves_value() {
-        let algebra = OpticalFieldAlgebra::new((32, 32));
+        let algebra = OpticalFieldAlgebra::new((32, 32)).unwrap();
 
-        let key = OpticalRotorField::random((32, 32), 1);
-        let value = OpticalRotorField::random((32, 32), 2);
+        let key = OpticalRotorField::random((32, 32), 1).unwrap();
+        let value = OpticalRotorField::random((32, 32), 2).unwrap();
 
-        let bound = algebra.bind(&key, &value);
-        let retrieved = algebra.unbind(&key, &bound);
+        let bound = algebra.bind(&key, &value).unwrap();
+        let retrieved = algebra.unbind(&key, &bound).unwrap();
 
         // Retrieved should be highly similar to original value
-        let sim = algebra.similarity(&retrieved, &value);
+        let sim = algebra.similarity(&retrieved, &value).unwrap();
         assert!(
             approx_eq(sim, 1.0, 1e-4),
             "Retrieved should match value, similarity: {}",
@@ -473,42 +557,78 @@ mod tests {
 
     #[test]
     fn test_identity() {
-        let algebra = OpticalFieldAlgebra::new((16, 16));
-        let field = OpticalRotorField::random((16, 16), 42);
+        let algebra = OpticalFieldAlgebra::new((16, 16)).unwrap();
+        let field = OpticalRotorField::random((16, 16), 42).unwrap();
         let identity = algebra.identity();
 
-        let bound = algebra.bind(&field, &identity);
+        let bound = algebra.bind(&field, &identity).unwrap();
 
         // Binding with identity should give same field
-        let sim = algebra.similarity(&bound, &field);
+        let sim = algebra.similarity(&bound, &field).unwrap();
         assert!(approx_eq(sim, 1.0, 1e-5));
 
         // Phases should be identical
         for y in 0..16 {
             for x in 0..16 {
-                assert!(approx_eq(bound.phase_at(x, y), field.phase_at(x, y), 1e-5));
+                assert!(approx_eq(
+                    bound.phase_at(x, y).unwrap(),
+                    field.phase_at(x, y).unwrap(),
+                    1e-5
+                ));
             }
         }
     }
 
     #[test]
     fn test_add_phase() {
-        let algebra = OpticalFieldAlgebra::new((4, 1));
-        let field = OpticalRotorField::from_phase(vec![0.0, FRAC_PI_4, FRAC_PI_2, PI], (4, 1));
+        let algebra = OpticalFieldAlgebra::new((4, 1)).unwrap();
+        let field =
+            OpticalRotorField::from_phase(vec![0.0, FRAC_PI_4, FRAC_PI_2, PI], (4, 1)).unwrap();
 
-        let shifted = algebra.add_phase(&field, FRAC_PI_4);
+        let shifted = algebra.add_phase(&field, FRAC_PI_4).unwrap();
 
-        assert!(approx_eq(shifted.phase_at(0, 0), FRAC_PI_4, 1e-5));
-        assert!(approx_eq(shifted.phase_at(1, 0), FRAC_PI_2, 1e-5));
+        assert!(approx_eq(shifted.phase_at(0, 0).unwrap(), FRAC_PI_4, 1e-5));
+        assert!(approx_eq(shifted.phase_at(1, 0).unwrap(), FRAC_PI_2, 1e-5));
     }
 
     #[test]
     fn test_mean_phase() {
-        let algebra = OpticalFieldAlgebra::new((4, 1));
+        let algebra = OpticalFieldAlgebra::new((4, 1)).unwrap();
 
         // Uniform phase should give that phase
-        let field = OpticalRotorField::uniform(FRAC_PI_4, 1.0, (4, 1));
-        let mean = algebra.mean_phase(&field);
+        let field = OpticalRotorField::uniform(FRAC_PI_4, 1.0, (4, 1)).unwrap();
+        let mean = algebra.mean_phase(&field).unwrap();
         assert!(approx_eq(mean, FRAC_PI_4, 1e-5));
+    }
+
+    #[test]
+    fn test_geometry_and_receiver_shape_are_checked() {
+        assert_eq!(
+            OpticalFieldAlgebra::new((0, 1)).unwrap_err(),
+            OpticalError::EmptyDimension
+        );
+        assert_eq!(
+            OpticalFieldAlgebra::new((usize::MAX / 2 + 1, 2)).unwrap_err(),
+            OpticalError::SizeOverflow
+        );
+
+        let algebra = OpticalFieldAlgebra::new((1, 4)).unwrap();
+        let wrong = OpticalRotorField::identity((2, 2)).unwrap();
+        assert_eq!(
+            algebra.bind(&wrong, &wrong).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+        assert_eq!(
+            algebra.inverse(&wrong).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+        assert_eq!(
+            algebra.bundle(&[wrong.clone()], &[1.0]).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+        assert_eq!(
+            algebra.similarity(&wrong, &wrong).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
     }
 }

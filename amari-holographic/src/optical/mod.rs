@@ -66,3 +66,57 @@ pub use hologram::BinaryHologram;
 pub use lee_encoder::{GeometricLeeEncoder, LeeEncoderConfig};
 pub use rotor_field::OpticalRotorField;
 pub use tropical::TropicalOpticalAlgebra;
+
+/// Admission, geometry and arithmetic failures in optical operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpticalError {
+    EmptyDimension,
+    SizeOverflow,
+    ShapeMismatch,
+    LengthMismatch,
+    OutOfBounds,
+    NonZeroPadding,
+    NonFinite,
+    NegativeAmplitude,
+    InvalidRotor,
+    SingularEnvelope,
+    Unrepresentable,
+    InverseResidual,
+    ZeroNorm,
+    EmptyInput,
+    UndefinedPhase,
+    AmplitudeOutOfRange,
+    DutyOutOfRange,
+    InvalidCarrier,
+    InvalidInteger,
+    InvalidBit,
+}
+
+impl core::fmt::Display for OpticalError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl core::error::Error for OpticalError {}
+
+fn area((w, h): (usize, usize)) -> Result<usize, OpticalError> {
+    if w == 0 || h == 0 {
+        return Err(OpticalError::EmptyDimension);
+    }
+    w.checked_mul(h).ok_or(OpticalError::SizeOverflow)
+}
+
+fn field_area(shape: (usize, usize)) -> Result<usize, OpticalError> {
+    let n = area(shape)?;
+    core::alloc::Layout::array::<f32>(n).map_err(|_| OpticalError::SizeOverflow)?;
+    Ok(n)
+}
+
+fn index((w, h): (usize, usize), x: usize, y: usize) -> Result<usize, OpticalError> {
+    if x >= w || y >= h {
+        return Err(OpticalError::OutOfBounds);
+    }
+    // Every caller stores a checked shape, so y*w+x < area fits.
+    Ok(y * w + x)
+}
