@@ -197,3 +197,79 @@ error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
 ```
 
 GREEN: debug/release H4 10/10 each, all-features crate 230 passed / 15 ignored, exit 0.
+
+## U5 — validated restore
+
+RED on `6190e280` plus tests; `cargo test -p amari-holographic --features serialize --test h4_optical u5_restore`, 11 selected, exit 101:
+```text
+running 11 tests
+test u5_restore::restore_preserves_valid_wire ... ok
+test u5_restore::restore_rejects_carrier_and_codebook_config ... FAILED
+test u5_restore::restore_rejects_nonfinite ... FAILED
+test u5_restore::restore_rejects_packed_length ... FAILED
+test u5_restore::restore_rejects_envelope_and_rotor ... FAILED
+test u5_restore::restore_explicit_seed_book_replay ... ok
+test u5_restore::restore_rejects_short_and_long_vectors ... FAILED
+test u5_restore::restore_rejects_zero_and_overflowed_shapes ... FAILED
+test u5_restore::restore_roundtrips_non_aligned_mask ... ok
+test u5_restore::restore_rejects_nonzero_padding ... FAILED
+test u5_restore::validated_restore ... FAILED
+
+failures:
+
+---- u5_restore::restore_rejects_carrier_and_codebook_config stdout ----
+
+thread 'u5_restore::restore_rejects_carrier_and_codebook_config' (3172480) panicked at amari-holographic/tests/h4_optical.rs:411:22:
+restore accepted invalid wire `{"carrier_angle":0.0,"carrier_frequency":0.6,"dimensions":[2,2]}`; expected `InvalidCarrier`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- u5_restore::restore_rejects_nonfinite stdout ----
+
+thread 'u5_restore::restore_rejects_nonfinite' (3172482) panicked at amari-holographic/tests/h4_optical.rs:489:22:
+restore accepted invalid non-finite payload; expected `NonFinite`
+
+---- u5_restore::restore_rejects_packed_length stdout ----
+
+thread 'u5_restore::restore_rejects_packed_length' (3172484) panicked at amari-holographic/tests/h4_optical.rs:411:22:
+restore accepted invalid wire `{"dimensions":[1,1],"data":[]}`; expected `LengthMismatch`
+
+---- u5_restore::restore_rejects_envelope_and_rotor stdout ----
+
+thread 'u5_restore::restore_rejects_envelope_and_rotor' (3172481) panicked at amari-holographic/tests/h4_optical.rs:411:22:
+restore accepted invalid wire `{"amplitude":[1.0],"bivector":[0.0],"dimensions":[1,1],"scalar":[0.0]}`; expected `InvalidRotor`
+
+---- u5_restore::restore_rejects_short_and_long_vectors stdout ----
+
+thread 'u5_restore::restore_rejects_short_and_long_vectors' (3172485) panicked at amari-holographic/tests/h4_optical.rs:411:22:
+restore accepted invalid wire `{"amplitude":[1.0,1.0,1.0,1.0],"bivector":[0.0,0.0,0.0,0.0],"dimensions":[2,2],"scalar":[1.0,1.0,1.0]}`; expected `LengthMismatch`
+
+---- u5_restore::restore_rejects_zero_and_overflowed_shapes stdout ----
+
+thread 'u5_restore::restore_rejects_zero_and_overflowed_shapes' (3172486) panicked at amari-holographic/tests/h4_optical.rs:411:22:
+restore accepted invalid wire `{"amplitude":[],"bivector":[],"dimensions":[0,2],"scalar":[]}`; expected `EmptyDimension`
+
+---- u5_restore::restore_rejects_nonzero_padding stdout ----
+
+thread 'u5_restore::restore_rejects_nonzero_padding' (3172483) panicked at amari-holographic/tests/h4_optical.rs:411:22:
+restore accepted invalid wire `{"dimensions":[3,3],"data":[129,3]}`; expected `NonZeroPadding`
+
+---- u5_restore::validated_restore stdout ----
+
+thread 'u5_restore::validated_restore' (3172488) panicked at amari-holographic/tests/h4_optical.rs:411:22:
+restore accepted invalid wire `{"dimensions":[2,2],"scalar":[1.0,1.0,1.0,1.0],"bivector":[0.0,0.0,0.0,0.0],"amplitude":[]}`; expected `LengthMismatch`
+
+
+failures:
+    u5_restore::restore_rejects_carrier_and_codebook_config
+    u5_restore::restore_rejects_envelope_and_rotor
+    u5_restore::restore_rejects_nonfinite
+    u5_restore::restore_rejects_nonzero_padding
+    u5_restore::restore_rejects_packed_length
+    u5_restore::restore_rejects_short_and_long_vectors
+    u5_restore::restore_rejects_zero_and_overflowed_shapes
+    u5_restore::validated_restore
+
+test result: FAILED. 3 passed; 8 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p amari-holographic --test h4_optical`
+```
