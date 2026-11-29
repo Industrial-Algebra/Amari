@@ -155,6 +155,87 @@ fn resources_above_config_ceilings_are_rejected() {
 }
 
 #[test]
+fn producer_term_ceilings_cover_rebuilt_bidirectional_forward_states() {
+    let rules = system(vec![
+        Rule::new(parse("a"), parse("f(a)")).unwrap(),
+        Rule::new(parse("f(a)"), parse("b")).unwrap(),
+        Rule::new(parse("b"), parse("c")).unwrap(),
+    ]);
+    let source = parse("a");
+    let goal = parse("c");
+    let outcome = BidirectionalExplorer::new(&rules, small_config())
+        .search(&source, &goal)
+        .expect("the bidirectional producing search runs");
+    let BidirectionalSearchOutcome::Witness(derivation) = outcome else {
+        panic!("expected the bidirectional witness");
+    };
+    assert!(
+        !derivation.forward_steps.is_empty(),
+        "the fixture rebuilds at least one forward intermediate"
+    );
+    let query = ReplayQuery::Bidirectional {
+        source: source.clone(),
+        goal: goal.clone(),
+    };
+    let resources = ResourceObservation {
+        states: 2,
+        transitions: 2,
+        retained_bytes: 128,
+        operations: 2,
+    };
+    let original = ReplayCertificate::issue(
+        &rules,
+        query.clone(),
+        ReplayDerivation::Bidirectional(derivation.clone()),
+        small_config(),
+        GuidanceMode::CompleteWithinLimits,
+        resources,
+    );
+    original
+        .verify(&rules)
+        .expect("the genuine producer configuration verifies");
+    let tight = InverseSearchConfig::new(
+        8,
+        1_024,
+        4_096,
+        1,
+        64,
+        4_096,
+        65_536,
+        100_000,
+        1 << 20,
+        1 << 20,
+    )
+    .expect("a valid one-node producer ceiling");
+    let reissued = ReplayCertificate::issue(
+        &rules,
+        query,
+        ReplayDerivation::Bidirectional(derivation),
+        tight,
+        GuidanceMode::CompleteWithinLimits,
+        resources,
+    );
+    let error = reissued
+        .verify(&rules)
+        .expect_err("the rebuilt f(a) exceeds the certified one-node producer ceiling");
+    assert!(
+        matches!(
+            error,
+            amari_rewrite::RewriteError::RelationLimitExceeded {
+                resource: "term nodes",
+                limit: 1,
+            }
+        ),
+        "unexpected rejection: {error:?}"
+    );
+    #[cfg(feature = "holographic-guidance")]
+    assert!(
+        amari_rewrite::holographic::RecallTrace::validate(&rules, &reissued).is_err(),
+        "recall must not mint the impossible bidirectional producer attestation"
+    );
+}
+
+#[test]
 fn producer_term_ceilings_bind_reissued_certificates() {
     let rules = system(vec![
         Rule::new(parse("a"), parse("f(a)")).unwrap(),

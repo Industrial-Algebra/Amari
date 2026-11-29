@@ -214,3 +214,44 @@ fn recall_projection_term_is_admitted_before_hashing_or_recall() {
         "shape admission precedes the projection hash and corpus recall: {bytes} bytes"
     );
 }
+
+#[test]
+fn shallow_oversized_identifier_is_rejected_before_projection_hashing() {
+    const IDENTIFIER_BYTES: usize = 16 * 1024 * 1024;
+    let system = system();
+    let lane = RecallLane::new(
+        &system,
+        HolographicEncoder::<64>::new(7, RelationLimits::default()).expect("encoder"),
+        RecallConfig::new(8, MAX_TRACE_TERMS, 8).expect("recall config"),
+        trace(&system, &parse("f(c)")),
+        vec![trace(&system, &parse("b"))],
+    )
+    .expect("recall lane");
+    let parent = SymbolicState::new(parse("x"), ConstraintSet::new());
+    let predecessor = symbolic_predecessors(&system, parent.term(), &RelationLimits::default(), 0)
+        .expect("fixture round")
+        .remove(0);
+    let oversized = Term::constant("x".repeat(IDENTIFIER_BYTES));
+    let state = SymbolicState::new(oversized, ConstraintSet::new());
+    let score = score_candidate(&parent, &state, &predecessor, 1, 1, false, 0);
+    let candidate = GuidanceCandidate {
+        state: &state,
+        predecessor: &predecessor,
+        score: &score,
+    };
+    let (_, bytes, outcome) =
+        measure_with_bytes(|| lane.projection_evidence(std::slice::from_ref(&candidate)));
+    let error = outcome.expect_err("identifier bytes must be admitted before canonicalization");
+    assert_eq!(
+        error.kind,
+        GuidanceFailureKind::LimitExceeded {
+            resource: "identifier bytes",
+            value: IDENTIFIER_BYTES,
+            limit: 256,
+        }
+    );
+    assert!(
+        bytes < 4_096,
+        "identifier rejection precedes hashing and corpus recall: {bytes} bytes"
+    );
+}

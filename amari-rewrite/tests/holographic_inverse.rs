@@ -699,6 +699,51 @@ mod guidance {
         );
     }
 
+    /// A present path whose positioned tokens cancel is NOT absent evidence.
+    /// H2 must attempt its checked cosine and report the degenerate lane.
+    #[test]
+    fn canceled_present_path_is_not_treated_as_absent() {
+        let encoder = HolographicEncoder::<1>::new(SEED, RelationLimits::default())
+            .expect("a one-dimensional encoder");
+        let empty = TermSystem::new(Vec::new());
+        let mut opposite = None;
+        for left in 0..16 {
+            let left_name = format!("t{left}");
+            let left_trace = validated(&empty, &constant(&left_name), &constant(&left_name));
+            let left_token = encoder.trace_token(&left_trace, 0).expect("bounded token");
+            for right in 0..16 {
+                let right_name = format!("t{right}");
+                let right_trace = validated(&empty, &constant(&right_name), &constant(&right_name));
+                let right_token = encoder.trace_token(&right_trace, 0).expect("bounded token");
+                if left_token.real(0) == right_token.real(0).map(|value| -value) {
+                    opposite = Some((left_name, right_name));
+                    break;
+                }
+            }
+            if opposite.is_some() {
+                break;
+            }
+        }
+        let (p, n) = opposite.expect("a bounded opposite-token pair");
+        let system = TermSystem::new(vec![
+            Rule::new(constant(&p), constant(&n)).unwrap(),
+            Rule::new(constant(&n), constant("c")).unwrap(),
+        ]);
+        let trace = validated(&system, &constant("c"), &constant(&p));
+        assert_eq!(trace.steps().len(), 2, "the path is present");
+        let mut corpus = TraceCorpus::<1>::new(encoder, RecallConfig::default());
+        corpus.admit(&trace).expect("the two-step trace fits");
+        let error = corpus
+            .recall(&trace, 1)
+            .expect_err("a present zero-norm path must use H2's checked cosine");
+        assert_eq!(
+            error,
+            HolographicError::Composition {
+                reason: "lane similarity"
+            }
+        );
+    }
+
     /// The configured trace-term ceiling applies to queries as well as corpus
     /// entries, before the query is encoded.
     #[test]

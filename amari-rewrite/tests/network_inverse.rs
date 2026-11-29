@@ -1324,6 +1324,23 @@ fn deserialized_state_cannot_forge_a_witnessed_graph_identity() {
     }
 }
 
+/// Identifier bytes are admitted before deserialization rehashes even a
+/// one-node term. A digest mismatch must not mask the cheap shape rejection.
+#[cfg(feature = "serialize")]
+#[test]
+fn deserialized_state_rejects_oversized_identifier_before_rehashing() {
+    let genuine = state(parse("a"));
+    let mut wire = serde_json::to_value(&genuine).expect("serialize genuine state");
+    wire["term"] = serde_json::to_value(Term::constant("x".repeat(257)))
+        .expect("serialize oversized identifier");
+    let error = serde_json::from_value::<SymbolicState>(wire)
+        .expect_err("the 257-byte identifier exceeds the fixed 256-byte admission ceiling");
+    assert!(
+        error.to_string().contains("identifier bytes"),
+        "the cheap identifier rejection precedes digest recomputation: {error}"
+    );
+}
+
 /// **F3 reproduction (PR #382 round 1).** Two variable names sharing a 16 MiB
 /// prefix make the descriptor's sort/dedup scan unbounded bytes with no
 /// admission and no charge. The identifier ceiling (Task 40 doctrine) is
