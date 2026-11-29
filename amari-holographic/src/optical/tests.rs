@@ -119,7 +119,6 @@ fn test_random_fields_quasi_orthogonal() {
 fn test_lee_encode_produces_binary() {
     let encoder = GeometricLeeEncoder::with_frequency((256, 256), 0.25).unwrap();
     // Use amplitude 0.5 for reasonable fill factor
-    // (amplitude 1.0 gives threshold cos(π) = -1, so almost everything passes)
     let mut phase_field = OpticalRotorField::random((256, 256), 42).unwrap();
     for i in 0..phase_field.len() {
         {
@@ -131,12 +130,16 @@ fn test_lee_encode_produces_binary() {
         }
     }
 
-    let hologram = encoder.encode(&phase_field).unwrap();
+    let hologram = encoder.encode_amplitude(&phase_field).unwrap();
 
     assert_eq!(hologram.dimensions(), (256, 256));
     // Fill factor should be reasonable (not all 0s or all 1s)
     let fill = hologram.fill_factor();
-    assert!(fill > 0.2 && fill < 0.8, "Unexpected fill factor: {}", fill);
+    assert!(
+        (fill - 1. / 6.).abs() < 0.02,
+        "Unexpected fill factor: {}",
+        fill
+    );
 }
 
 #[test]
@@ -240,8 +243,8 @@ fn test_hologram_roundtrip() {
         }
     }
 
-    let hologram1 = encoder.encode(&field1).unwrap();
-    let hologram2 = encoder.encode(&field2).unwrap();
+    let hologram1 = encoder.encode_amplitude(&field1).unwrap();
+    let hologram2 = encoder.encode_amplitude(&field2).unwrap();
 
     // Similar fields should produce similar holograms
     let mut bound = algebra.bind(&field1, &field1).unwrap(); // identity-like
@@ -254,7 +257,7 @@ fn test_hologram_roundtrip() {
                 .unwrap();
         }
     }
-    let hologram_id = encoder.encode(&bound).unwrap();
+    let hologram_id = encoder.encode_amplitude(&bound).unwrap();
 
     // Holograms from different fields should differ
     let dist = hologram1.normalized_hamming_distance(&hologram2).unwrap();
@@ -265,11 +268,11 @@ fn test_hologram_roundtrip() {
     );
 
     // Same field encoded twice should be identical
-    let hologram1_copy = encoder.encode(&field1).unwrap();
+    let hologram1_copy = encoder.encode_amplitude(&field1).unwrap();
     assert_eq!(hologram1.as_bytes(), hologram1_copy.as_bytes());
 
     // Check theoretical efficiency
-    let efficiency = encoder.theoretical_efficiency(&field1).unwrap();
+    let efficiency = encoder.ideal_order_power_amplitude(&field1).unwrap();
     assert!(efficiency > 0.0 && efficiency < 1.0);
 
     // Modulation should preserve dimensions
@@ -395,7 +398,7 @@ fn test_single_pixel_field() {
 fn test_very_small_dimensions() {
     let encoder = GeometricLeeEncoder::with_frequency((2, 2), 0.25).unwrap();
     let field = OpticalRotorField::uniform(0.0, 0.5, (2, 2)).unwrap();
-    let hologram = encoder.encode(&field).unwrap();
+    let hologram = encoder.encode_amplitude(&field).unwrap();
 
     assert_eq!(hologram.dimensions(), (2, 2));
     assert_eq!(hologram.len(), 4);

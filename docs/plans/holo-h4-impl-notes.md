@@ -160,3 +160,5 @@ amari-holographic/tests/h4_optical.rs:322:22: error[E0599]: no method named `enc
 amari-holographic/tests/h4_optical.rs:323:22: error[E0599]: no method named `ideal_order_power_duty` found for struct `GeometricLeeEncoder` in the current scope: method not found in `GeometricLeeEncoder`
 error: could not compile `amari-holographic` (test "h4_optical") due to 10 previous errors
 ```
+
+GREEN: debug/release all-features H4 8/8 each; unfiltered all-feature crate 229 passed / 15 ignored, exit 0. Returned packed rows match all five signed DFT certificates.
