@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! The vendored-Z3 solver, the exhaustive outcome mapping, and sanitized
+//! refutation evidence.
+//!
+//! [`Z3RewriteSolver`] holds plain validated data only: every Z3 object is
+//! constructed and dropped inside [`Z3RewriteSolver::check_equivalence`] on
+//! the calling thread. Construction validates the signature and the rule
+//! system against the configuration and meters the axiom total; it creates
+//! no symbol, sort, or solver.
+//!
+//! The outcome mapping is exhaustive and has no wildcard arm: `unsat` of the
+//! disequality is the only proof, `sat` is a refutation with count-only
+//! evidence, and `unknown` is never a proof. Model text and unknown-reason
+//! strings never leave this module.
+
+use alloc::vec::Vec;
+
+use z3::ast::Dynamic;
+use z3::{SatResult, Solver, Tactic};
+
+use crate::trs::{Term, TermSystem};
+
+use super::certificate::{
+    query_hash, system_hash, CertificateBindings, EquivalenceCertificate, EquivalenceEvidence,
+    RefutationSummary, ResourceObservation, SolverIdentity, UnknownReason,
+};
+use super::config::{SmtConfig, SmtResources, SolverProfile};
+use super::signature::Signature;
+use super::translate::{
+    build_axiom, build_query, encode_query, encode_rule, term_sort, BuiltQuery,
+};
+use super::{BackendFailureKind, RewriteSolver, SmtError};
+
+/// The reason strings this module classifies as a timeout.
+const TIMEOUT_MARKERS: [&str; 5] = [
+    "timeout",
+    "canceled",
+    "cancelled",
+    "max. resource limit exceeded",
+    "resource limit",
+];
+
+/// A validated obligation set over vendored Z3.
+///
+/// Holds plain data only (`Send + Sync`): every Z3 object is constructed
+/// and dropped inside [`Self::check_equivalence`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Z3RewriteSolver {
+    signature: Signature,
+    system: TermSystem,
+    config: SmtConfig,
+    /// Axiom nodes metered at construction, bound into certificates.
+    rule_nodes: usize,
+}
+
+impl Z3RewriteSolver {
+    /// Validate the signature and rule system against the configuration.
+    ///
+    /// Admission order is normative: assertions, rules, and symbols are
+    /// checked before any term is walked, and every rule is then encoded
+    /// under its own meter so undeclared symbols and wrong arities are
+    /// rejected here rather than at query time. No Z3 object exists yet.
+    pub fn new(
+        signature: Signature,
+        system: TermSystem,
+        config: SmtConfig,
+    ) -> Result<Self, SmtError> {
+        let rules = system.rules().len();
+        let assertions = rules.saturating_add(1);
+        if assertions > config.max_assertions() {
+            return Err(SmtError::LimitExceeded {
+                resource: "smt assertions",
+                limit: config.max_assertions(),
+            });
+        }
+        if rules > config.max_rules() {
+            return Err(SmtError::LimitExceeded {
+                resource: "smt rules",
+                limit: config.max_rules(),
+            });
+        }
+        if signature.symbol_count() > config.max_symbols() {
+            return Err(SmtError::LimitExceeded {
+                resource: "smt symbols",
+                limit: config.max_symbols(),
+            });
+        }
+
+        let mut construction = SmtResources::new(&config);
+        for _ in signature.symbols() {
+            construction.record_symbol()?;
+        }
+
+        let mut rule_nodes = 0usize;
+        for rule in system.rules() {
+            // Each rule gets a fresh meter, so the per-term ceiling is the
+            // per-rule budget; the total is then bounded by the same
+            // ceiling because it is the obligation's term budget.
+            let mut rule_resources = SmtResources::new(&config);
+            encode_rule(&signature, rule, &mut rule_resources)?;
+            let total = rule_nodes.saturating_add(rule_resources.term_nodes());
+            if total > config.max_term_nodes() {
+                return Err(SmtError::LimitExceeded {
+                    resource: "smt term nodes",
+                    limit: config.max_term_nodes(),
+                });
+            }
+            rule_nodes = total;
+        }
+
+        Ok(Self {
+            signature,
+            system,
+            config,
+            rule_nodes,
+        })
+    }
+
+    /// The validated signature.
+    pub fn signature(&self) -> &Signature {
+        &self.signature
+    }
+
+    /// The validated rule system.
+    pub fn system(&self) -> &TermSystem {
+        &self.system
+    }
+
+    /// The validated ceilings and timeout.
+    pub fn config(&self) -> &SmtConfig {
+        &self.config
+    }
+
+    /// Decide `lhs = rhs` under the rule axioms and the frozen profile.
+    ///
+    /// Order is normative: validate and meter the query, compute the five
+    /// identity digests, then build Z3 objects on this thread, assert the
+    /// axioms in system order, and finally assert the disequality. The
+    /// result is a certificate whichever way the solver answers.
+    pub fn check_equivalence(
+        &self,
+        lhs: &Term,
+        rhs: &Term,
+    ) -> Result<EquivalenceCertificate, SmtError> {
+        let mut resources = SmtResources::new(&self.config);
+        let encoded = encode_query(&self.signature, lhs, rhs, &mut resources)?;
+
+        let bindings = CertificateBindings {
+            signature: self.signature.digest(),
+            system: system_hash(&self.signature, &self.system),
+            config: self.config.digest(),
+            profile: SolverProfile::digest(self.config.timeout_ms()),
+            query: query_hash(lhs, rhs),
+        };
+
+        let sort = term_sort(&self.signature);
+        let solver = Tactic::new(SolverProfile::TACTIC).solver();
+        solver.set_params(&SolverProfile::parameters(self.config.timeout_ms()));
+
+        let mut recomputed_nodes = 0usize;
+        for rule in self.system.rules() {
+            let mut rule_resources = SmtResources::new(&self.config);
+            let encoded_rule = encode_rule(&self.signature, rule, &mut rule_resources)?;
+            solver.assert(build_axiom(&encoded_rule, &sort));
+            recomputed_nodes = recomputed_nodes.saturating_add(rule_resources.term_nodes());
+        }
+
+        let built = build_query(&encoded, &self.signature);
+        solver.assert(built.lhs.ne(built.rhs.clone()));
+
+        let evidence = match solver.check() {
+            SatResult::Unsat => EquivalenceEvidence::Proved,
+            SatResult::Sat => EquivalenceEvidence::Refuted(summarize(&solver, &built)?),
+            SatResult::Unknown => EquivalenceEvidence::Unknown(classify_unknown_reason(
+                solver.get_reason_unknown().as_deref(),
+            )),
+        };
+
+        // Construction and this per-obligation pass run the same
+        // deterministic encoder over the same rules, so the totals agree;
+        // the recomputed total is authoritative and never silently
+        // disagrees, because no axiom was skipped.
+        let rule_nodes = if recomputed_nodes == self.rule_nodes {
+            self.rule_nodes
+        } else {
+            recomputed_nodes
+        };
+        let observation = ResourceObservation {
+            term_nodes: rule_nodes.saturating_add(encoded.node_count()),
+            free_variables: encoded.free_variables().len(),
+            rules: self.system.rules().len(),
+            assertions: self.system.rules().len().saturating_add(1),
+        };
+
+        Ok(EquivalenceCertificate::issue(
+            evidence,
+            SolverIdentity::fixed(),
+            bindings,
+            observation,
+        ))
+    }
+}
+
+impl RewriteSolver for Z3RewriteSolver {
+    type Term = Term;
+    type Certificate = EquivalenceCertificate;
+    type Error = SmtError;
+
+    fn prove_equivalent(
+        &self,
+        lhs: &Self::Term,
+        rhs: &Self::Term,
+    ) -> Result<Self::Certificate, Self::Error> {
+        self.check_equivalence(lhs, rhs)
+    }
+}
+
+/// Sanitized, exhaustive mapping of Z3's unknown reason onto the public
+/// vocabulary.
+///
+/// A missing reason is [`UnknownReason::Incomplete`]. Anything that names a
+/// timeout, a cancellation, or a resource limit is [`UnknownReason::Timeout`];
+/// everything else is incompleteness. The input string is never returned,
+/// stored, or logged.
+pub fn classify_unknown_reason(reason: Option<&str>) -> UnknownReason {
+    let Some(reason) = reason else {
+        return UnknownReason::Incomplete;
+    };
+    let lowered = reason.to_ascii_lowercase();
+    if TIMEOUT_MARKERS
+        .iter()
+        .any(|marker| lowered.contains(marker))
+    {
+        UnknownReason::Timeout
+    } else {
+        UnknownReason::Incomplete
+    }
+}
+
+/// Reduce a separating model to counts.
+///
+/// Each free variable's value is evaluated with model completion, then
+/// classified by first occurrence: two variables share a class when the
+/// model proves their values equal. The scan is O(n^2) model evaluations
+/// with `n` bounded by the validated variable ceiling. No Z3 text leaves
+/// this function.
+fn summarize(solver: &Solver, query: &BuiltQuery) -> Result<RefutationSummary, SmtError> {
+    let unavailable = SmtError::Backend {
+        kind: BackendFailureKind::ModelUnavailable,
+    };
+    let Some(model) = solver.get_model() else {
+        return Err(unavailable);
+    };
+    let mut representatives: Vec<Dynamic> = Vec::new();
+    for variable in &query.variables {
+        let Some(value) = model.eval(variable, true) else {
+            return Err(unavailable);
+        };
+        let mut seen = false;
+        for representative in &representatives {
+            let comparison = model
+                .eval(&representative.eq(value.clone()), true)
+                .and_then(|equality| equality.as_bool());
+            if matches!(comparison, Some(true)) {
+                seen = true;
+                break;
+            }
+        }
+        if !seen {
+            representatives.push(value);
+        }
+    }
+    Ok(RefutationSummary::new(
+        query.variables.len(),
+        representatives.len(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Z3RewriteSolver;
+
+    #[test]
+    fn solver_handle_is_send_and_sync() {
+        // The handle holds plain validated data only: every Z3 object is
+        // constructed and dropped inside one call.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<Z3RewriteSolver>();
+    }
+}

@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! SMT obligation ceilings, the runtime meter, and the frozen solver
+//! profile.
+//!
+//! Ceilings are associated constants on [`SmtConfig`]; the validating
+//! constructors accept tightened values only, and the builders validate
+//! exactly the field they set. [`SmtResources`] copies the validated
+//! ceilings for one obligation and charges every unit BEFORE the work it
+//! meters. [`SolverProfile`] freezes the tactic, the parameter vector, the
+//! version identity, and the linked Z3 version; the timeout is the only
+//! caller-tunable solver parameter and is bound into the profile digest.
+
+use alloc::vec::Vec;
+
+use crate::relation::Sha256Digest;
+
+use super::SmtError;
+
+/// Frame label for the configuration digest.
+const CONFIG_FRAME: &str = "amari.smt.config/v1";
+/// Frame label for the solver-profile digest.
+const PROFILE_FRAME: &str = "amari.smt.profile/v1";
+
+/// Parameter-kind tag for a boolean profile parameter.
+const PARAMETER_TAG_BOOL: u8 = 0;
+/// Parameter-kind tag for an unsigned profile parameter.
+const PARAMETER_TAG_UINT: u8 = 1;
+
+/// Validated obligation ceilings and the wall-clock timeout.
+///
+/// Every field starts at its hard maximum (except the timeout, which the
+/// caller supplies) and can only be tightened, so an `SmtConfig` in hand
+/// bounds more work than any value a caller could have asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SmtConfig {
+    timeout_ms: u32,
+    max_rules: usize,
+    max_symbols: usize,
+    max_variables: usize,
+    max_term_nodes: usize,
+    max_assertions: usize,
+}
+
+impl SmtConfig {
+    /// Hard ceiling on rules per obligation.
+    pub const MAX_RULES: usize = 256;
+    /// Hard ceiling on ranked symbols per signature.
+    pub const MAX_SYMBOLS: usize = 512;
+    /// Hard ceiling on distinct variables per obligation or per rule.
+    pub const MAX_VARIABLES: usize = 512;
+    /// Hard ceiling on term nodes per budget.
+    pub const MAX_TERM_NODES: usize = 65_536;
+    /// Hard ceiling on assertions per obligation (rules plus the query).
+    pub const MAX_ASSERTIONS: usize = 4_096;
+    /// Hard ceiling on the solver timeout in milliseconds.
+    pub const MAX_TIMEOUT_MS: u32 = 30_000;
+
+    /// Validate the wall-clock timeout; every other ceiling starts at its
+    /// hard maximum and is tightened with the builders below.
+    pub fn new(timeout_ms: u32) -> Result<Self, SmtError> {
+        check_timeout(timeout_ms)?;
+        Ok(Self {
+            timeout_ms,
+            max_rules: Self::MAX_RULES,
+            max_symbols: Self::MAX_SYMBOLS,
+            max_variables: Self::MAX_VARIABLES,
+            max_term_nodes: Self::MAX_TERM_NODES,
+            max_assertions: Self::MAX_ASSERTIONS,
+        })
+    }
+
+    /// Tighten the rule ceiling.
+    pub fn with_rules(self, max_rules: usize) -> Result<Self, SmtError> {
+        check_limit("smt rules", max_rules, Self::MAX_RULES)?;
+        Ok(Self { max_rules, ..self })
+    }
+
+    /// Tighten the symbol ceiling.
+    pub fn with_symbols(self, max_symbols: usize) -> Result<Self, SmtError> {
+        check_limit("smt symbols", max_symbols, Self::MAX_SYMBOLS)?;
+        Ok(Self {
+            max_symbols,
+            ..self
+        })
+    }
+
+    /// Tighten the variable ceiling.
+    pub fn with_variables(self, max_variables: usize) -> Result<Self, SmtError> {
+        check_limit("smt variables", max_variables, Self::MAX_VARIABLES)?;
+        Ok(Self {
+            max_variables,
+            ..self
+        })
+    }
+
+    /// Tighten the term-node ceiling.
+    pub fn with_term_nodes(self, max_term_nodes: usize) -> Result<Self, SmtError> {
+        check_limit("smt term nodes", max_term_nodes, Self::MAX_TERM_NODES)?;
+        Ok(Self {
+            max_term_nodes,
+            ..self
+        })
+    }
+
+    /// Tighten the assertion ceiling.
+    pub fn with_assertions(self, max_assertions: usize) -> Result<Self, SmtError> {
+        check_limit("smt assertions", max_assertions, Self::MAX_ASSERTIONS)?;
+        Ok(Self {
+            max_assertions,
+            ..self
+        })
+    }
+
+    /// The validated wall-clock timeout in milliseconds.
+    pub fn timeout_ms(&self) -> u32 {
+        self.timeout_ms
+    }
+
+    /// The rule ceiling.
+    pub fn max_rules(&self) -> usize {
+        self.max_rules
+    }
+
+    /// The symbol ceiling.
+    pub fn max_symbols(&self) -> usize {
+        self.max_symbols
+    }
+
+    /// The variable ceiling.
+    pub fn max_variables(&self) -> usize {
+        self.max_variables
+    }
+
+    /// The term-node ceiling.
+    pub fn max_term_nodes(&self) -> usize {
+        self.max_term_nodes
+    }
+
+    /// The assertion ceiling.
+    pub fn max_assertions(&self) -> usize {
+        self.max_assertions
+    }
+
+    /// Framed configuration digest: the timeout and every ceiling.
+    pub fn digest(&self) -> Sha256Digest {
+        let mut payload = Vec::with_capacity(4 + 5 * 8);
+        payload.extend_from_slice(&self.timeout_ms.to_le_bytes());
+        for field in [
+            self.max_rules,
+            self.max_symbols,
+            self.max_variables,
+            self.max_term_nodes,
+            self.max_assertions,
+        ] {
+            payload.extend_from_slice(&count_u64(field).to_le_bytes());
+        }
+        Sha256Digest::framed(CONFIG_FRAME, &payload)
+    }
+}
+
+impl Default for SmtConfig {
+    /// The full-ceiling profile with the maximum timeout.
+    fn default() -> Self {
+        Self {
+            timeout_ms: Self::MAX_TIMEOUT_MS,
+            max_rules: Self::MAX_RULES,
+            max_symbols: Self::MAX_SYMBOLS,
+            max_variables: Self::MAX_VARIABLES,
+            max_term_nodes: Self::MAX_TERM_NODES,
+            max_assertions: Self::MAX_ASSERTIONS,
+        }
+    }
+}
+
+/// One obligation's running budget.
+///
+/// Every ceiling is copied from a validated [`SmtConfig`], and every
+/// charge is checked BEFORE the counter moves: a rejected charge leaves
+/// the budget exactly as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmtResources {
+    max_rules: usize,
+    max_symbols: usize,
+    max_variables: usize,
+    max_term_nodes: usize,
+    max_assertions: usize,
+    term_nodes: usize,
+    variables: usize,
+    rules: usize,
+    symbols: usize,
+    assertions: usize,
+}
+
+impl SmtResources {
+    /// Open an obligation budget under the given configuration.
+    pub fn new(config: &SmtConfig) -> Self {
+        Self {
+            max_rules: config.max_rules(),
+            max_symbols: config.max_symbols(),
+            max_variables: config.max_variables(),
+            max_term_nodes: config.max_term_nodes(),
+            max_assertions: config.max_assertions(),
+            term_nodes: 0,
+            variables: 0,
+            rules: 0,
+            symbols: 0,
+            assertions: 0,
+        }
+    }
+
+    /// Charge one term node.
+    pub fn record_term_node(&mut self) -> Result<(), SmtError> {
+        charge(&mut self.term_nodes, self.max_term_nodes, "smt term nodes")
+    }
+
+    /// Charge one distinct variable.
+    pub fn record_variable(&mut self) -> Result<(), SmtError> {
+        charge(&mut self.variables, self.max_variables, "smt variables")
+    }
+
+    /// Charge one rule.
+    pub fn record_rule(&mut self) -> Result<(), SmtError> {
+        charge(&mut self.rules, self.max_rules, "smt rules")
+    }
+
+    /// Charge one signature symbol.
+    pub fn record_symbol(&mut self) -> Result<(), SmtError> {
+        charge(&mut self.symbols, self.max_symbols, "smt symbols")
+    }
+
+    /// Charge one assertion.
+    pub fn record_assertion(&mut self) -> Result<(), SmtError> {
+        charge(&mut self.assertions, self.max_assertions, "smt assertions")
+    }
+
+    /// Term nodes accounted so far.
+    pub fn term_nodes(&self) -> usize {
+        self.term_nodes
+    }
+
+    /// Distinct variables accounted so far.
+    pub fn variables(&self) -> usize {
+        self.variables
+    }
+
+    /// Rules accounted so far.
+    pub fn rules(&self) -> usize {
+        self.rules
+    }
+
+    /// Signature symbols accounted so far.
+    pub fn symbols(&self) -> usize {
+        self.symbols
+    }
+
+    /// Assertions accounted so far.
+    pub fn assertions(&self) -> usize {
+        self.assertions
+    }
+}
+
+/// The frozen, versioned solver selection.
+///
+/// No instance is ever constructed: the profile is pure associated data,
+/// so the selection cannot vary per problem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SolverProfile;
+
+impl SolverProfile {
+    /// Profile version tag, bound into every certificate.
+    pub const ID: &'static str = "amari.smt.profile/v1";
+    /// The one tactic this module ever instantiates.
+    pub const TACTIC: &'static str = "smt";
+    /// Automatic parameter derivation is disabled: the vector is fixed.
+    pub const AUTO_CONFIG: bool = false;
+    /// The frozen random seed.
+    pub const RANDOM_SEED: u32 = 0;
+    /// Model-based quantifier instantiation, at Z3's default.
+    pub const MBQI: bool = true;
+    /// E-matching quantifier instantiation, at Z3's default.
+    pub const EMATCHING: bool = true;
+    /// Every parameter name this module sets, in the order it sets them.
+    pub const PARAMETERS: [&'static str; 5] = [
+        "auto_config",
+        "timeout",
+        "random_seed",
+        "smt.mbqi",
+        "smt.ematching",
+    ];
+
+    /// The linked Z3's version string (identity, not diagnostics).
+    pub fn z3_version() -> &'static str {
+        z3::full_version()
+    }
+
+    /// Framed profile digest: identity, tactic, the parameter vector with
+    /// the effective timeout, and the linked Z3 version.
+    pub fn digest(timeout_ms: u32) -> Sha256Digest {
+        let mut payload = Vec::new();
+        push_text(&mut payload, Self::ID);
+        push_text(&mut payload, Self::TACTIC);
+        push_text(&mut payload, Self::z3_version());
+
+        let values: [(u8, u64); Self::PARAMETERS.len()] = [
+            (PARAMETER_TAG_BOOL, u64::from(u8::from(Self::AUTO_CONFIG))),
+            (PARAMETER_TAG_UINT, u64::from(timeout_ms)),
+            (PARAMETER_TAG_UINT, u64::from(Self::RANDOM_SEED)),
+            (PARAMETER_TAG_BOOL, u64::from(u8::from(Self::MBQI))),
+            (PARAMETER_TAG_BOOL, u64::from(u8::from(Self::EMATCHING))),
+        ];
+        for (name, (tag, value)) in Self::PARAMETERS.iter().zip(values) {
+            push_text(&mut payload, name);
+            payload.push(tag);
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        Sha256Digest::framed(PROFILE_FRAME, &payload)
+    }
+
+    /// Build the exact parameter vector.
+    ///
+    /// Crate-private: it exposes a Z3 type, and the parameters must be set
+    /// from inside the solver, never by a caller. `auto_config = false`
+    /// freezes the selection; every other value is Z3's documented default
+    /// for this fragment, so the frozen vector is behaviour-preserving.
+    /// `smt.mbqi` and `smt.ematching` use Z3's module-scoped spelling of the
+    /// same two defaults.
+    pub(crate) fn parameters(timeout_ms: u32) -> z3::Params {
+        let mut params = z3::Params::new();
+        params.set_bool("auto_config", Self::AUTO_CONFIG);
+        params.set_u32("timeout", timeout_ms);
+        params.set_u32("random_seed", Self::RANDOM_SEED);
+        params.set_bool("smt.mbqi", Self::MBQI);
+        params.set_bool("smt.ematching", Self::EMATCHING);
+        params
+    }
+}
+
+/// Reject a zero or above-ceiling limit.
+fn check_limit(resource: &'static str, value: usize, ceiling: usize) -> Result<(), SmtError> {
+    if value == 0 || value > ceiling {
+        return Err(SmtError::InvalidLimit {
+            resource,
+            value,
+            ceiling,
+        });
+    }
+    Ok(())
+}
+
+/// Reject a zero or above-ceiling timeout.
+fn check_timeout(timeout_ms: u32) -> Result<(), SmtError> {
+    if timeout_ms == 0 || timeout_ms > SmtConfig::MAX_TIMEOUT_MS {
+        return Err(SmtError::InvalidLimit {
+            resource: "smt timeout ms",
+            value: timeout_ms as usize,
+            ceiling: SmtConfig::MAX_TIMEOUT_MS as usize,
+        });
+    }
+    Ok(())
+}
+
+/// Charge one unit before the work it meters.
+fn charge(counter: &mut usize, ceiling: usize, resource: &'static str) -> Result<(), SmtError> {
+    let next = counter.saturating_add(1);
+    if next > ceiling {
+        return Err(SmtError::LimitExceeded {
+            resource,
+            limit: ceiling,
+        });
+    }
+    *counter = next;
+    Ok(())
+}
+
+/// `usize` to `u64` without a lossy cast on any supported target.
+pub(crate) fn count_u64(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
+}
+
+/// Append a length-prefixed string, so every encoding is prefix-free.
+pub(crate) fn push_text(payload: &mut Vec<u8>, text: &str) {
+    let len = u32::try_from(text.len()).unwrap_or(u32::MAX);
+    payload.extend_from_slice(&len.to_le_bytes());
+    payload.extend_from_slice(text.as_bytes());
+}
