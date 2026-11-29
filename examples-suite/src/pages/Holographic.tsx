@@ -828,8 +828,8 @@ console.log(book[0].phaseAt(0, 0));`,
         const meanPhaseDistance = (a: number[], b: number[]) => {
           let sum = 0;
           for (let i = 0; i < a.length; i++) {
-            const d = Math.abs(a[i] - b[i]);
-            sum += Math.min(d, 2 * Math.PI - d);
+            const delta = b[i] - a[i];
+            sum += Math.atan2(Math.abs(Math.sin(delta)), Math.cos(delta));
           }
           return sum / a.length;
         };

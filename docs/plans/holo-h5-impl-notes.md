@@ -406,3 +406,5 @@ AssertionError: expected [ 'Codeword 0: 0.110000', …(2) ] to deeply equal [ 'C
    Duration  942ms (environment 33%, tests 27%, import 25%, setup 8%, transform 7%, worker 1%)
 
 ```
+
+GREEN: same actual 32×32 simulator card, 1/1. Unsigned principal distances `[0.11, 0.05, 0.08]` select index 1. Only the simulator changed; Rust phase distance was already correct.
