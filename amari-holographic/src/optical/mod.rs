@@ -93,6 +93,7 @@ pub enum OpticalError {
     InvalidCarrier,
     InvalidInteger,
     InvalidBit,
+    InvalidBeta,
 }
 
 impl core::fmt::Display for OpticalError {

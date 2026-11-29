@@ -26,3 +26,5 @@ amari-holographic/tests/h5_selectors.rs:40:11: error[E0599]: no method named `so
 amari-holographic/tests/h5_selectors.rs:54:11: error[E0599]: no method named `soft_min_pair` found for struct `PhaseSelector` in the current scope: method not found in `PhaseSelector`
 error: could not compile `amari-holographic` (test "h5_selectors") due to 8 previous errors
 ```
+
+GREEN: same binary and features, 5/5, including the four frozen references, β=200, exact antipodes and finite vs infinite ties.
