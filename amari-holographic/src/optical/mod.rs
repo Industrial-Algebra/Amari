@@ -94,6 +94,9 @@ pub enum OpticalError {
     InvalidInteger,
     InvalidBit,
     InvalidBeta,
+    SeedProtocolRequired,
+    UnsupportedSeedVersion,
+    DuplicateSymbol,
 }
 
 impl core::fmt::Display for OpticalError {

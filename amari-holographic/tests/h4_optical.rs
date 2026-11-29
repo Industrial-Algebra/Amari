@@ -877,11 +877,11 @@ mod u5_restore {
 
         let mut direct = OpticalCodebook::new(original).unwrap();
         direct.register_with_seed(agent.clone(), 71);
-        direct.register(action.clone());
+        direct.register(action.clone()).unwrap();
 
         let mut replay = OpticalCodebook::new(restored).unwrap();
         replay.register_with_seed(agent.clone(), 71);
-        replay.register(action.clone());
+        replay.register(action.clone()).unwrap();
 
         assert_eq!(replay.get_seed(&agent), direct.get_seed(&agent));
         let direct_agent = direct.get(&agent).unwrap().clone();

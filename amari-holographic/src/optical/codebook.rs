@@ -8,7 +8,20 @@ use super::rotor_field::OpticalRotorField;
 use super::OpticalError;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use core::hash::{Hash, Hasher};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Registration {
+    ExplicitOnly,
+    V1,
+}
+
+fn seed_octets(base_seed: u64, symbol: &SymbolId) -> impl Iterator<Item = u8> + '_ {
+    base_seed
+        .to_le_bytes()
+        .into_iter()
+        .chain(symbol.as_str().bytes())
+        .chain([0xff])
+}
 
 #[cfg(feature = "serialize")]
 use serde::{Deserialize, Serialize};
@@ -113,29 +126,28 @@ impl CodebookConfig {
 ///
 /// # Seed-Based Generation
 ///
-/// Each symbol is associated with a seed derived from the base seed
-/// and the symbol name. This ensures:
-/// - Identical fields are generated for the same symbol across sessions
-/// - Compact serialization (only store seeds, not full fields)
-/// - Lazy generation (compute fields only when needed)
+/// Saved seeds are authoritative. Replaying a field requires the same grid
+/// and a compatible field generator; portable seeds do not guarantee portable
+/// floating-point trigonometry or future PRNG output.
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```
 /// use amari_holographic::optical::{OpticalCodebook, CodebookConfig, SymbolId};
 ///
 /// let config = CodebookConfig::new((64, 64), 12345).unwrap();
 /// let mut codebook = OpticalCodebook::new(config).unwrap();
 ///
 /// // Register symbols
-/// codebook.register("AGENT".into());
-/// codebook.register("ACTION".into());
+/// codebook.register("AGENT".into()).unwrap();
+/// codebook.register("ACTION".into()).unwrap();
 ///
 /// // Get field (generated on first access, cached thereafter)
 /// let agent_field = codebook.get(&"AGENT".into()).unwrap();
 /// ```
 pub struct OpticalCodebook {
     config: CodebookConfig,
+    registration: Registration,
     /// Symbol to seed mapping (seed determines field)
     seeds: BTreeMap<SymbolId, u64>,
     /// Cached generated fields
@@ -157,6 +169,7 @@ impl OpticalCodebook {
         field_area(config.dimensions)?;
         Ok(Self {
             config,
+            registration: Registration::V1,
             seeds: BTreeMap::new(),
             cache: BTreeMap::new(),
         })
@@ -175,16 +188,29 @@ impl OpticalCodebook {
     ///
     /// The seed is derived deterministically from the base seed
     /// and the symbol name.
-    pub fn register(&mut self, symbol: SymbolId) {
-        let seed = self.generate_seed(&symbol);
-        self.register_with_seed(symbol, seed);
+    /// Deliberate re-registration overwrites even a restored explicit seed.
+    pub fn register(&mut self, symbol: SymbolId) -> Result<(), OpticalError> {
+        self.register_all([symbol])
     }
 
-    /// Register multiple symbols at once.
-    pub fn register_all(&mut self, symbols: impl IntoIterator<Item = SymbolId>) {
-        for symbol in symbols {
-            self.register(symbol);
+    /// Register multiple symbols, refusing the entire request in explicit-only mode.
+    pub fn register_all(
+        &mut self,
+        symbols: impl IntoIterator<Item = SymbolId>,
+    ) -> Result<(), OpticalError> {
+        if self.registration == Registration::ExplicitOnly {
+            return Err(OpticalError::SeedProtocolRequired);
         }
+        for symbol in symbols {
+            let seed = Self::derive_seed_v1(self.config.base_seed, &symbol);
+            self.register_with_seed(symbol, seed);
+        }
+        Ok(())
+    }
+
+    /// Enable v1 derivation for future registrations only. No seeds or fields change.
+    pub fn enable_v1_registration(&mut self) {
+        self.registration = Registration::V1;
     }
 
     /// Get or generate field for a symbol.
@@ -274,42 +300,20 @@ impl OpticalCodebook {
         &self.config
     }
 
-    /// Generate a deterministic seed from base seed and symbol name.
-    fn generate_seed(&self, symbol: &SymbolId) -> u64 {
-        // Use a simple hash-based seed generation
-        let mut hasher = SimpleHasher::new();
-        self.config.base_seed.hash(&mut hasher);
-        symbol.0.hash(&mut hasher);
-        hasher.finish()
+    /// FNV-1a-64 over little-endian base, exact UTF-8 and a single FF octet.
+    /// Not collision-resistant: the symbol, not the seed, identifies the entry.
+    pub fn derive_seed_v1(base_seed: u64, symbol: &SymbolId) -> u64 {
+        seed_octets(base_seed, symbol).fold(0xcbf29ce484222325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
     }
 }
 
-/// Simple hasher for deterministic seed generation.
-///
-/// We use a custom hasher to ensure determinism across platforms.
-struct SimpleHasher {
-    state: u64,
-}
-
-impl SimpleHasher {
-    fn new() -> Self {
-        Self {
-            state: 0xcbf29ce484222325,
-        } // FNV offset basis
-    }
-}
-
-impl Hasher for SimpleHasher {
-    fn finish(&self) -> u64 {
-        self.state
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.state ^= byte as u64;
-            self.state = self.state.wrapping_mul(0x100000001b3); // FNV prime
-        }
-    }
+#[cfg(feature = "serialize")]
+const V1: &str = "fnv1a64-le-utf8-ff-v1";
+#[cfg(feature = "serialize")]
+fn explicit_only() -> String {
+    String::from("explicit-only")
 }
 
 #[cfg(feature = "serialize")]
@@ -317,7 +321,14 @@ impl Serialize for OpticalCodebook {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
 
-        let mut state = serializer.serialize_struct("OpticalCodebook", 2)?;
+        let mut state = serializer.serialize_struct("OpticalCodebook", 3)?;
+        state.serialize_field(
+            "seed_derivation",
+            match self.registration {
+                Registration::V1 => V1,
+                Registration::ExplicitOnly => "explicit-only",
+            },
+        )?;
         state.serialize_field("config", &self.config)?;
 
         // Convert BTreeMap to Vec of tuples for serialization
@@ -332,14 +343,32 @@ impl<'de> Deserialize<'de> for OpticalCodebook {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct CodebookData {
+            #[serde(default = "explicit_only")]
+            seed_derivation: String,
             config: CodebookConfig,
             seeds: Vec<(SymbolId, u64)>,
         }
 
         let data = CodebookData::deserialize(deserializer)?;
+        let registration = match data.seed_derivation.as_str() {
+            V1 => Registration::V1,
+            "explicit-only" => Registration::ExplicitOnly,
+            _ => {
+                return Err(serde::de::Error::custom(
+                    OpticalError::UnsupportedSeedVersion,
+                ))
+            }
+        };
+        let mut seeds = BTreeMap::new();
+        for (symbol, seed) in data.seeds {
+            if seeds.insert(symbol, seed).is_some() {
+                return Err(serde::de::Error::custom(OpticalError::DuplicateSymbol));
+            }
+        }
         Ok(Self {
             config: data.config,
-            seeds: data.seeds.into_iter().collect(),
+            registration,
+            seeds,
             cache: BTreeMap::new(),
         })
     }
@@ -450,8 +479,8 @@ mod tests {
 
         assert!(codebook.is_empty());
 
-        codebook.register("AGENT".into());
-        codebook.register("ACTION".into());
+        codebook.register("AGENT".into()).unwrap();
+        codebook.register("ACTION".into()).unwrap();
 
         assert_eq!(codebook.len(), 2);
         assert!(codebook.contains(&"AGENT".into()));
@@ -466,8 +495,8 @@ mod tests {
         let mut codebook1 = OpticalCodebook::new(config.clone()).unwrap();
         let mut codebook2 = OpticalCodebook::new(config).unwrap();
 
-        codebook1.register("AGENT".into());
-        codebook2.register("AGENT".into());
+        codebook1.register("AGENT".into()).unwrap();
+        codebook2.register("AGENT".into()).unwrap();
 
         let field1 = codebook1.get(&"AGENT".into()).unwrap();
         let field2 = codebook2.get(&"AGENT".into()).unwrap();
@@ -482,8 +511,8 @@ mod tests {
         let config = CodebookConfig::new((64, 64), 12345).unwrap();
         let mut codebook = OpticalCodebook::new(config).unwrap();
 
-        codebook.register("AGENT".into());
-        codebook.register("ACTION".into());
+        codebook.register("AGENT".into()).unwrap();
+        codebook.register("ACTION".into()).unwrap();
 
         let field1 = codebook.get(&"AGENT".into()).unwrap().clone();
         let field2 = codebook.get(&"ACTION".into()).unwrap();
@@ -497,7 +526,7 @@ mod tests {
         let config = CodebookConfig::new((32, 32), 12345).unwrap();
         let mut codebook = OpticalCodebook::new(config).unwrap();
 
-        codebook.register("AGENT".into());
+        codebook.register("AGENT".into()).unwrap();
 
         // First access generates and caches
         let field1_ptr = codebook.get(&"AGENT".into()).unwrap() as *const _;
@@ -513,7 +542,7 @@ mod tests {
         let config = CodebookConfig::new((32, 32), 12345).unwrap();
         let mut codebook = OpticalCodebook::new(config).unwrap();
 
-        codebook.register("AGENT".into());
+        codebook.register("AGENT".into()).unwrap();
         let _ = codebook.get(&"AGENT".into()); // Populate cache
 
         codebook.clear_cache();
@@ -530,8 +559,8 @@ mod tests {
         let config = CodebookConfig::new((32, 32), 12345).unwrap();
         let mut codebook1 = OpticalCodebook::new(config.clone()).unwrap();
 
-        codebook1.register("AGENT".into());
-        codebook1.register("ACTION".into());
+        codebook1.register("AGENT".into()).unwrap();
+        codebook1.register("ACTION".into()).unwrap();
         let _ = codebook1.get(&"AGENT".into()); // Populate cache
 
         // Export
@@ -563,7 +592,7 @@ mod tests {
         let config = CodebookConfig::new((32, 32), 12345).unwrap();
         let mut codebook = OpticalCodebook::new(config).unwrap();
 
-        codebook.register("AGENT".into());
+        codebook.register("AGENT".into()).unwrap();
         assert!(codebook.contains(&"AGENT".into()));
 
         assert!(codebook.remove(&"AGENT".into()));
@@ -578,9 +607,9 @@ mod tests {
         let config = CodebookConfig::new((32, 32), 12345).unwrap();
         let mut codebook = OpticalCodebook::new(config).unwrap();
 
-        codebook.register("ALPHA".into());
-        codebook.register("BETA".into());
-        codebook.register("GAMMA".into());
+        codebook.register("ALPHA".into()).unwrap();
+        codebook.register("BETA".into()).unwrap();
+        codebook.register("GAMMA".into()).unwrap();
 
         let symbols: Vec<_> = codebook.symbols().collect();
         assert_eq!(symbols.len(), 3);

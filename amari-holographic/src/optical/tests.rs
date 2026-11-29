@@ -149,8 +149,8 @@ fn test_codebook_deterministic() {
     let mut codebook1 = OpticalCodebook::new(config.clone()).unwrap();
     let mut codebook2 = OpticalCodebook::new(config).unwrap();
 
-    codebook1.register("AGENT".into());
-    codebook2.register("AGENT".into());
+    codebook1.register("AGENT".into()).unwrap();
+    codebook2.register("AGENT".into()).unwrap();
 
     let field1 = codebook1.get(&"AGENT".into()).unwrap();
     let field2 = codebook2.get(&"AGENT".into()).unwrap();
@@ -176,9 +176,9 @@ fn test_vsa_workflow() {
     let algebra = OpticalFieldAlgebra::new((32, 32)).unwrap();
 
     // Register symbols
-    codebook.register("AGENT".into());
-    codebook.register("ROLE".into());
-    codebook.register("WORKER".into());
+    codebook.register("AGENT".into()).unwrap();
+    codebook.register("ROLE".into()).unwrap();
+    codebook.register("WORKER".into()).unwrap();
 
     let agent = codebook.get(&"AGENT".into()).unwrap().clone();
     let role = codebook.get(&"ROLE".into()).unwrap().clone();

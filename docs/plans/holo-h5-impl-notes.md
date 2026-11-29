@@ -60,3 +60,5 @@ amari-holographic/src/optical/codebook.rs:410:31: error[E0599]: no method named 
 amari-holographic/src/optical/codebook.rs:413:50: error[E0599]: no method named `unwrap` found for unit type `()` in the current scope: method not found in `()`
 error: could not compile `amari-holographic` (lib test) due to 9 previous errors
 ```
+
+GREEN: same native serialize codebook suite: test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 147 filtered out; finished in 0.00s. LE, reversed-prefix negative model, empty, composed/decomposed and NUL fixtures; both wire modes, exact large integer, late opt-in and warm caches.
