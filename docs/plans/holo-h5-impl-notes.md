@@ -228,3 +228,5 @@ error: test failed, to rerun pass `-p amari-discovery --test h5_phase_surface`
 ```
 
 U6 web GREEN: fresh dev web build; H5 and migrated H4 Node scripts exit 0. Both book handles were reusable; null and freed list entries threw `Error` with `InvalidFieldList`. Generated `nearestCodeword` returns `{index,meanDistance}` via a typed interface; `getSeed` is `bigint | undefined`. Strict TS 5.9.3 compiled `h4-optical.ts` and `h5-phase.ts`. No JS object is consumed to borrow a book entry.
+
+U6 migration GREEN: after the Rust cutover, all-features H4 23/23 and H5 7/7; legacy module deleted. Root/crate/Web docs, TS declarations, demos and audit executable migrated; historical artifacts retained. Catalog generated at clean `40a5fc9f`, WASM first, structural second. Intended changes only: holographic and wasm crate catalogs, generated wasm catalog, manifest. H5 catalog test 1/1, 79 discovery shard targets registered.
