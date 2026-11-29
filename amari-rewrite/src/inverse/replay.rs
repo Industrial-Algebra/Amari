@@ -221,7 +221,14 @@ impl ReplayCertificate {
                 CertificateAdmission::Bidirectional {
                     source: source_shape,
                 },
-            ) => replay_bidirectional(system, source, goal, derivation, *source_shape),
+            ) => replay_bidirectional(
+                system,
+                source,
+                goal,
+                derivation,
+                *source_shape,
+                &self.config,
+            ),
             _ => Err(mismatch("query kind does not match derivation kind")),
         }
     }
@@ -681,8 +688,9 @@ fn replay_step(
     current: &Term,
     current_shape: TermShape,
     resources: &mut RelationResources,
-    side: &str,
+    policy: (Option<&InverseSearchConfig>, &str),
 ) -> RewriteResult<(Term, TermShape)> {
+    let (producer, side) = policy;
     resources.record_operations(1)?;
     let rule = system
         .rules()
@@ -705,6 +713,24 @@ fn replay_step(
         replacement_shape,
         resources,
     )?;
+    if let Some(producer) = producer {
+        for (resource, value, limit) in [
+            (
+                "term nodes",
+                next_shape.nodes,
+                producer.max_term_nodes() as usize,
+            ),
+            (
+                "term depth",
+                next_shape.depth,
+                producer.max_term_depth() as usize,
+            ),
+        ] {
+            if value > limit {
+                return Err(RewriteError::RelationLimitExceeded { resource, limit });
+            }
+        }
+    }
     resources.record_term(next_shape.nodes, next_shape.depth)?;
     // Admitted and charged: the allocation is now bounded by the budget.
     let next = current
@@ -798,7 +824,7 @@ fn replay_backward(
             &current,
             current_shape,
             &mut resources,
-            "backward",
+            (None, "backward"),
         )?;
         current = next;
         current_shape = next_shape;
@@ -855,6 +881,7 @@ fn replay_bidirectional(
     goal: &Term,
     derivation: &BidirectionalDerivation,
     source_shape: TermShape,
+    producer: &InverseSearchConfig,
 ) -> RewriteResult<()> {
     let mut resources = RelationResources::new(&RelationLimits::default());
     // The shared preflight admitted all caller-owned terms. Only the source
@@ -869,7 +896,7 @@ fn replay_bidirectional(
             &current,
             current_shape,
             &mut resources,
-            "forward",
+            (Some(producer), "forward"),
         )?;
         current = next;
         current_shape = next_shape;
@@ -933,7 +960,7 @@ fn replay_bidirectional(
             &current,
             current_shape,
             &mut resources,
-            "backward",
+            (None, "backward"),
         )?;
         current = next;
         current_shape = next_shape;

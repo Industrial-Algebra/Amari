@@ -142,7 +142,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::inverse::bounded::{measure_borrowed_detailed, BorrowedMeasurementError};
+use crate::inverse::bounded::{
+    measure_borrowed_detailed_with_identifiers, BorrowedMeasurementError,
+};
 use crate::inverse::guidance::{scorer_hash, validate_ranking};
 use crate::inverse::{
     GuidanceCandidate, GuidanceFailure, GuidanceFailureKind, GuidanceRequest, GuidanceStrategy,
@@ -1521,7 +1523,7 @@ fn admit_term(
     total: usize,
     index: usize,
 ) -> Result<(), GuidanceFailure> {
-    measure_borrowed_detailed(term, resources)
+    measure_borrowed_detailed_with_identifiers(term, resources)
         .map(|_| ())
         .map_err(|error| {
             let (resource, value, limit) = match error {

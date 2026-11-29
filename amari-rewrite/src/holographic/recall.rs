@@ -38,8 +38,11 @@
 //! real inner product — **clamped to `[-1, 1]`**. A zero-step trace has a zero
 //! path vector by construction. That is structurally absent evidence, not a
 //! measured zero similarity: no path cosine is attempted and `path_alignment`
-//! is `None`. The nonzero combined and goal lanes are still computed, and every
-//! similarity actually attempted propagates its typed backend failure.
+//! is `None`. Absence is determined by the recorded step count, never by the
+//! vector norm: a present path whose tokens cancel still undergoes checked
+//! similarity, and its degenerate-lane error is propagated. The nonzero
+//! combined and goal lanes are always computed, and every similarity actually
+//! attempted propagates its typed backend failure.
 //!
 //! The clamped value is the public formula: mathematically identical operands
 //! have similarity `1`. On the H2 Euclidean backend, bitwise-identical finite
@@ -578,7 +581,11 @@ impl<const D: usize> TraceCorpus<D> {
                 score: TraceSimilarity {
                     combined: lane_similarity(&encoded.vector, &entry.vector)?,
                     goal_alignment: lane_similarity(&encoded.goal, &entry.goal)?,
-                    path_alignment: optional_lane_similarity(&encoded.path, &entry.path)?,
+                    path_alignment: if query.steps().is_empty() {
+                        None
+                    } else {
+                        Some(lane_similarity(&encoded.path, &entry.path)?)
+                    },
                 },
             });
         }
@@ -652,20 +659,6 @@ fn check(resource: &'static str, value: usize, limit: usize) -> Result<(), Holog
         });
     }
     Ok(())
-}
-
-/// Similarity for an optional path lane. A zero path is the frozen encoding of
-/// a zero-step trace, so its absence is returned as `None` without asking H2
-/// for a degenerate cosine. Every nonzero pair still uses the checked,
-/// fallible similarity and propagates any backend rejection.
-fn optional_lane_similarity<const D: usize>(
-    left: &amari_holographic::FHRRAlgebra<D>,
-    right: &amari_holographic::FHRRAlgebra<D>,
-) -> Result<Option<f64>, HolographicError> {
-    if left.norm_squared() == 0.0 || right.norm_squared() == 0.0 {
-        return Ok(None);
-    }
-    lane_similarity(left, right).map(Some)
 }
 
 /// One required similarity lane, clamped to the documented `[-1, 1]` interval.

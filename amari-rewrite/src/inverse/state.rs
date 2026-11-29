@@ -41,15 +41,15 @@ impl TryFrom<SymbolicStateWire> for SymbolicState {
         let limits = crate::relation::RelationLimits::default();
         let mut resources = crate::relation::RelationResources::new(&limits);
         resources.record_constraints(wire.constraints.len())?;
-        super::bounded::measure_borrowed(&wire.term, &mut resources)?;
+        super::bounded::measure_borrowed_with_identifiers(&wire.term, &mut resources)?;
         for constraint in wire.constraints.constraints() {
             let (left, right) = match constraint {
                 TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
                     (left, right)
                 }
             };
-            super::bounded::measure_borrowed(left, &mut resources)?;
-            super::bounded::measure_borrowed(right, &mut resources)?;
+            super::bounded::measure_borrowed_with_identifiers(left, &mut resources)?;
+            super::bounded::measure_borrowed_with_identifiers(right, &mut resources)?;
         }
         let state = Self::new(wire.term, wire.constraints);
         if state.digest != wire.digest {
