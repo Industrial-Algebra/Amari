@@ -16,6 +16,40 @@ use amari_rewrite::smt::{
     Z3RewriteSolver, MAX_TERM_DEPTH,
 };
 use amari_rewrite::trs::{Rule, Term, TermSystem, Variable};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct Counting;
+
+thread_local! {
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let pointer = unsafe { System.alloc(layout) };
+        if !pointer.is_null() && ACTIVE.with(Cell::get) {
+            BYTES.with(|bytes| bytes.set(bytes.get() + layout.size()));
+        }
+        pointer
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn measure_bytes<T>(body: impl FnOnce() -> T) -> (usize, T) {
+    BYTES.with(|bytes| bytes.set(0));
+    ACTIVE.with(|active| active.set(true));
+    let value = body();
+    ACTIVE.with(|active| active.set(false));
+    (BYTES.with(Cell::get), value)
+}
 
 fn invalid_limit<T: core::fmt::Debug>(result: Result<T, SmtError>, resource: &str, ceiling: usize) {
     match result {
@@ -150,6 +184,24 @@ fn config_builders_tighten_but_never_raise() {
         .expect("tightened symbols");
     assert_eq!(rules_first.max_rules(), 1);
     assert_eq!(rules_first.max_symbols(), 1);
+}
+
+#[test]
+fn repeated_builders_cannot_raise_the_same_field() {
+    invalid_limit(
+        SmtConfig::default()
+            .with_rules(1)
+            .and_then(|config| config.with_rules(2)),
+        "smt rules",
+        1,
+    );
+    invalid_limit(
+        SmtConfig::default()
+            .with_term_nodes(4)
+            .and_then(|config| config.with_term_nodes(8)),
+        "smt term nodes",
+        4,
+    );
 }
 
 #[test]
@@ -388,6 +440,39 @@ fn function_names_are_content_addressed_and_injective() {
     assert!(name.as_str().split_at(2).1.bytes().all(|byte| {
         byte.is_ascii_digit() || (byte.is_ascii_lowercase() && byte.is_ascii_hexdigit())
     }));
+}
+
+#[test]
+fn function_names_encode_the_full_rank_without_truncation() {
+    let upper = u32::MAX as usize;
+    assert_ne!(
+        function_name(&ranked("f", upper)),
+        function_name(&ranked("f", upper + 1)),
+        "arities above u32::MAX must not alias on 64-bit"
+    );
+}
+
+#[test]
+fn signature_rejects_oversized_identifiers_before_sorting_or_hashing() {
+    let error = Signature::new(vec![ranked(&"N".repeat(257), 0)])
+        .expect_err("a 257-byte identifier exceeds the 256-byte ceiling");
+    assert!(
+        format!("{error:?}").contains("Identifier"),
+        "unexpected rejection: {error:?}"
+    );
+}
+
+#[test]
+fn query_rejects_oversized_identifier_before_lookup_or_hashing() {
+    let solver = solver(&[("f", 1), ("a", 0)], Vec::new(), SmtConfig::default());
+    let oversized = Term::constant("N".repeat(257));
+    let error = solver
+        .check_equivalence(&oversized, &sym("a", &[]))
+        .expect_err("identifier admission precedes declaration lookup and naming");
+    assert!(
+        format!("{error:?}").contains("Identifier"),
+        "unexpected rejection: {error:?}"
+    );
 }
 
 #[test]
@@ -658,6 +743,28 @@ fn node_budget_is_enforced() {
 }
 
 #[test]
+fn pending_children_are_rejected_before_naming_or_queue_allocation() {
+    let signature = signature(&[("f", 1), ("g", 0)]);
+    let config = SmtConfig::default()
+        .with_term_nodes(1)
+        .expect("one-node budget");
+    let mut resources = SmtResources::new(&config);
+    let (bytes, outcome) = measure_bytes(|| {
+        encode_query(
+            &signature,
+            &sym("f", &[sym("g", &[])]),
+            &var("x"),
+            &mut resources,
+        )
+    });
+    limit_exceeded(outcome, "smt term nodes", 1);
+    assert_eq!(
+        bytes, 0,
+        "the pending child must be rejected before symbol hashing or queue allocation"
+    );
+}
+
+#[test]
 fn variable_ceiling_is_enforced() {
     let sig = signature(&[("f", 3)]);
     let config = SmtConfig::default()
@@ -805,6 +912,24 @@ fn bound_rule_variables_never_capture_free_variables() {
 }
 
 #[test]
+fn live_free_variables_are_capture_free_and_checked() {
+    assert_ne!(free_variable_name(0), bound_variable_name(0));
+    let rules = vec![checked_rule(sym("f", &[var("x")]), var("x"))];
+    let solver = solver(&[("f", 1)], rules, SmtConfig::default());
+    let proved = solver
+        .check_equivalence(&sym("f", &[var("y")]), &var("y"))
+        .expect("the universal axiom proves its free-variable instance");
+    assert_eq!(proved.evidence(), &EquivalenceEvidence::Proved);
+    let refuted = solver
+        .check_equivalence(&sym("f", &[var("y")]), &var("z"))
+        .expect("distinct free variables remain distinct obligations");
+    assert!(matches!(
+        refuted.evidence(),
+        EquivalenceEvidence::Refuted(_)
+    ));
+}
+
+#[test]
 fn disequality_is_refuted_with_a_sanitized_summary() {
     let solver = solver(&[("f", 1)], Vec::new(), SmtConfig::default());
     let lhs = var("a");
@@ -846,29 +971,51 @@ fn refutation_evidence_carries_no_raw_solver_text() {
 
 #[test]
 fn unknown_timeout_is_never_a_proof() {
-    // Deterministic by size: 250 independent universally quantified
-    // axioms plus a term with 32_768 leaves at depth 6 cannot be decided
-    // inside a 1 ms profile. A decided outcome here is a fixture design
-    // failure, never a reason to enlarge the fixture.
+    // Distinct constants keep the axioms native-distinct rather than
+    // alpha-normalizing to one equation.
     let mut rules = Vec::new();
     for index in 0..250u32 {
         let variable = var(&format!("x{index}"));
-        let body = vec![variable.clone(); 8];
+        let mut body = vec![sym(&format!("c{index}"), &[])];
+        body.extend(core::iter::repeat_n(variable, 7));
         let lhs = sym("g", &[sym("f", &body)]);
         let rhs = sym("f", &body);
         rules.push(Rule::new(lhs, rhs).expect("checked rule"));
     }
 
-    let mut oversized = sym("a", &[]);
-    for _ in 0..5 {
-        oversized = sym("f", &vec![oversized; 8]);
+    // A full 8-ary depth-5 tree with 32_768 leaves drawn from 250
+    // constants. The varied leaf tuples avoid hash-consing the native
+    // obligation into one leaf or a handful of shared subterms.
+    let mut level: Vec<Term> = (0..32_768u32)
+        .map(|index| sym(&format!("c{}", index % 250), &[]))
+        .collect();
+    while level.len() > 1 {
+        let mut nodes = level.into_iter();
+        let mut parents = Vec::new();
+        while let Some(first) = nodes.next() {
+            let mut children = vec![first];
+            children.extend(nodes.by_ref().take(7));
+            parents.push(Term::sym("f", children));
+        }
+        level = parents;
     }
+    let oversized = level.pop().expect("one complete tree");
 
     let config = SmtConfig::new(1)
         .expect("1 ms")
         .with_rules(256)
         .expect("tightened rules");
-    let solver = solver(&[("f", 8), ("g", 1), ("a", 0), ("b", 0)], rules, config);
+    let mut declarations = vec![
+        ("f".to_string(), 8),
+        ("g".to_string(), 1),
+        ("b".to_string(), 0),
+    ];
+    declarations.extend((0..250u32).map(|index| (format!("c{index}"), 0)));
+    let declarations: Vec<(&str, usize)> = declarations
+        .iter()
+        .map(|(name, arity)| (name.as_str(), *arity))
+        .collect();
+    let solver = solver(&declarations, rules, config);
     let certificate = solver
         .check_equivalence(&oversized, &var("b"))
         .expect("certificate");
@@ -994,6 +1141,70 @@ fn certificate_digest_is_deterministic() {
     let second = base.check_equivalence(&lhs, &rhs).expect("certificate");
     assert_eq!(first, second);
     assert_eq!(first.digest(), second.digest());
+}
+
+#[test]
+fn unchecked_rule_rhs_variables_are_rejected() {
+    let rule = Rule::new_unchecked(sym("a", &[]), var("x"));
+    let error = Z3RewriteSolver::new(
+        signature(&[("a", 0)]),
+        system(vec![rule]),
+        SmtConfig::default(),
+    )
+    .expect_err("forall x. a = x is not a checked rewrite axiom");
+    assert!(
+        format!("{error:?}").contains("Unbound"),
+        "unexpected rejection: {error:?}"
+    );
+}
+
+#[test]
+fn deep_owned_rejection_cleanup_is_stack_safe() {
+    let mut deep = sym("a", &[]);
+    for _ in 0..1_000_000 {
+        deep = Term::sym("f", [deep]);
+    }
+    let rule = Rule::new(deep, sym("a", &[])).expect("no RHS variables");
+    let outcome = Z3RewriteSolver::new(
+        signature(&[("f", 1), ("a", 0)]),
+        system(vec![rule]),
+        SmtConfig::default(),
+    );
+    limit_exceeded(outcome, "smt term depth", MAX_TERM_DEPTH);
+}
+
+#[test]
+fn rule_traversal_uses_only_the_remaining_aggregate_node_allowance() {
+    let rules = vec![
+        checked_rule(sym("a", &[]), sym("a", &[])),
+        checked_rule(sym("f", &[sym("g", &[])]), sym("a", &[])),
+    ];
+    let config = SmtConfig::default()
+        .with_term_nodes(3)
+        .expect("three-node aggregate budget");
+    let outcome = Z3RewriteSolver::new(signature(&[("f", 1), ("a", 0)]), system(rules), config);
+    limit_exceeded(outcome, "smt term nodes", 3);
+}
+
+#[test]
+fn ambient_model_configuration_cannot_weaken_refutation_evidence() {
+    let solver = solver(&[("f", 1)], Vec::new(), SmtConfig::default());
+    let mut ambient = z3::Config::new();
+    ambient.set_model_generation(false);
+    let certificate =
+        z3::with_z3_config(&ambient, || solver.check_equivalence(&var("x"), &var("y")))
+            .expect("the solver isolates a model-enabled context");
+    match certificate.evidence() {
+        EquivalenceEvidence::Refuted(summary) => {
+            assert_eq!(summary.free_variables(), 2);
+            assert_eq!(
+                summary.distinct_classes(),
+                2,
+                "a separating model cannot collapse x and y into one class"
+            );
+        }
+        other => panic!("expected a refutation, got {other:?}"),
+    }
 }
 
 #[test]
