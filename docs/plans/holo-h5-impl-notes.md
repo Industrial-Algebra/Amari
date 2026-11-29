@@ -206,3 +206,23 @@ TypeError: WasmPhaseSelector is not a constructor
 
 Node.js v24.18.0
 ```
+
+U6 catalog RED: `cargo test -p amari-discovery --test h5_phase_surface`, 1 ran, exit 101 before regeneration:
+```text
+
+failures:
+
+---- catalog_advertises_selectors_and_explicit_seed_opt_in stdout ----
+
+thread 'catalog_advertises_selectors_and_explicit_seed_opt_in' (3505365) panicked at amari-discovery/tests/h5_phase_surface.rs:28:32:
+missing WasmPhaseSelector
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    catalog_advertises_selectors_and_explicit_seed_opt_in
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p amari-discovery --test h5_phase_surface`
+```
