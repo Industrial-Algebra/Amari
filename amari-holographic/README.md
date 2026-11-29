@@ -382,7 +382,9 @@ let restored = BinaryHologram::from_packed(hologram.as_bytes().to_vec(), (8, 1))
 
 ### OpticalCodebook
 
-Seed-based symbol mapping for compact serialization:
+Seed-based symbol mapping for compact serialization. A new book derives
+portable v1 seeds; a restored legacy book stays explicit-only until it opts
+in:
 
 ```rust
 use amari_holographic::optical::{OpticalCodebook, CodebookConfig, SymbolId};
@@ -390,55 +392,107 @@ use amari_holographic::optical::{OpticalCodebook, CodebookConfig, SymbolId};
 let config = CodebookConfig::new((64, 64), 12345)?;
 let mut codebook = OpticalCodebook::new(config)?;
 
-codebook.register(SymbolId::new("AGENT"));
-codebook.register(SymbolId::new("ACTION"));
-codebook.register(SymbolId::new("OBJECT"));
+// New books derive portable FNV-1a-64 v1 seeds from the base seed.
+codebook.register(SymbolId::new("AGENT"))?;
+codebook.register(SymbolId::new("ACTION"))?;
+
+// Explicit seeds are authoritative in both modes and never re-derived.
+codebook.register_with_seed(SymbolId::new("CUSTOM"), 99999);
+
+// Portable derivation: base_seed.to_le_bytes() || exact UTF-8 || 0xff,
+// folded with FNV-1a-64. No Rust Hash, no native-endian integer write.
+let seed = OpticalCodebook::derive_seed_v1(12345, &SymbolId::new("AGENT"));
 
 // Get field for symbol (generated on first access, cached).
 let agent_field = codebook.get(&SymbolId::new("AGENT"));
 
-// Export seeds for persistence (compact!).
+// Export the actual seed map for persistence (compact!).
 let seeds = codebook.export_seeds();
 
-// Restore from seeds.
+// Restore: import replaces the whole map without re-derivation.
 let mut restored = OpticalCodebook::new(CodebookConfig::new((64, 64), 12345)?)?;
 restored.import_seeds(seeds);
 ```
 
-`CodebookConfig::new` and `OpticalCodebook::new` are checked; dimensions and base seed are private with accessors. An empty codebook is valid. H5 owns cross-platform seed versioning and selector portability.
+`CodebookConfig::new` and `OpticalCodebook::new` are checked; dimensions and
+base seed are private with accessors, and an empty codebook is valid.
+`register`/`register_all` derive the v1 seed and overwrite that symbol's
+entry (deliberate re-registration can change a restored explicit seed); on a
+restored explicit-only book they fail with `SeedProtocolRequired` without
+mutation until `enable_v1_registration()` is called, which changes only
+future derivations. The wire format (feature `serialize`) records
+`seed_derivation`: `"fnv1a64-le-utf8-ff-v1"` for a book deriving v1 seeds or
+`"explicit-only"` for a restored legacy book; a missing tag on legacy input
+means explicit-only, an unknown tag is `UnsupportedSeedVersion`, and a
+duplicate symbol is `DuplicateSymbol`. Import replaces the entire seed map,
+clears the cache and preserves the mode; register, update and remove
+invalidate the affected cache entry. Saved seeds are authoritative but are
+not a portability guarantee for fields: replay requires the same dimensions
+and a compatible generator, and FNV-1a is not collision-resistant, so the
+symbol, never the seed, identifies an entry.
 
-### TropicalOpticalAlgebra
+### PhaseSelector
 
-Tropical semiring operations for attractor dynamics. Until H5 replaces the selectors, every operation keeps its arguments, validates even singleton/empty paths, and returns `Result`:
+Phase selectors rank stored unit directions pixelwise by angular distance to
+identity, and scan a book for the nearest complete codeword relative to a
+query. They are phase heuristics, not a min-plus semiring: there is no
+shortest-path cost algebra, and selection does not distribute over `bind`
+(binding a selector result differs from selecting bound operands).
 
 ```rust
-use amari_holographic::optical::{TropicalOpticalAlgebra, OpticalRotorField};
+use amari_holographic::optical::{PhaseSelector, OpticalRotorField};
 
-let tropical = TropicalOpticalAlgebra::new((64, 64))?;
+let selector = PhaseSelector::new((64, 64))?;
 
 let a = OpticalRotorField::random((64, 64), 1)?;
 let b = OpticalRotorField::random((64, 64), 2)?;
 
-// Tropical add: point-wise minimum phase magnitude.
-let min_phase = tropical.tropical_add(&a, &b)?;
+// Hard selection: copy the pixelwise winner, first index on equal scores.
+let nearest_identity = selector.min_abs_phase(&[a.clone(), b.clone()])?;
+let farthest_identity = selector.max_abs_phase(&[a.clone(), b.clone()])?;
 
-// Soft tropical add with temperature; an unrepresentable selector is refused.
-let soft = tropical.soft_tropical_add(&a, &b, 10.0)?;
+// Coherent mixture of the two complex fields, weighted by phase distance.
+// beta = +infinity is a hard minimum; negative or NaN beta is InvalidBeta.
+let soft = selector.soft_min_pair(&a, &b, 10.0)?;
 
-// Attractor convergence.
-let attractors = vec![
-    OpticalRotorField::uniform(0.0, 1.0, (64, 64))?,
-    OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, (64, 64))?,
-];
-let initial = OpticalRotorField::random((64, 64), 42)?;
-let (final_state, iterations) = tropical.attractor_converge(&initial, &attractors, 100, 1e-6)?;
+// Mean unsigned angular separation in radians per pixel. For a sum distance
+// multiply the mean by the valid pixel count.
+let distance = selector.mean_phase_distance(&a, &b)?;
+
+// Exact nearest-codeword scan relative to the query: one supplied field,
+// never a pixelwise mosaic.
+let query = OpticalRotorField::random((64, 64), 42)?;
+let book = vec![a, b];
+let phase_match = selector.nearest_codeword(&query, &book)?;
+println!("index {} at {} rad/pixel", phase_match.index, phase_match.mean_distance);
 ```
 
-Invalid legacy arithmetic results are refused with `Unrepresentable`; that refusal is not closure of the O5 selector finding, and H4 makes no selector or attractor promise.
+Selection compares `atan2(|b|, s)` on stored phase metadata (dark pixels
+included, so it is not optical-intensity distinguishability) and copies the
+winner's full `(s, b, A)` exactly. `min_abs_phase`/`max_abs_phase` validate
+every element's shape before returning a winner and reject an empty list
+(`EmptyInput`); a singleton returns itself. `soft_min_pair` evaluates the
+exponents in `f64` and returns the polar form of the weighted complex sum,
+which can cancel: exact zero is `(1, 0, 0)`, and a unit envelope need not
+survive coherent addition. `nearest_codeword` requires a nonempty book and
+returns `PhaseMatch { index, mean_distance }`; duplicate entries keep the
+first index, an identical query matches exactly, and every book entry is
+validated even when an earlier entry already wins. A match is not evidence
+of successful reconstruction, denoising, memory membership or a phase-space
+evolution. The selector is separate from H2's attention/majority reducer
+and H3's reconstruction certificate.
 
 ### Migration notes (H4)
 
 Names for the new masks and derived artifacts are versioned: `lee-amplitude-v1` for `encode_amplitude` masks, `lee-duty-v1` for `encode_duty` masks, and an optical-field law version for caches. Preserve pre-migration masks only as historical artifacts; do not relabel them as current output. Regenerate masks by replaying the original phase, envelope or width, shape and carrier. Rebuild derived recalls by replaying the original keys and values, because a thresholded mask does not retain its operands and a bad wire shape does not determine missing pixels. If the originals are unavailable, quarantine the artifact rather than reinterpreting it. A signed envelope needs its original meaning: for a known signed real scale use `abs(A)` and add π for negative `A`; never silently repair an unknown snapshot. For an adjoint use `conjugate`; for recovery use `checked_inverse`/`unbind` and handle zero or unrepresentable keys. Do not claim external application or display-hardware validation from these results.
+
+### Migration notes (H5: selectors, seeds, targets)
+
+* `tropical_add`/`tropical_sum` → `min_abs_phase(&[...])?`; the max analog → `max_abs_phase`. `tropical_mul` → ordinary optical `bind`. Old `soft_tropical_add` → `soft_min_pair(a, b, beta)` only if the intended operands were coherent complex fields: the mixture weights full amplitudes and can cancel, so a new mixed output is not legacy interpolation.
+* `attractor_converge(initial, book, budget, tol)` → `let m = selector.nearest_codeword(&initial, &book)?; let selected = &book[m.index];`. Do not infer acceptance, convergence or zero iterations from `m.index` or the distance.
+* Version selector results and discard old convergence flags and rank caches; rebuild from the original ordered fields, query, book, scales and β. A saved winner cannot recover the losers or the initial query.
+* Before upgrading a book, export the **actual explicit seeds**, dimensions, generator provenance and base seed. Restore them without re-registration (explicit seeds are never rehashed). Base seed plus symbol names cannot generally recover historical seeds of unknown origin; use the original environment or archive the fields. To extend a legacy book deliberately, call `enable_v1_registration()` and then register **new** symbols. Quarantine derived bindings lacking sufficient provenance instead of mixing namespaces.
+* `default-features = false` now means fewer optional dependencies, **not** a `no_std` build: native and JS-hosted wasm32 deployments still use Rust std, and no alloc-only drop-in port is promised. Do not advertise an unsupported embedded target.
 
 ## Binding-domain migration
 
@@ -583,9 +637,10 @@ amari-holographic = { version = "0.15", features = ["parallel"] }
 
 | Feature | Description |
 |---------|-------------|
-| `std` | Standard library (default) |
-| `parallel` | Parallel operations via rayon |
+| `std` | Compatibility marker only; Rust std is always required |
 | `serialize` | Serde serialization support |
+| `parallel` | Native Rayon parallelism (a compile gate on wasm, not a browser multiworker claim) |
+| `full` | `parallel` + `serialize` |
 
 The `optical` module is always available and uses `rand` and `rand_chacha` for deterministic random generation.
 

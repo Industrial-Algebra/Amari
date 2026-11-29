@@ -4,8 +4,10 @@ GA-native Lee hologram encoding for DMD displays and VSA-based optical processin
 
 Optical components are `f32` rotor fields: a unit direction plus a separate
 nonnegative envelope. The H4 checked surface replaced the earlier unchecked
-calls (`encode`, `theoreticalEfficiency`, `inverse`). Every geometry- or
-value-bearing operation now either returns a checked value or throws a JS
+calls (`encode`, `theoreticalEfficiency`, `inverse`). The H5 cycle replaced
+the tropical/attractor surface with phase selectors (`WasmPhaseSelector`) and
+versioned the codebook seed protocol (portable FNV-1a-64 v1). Every geometry-
+or value-bearing operation now either returns a checked value or throws a JS
 `Error` whose `code` is the Rust `OpticalError` variant name.
 
 ## Quick Start
@@ -17,7 +19,7 @@ import init, {
   WasmGeometricLeeEncoder,
   WasmOpticalFieldAlgebra,
   WasmOpticalCodebook,
-  WasmTropicalOpticalAlgebra
+  WasmPhaseSelector
 } from '@justinelliottcobb/amari-wasm';
 
 async function opticalDemo() {
@@ -50,15 +52,32 @@ async function opticalDemo() {
   // Recovery uses the certified reciprocal, not mere conjugation.
   const recovered = algebra.unbind(field1, bound);
 
-  // Seed-based symbol codebook.
+  // Seed-based symbol codebook. baseSeed is an exact 64-bit BigInt;
+  // a new book derives portable FNV-1a-64 v1 seeds on register.
   const codebook = new WasmOpticalCodebook(64, 64, 42n);
   codebook.register("AGENT");
   codebook.register("ACTION");
   const agentField = codebook.get("AGENT");
 
+  // getSeed returns an exact 64-bit bigint (or undefined when unregistered).
+  const seed: bigint | undefined = codebook.getSeed("AGENT");
+
+  // Phase selectors: pixelwise winners and an exact nearest-codeword scan.
+  const selector = new WasmPhaseSelector(256, 256);
+  const phaseMatch = selector.nearestCodeword(uniform, [field1, bound]);
+  console.log(`Nearest codeword: index ${phaseMatch.index}, ` +
+    `${phaseMatch.meanDistance} rad/pixel`);
+
+  // Soft coherent mixture of two fields (beta = +Infinity is a hard minimum).
+  const soft = selector.softMinPair(field1, uniform, 10);
+
+  // Input handles remain usable after list calls.
+  console.log(field1.phaseAt(0, 0));
+
   // Clean up WASM memory.
   field1.free(); uniform.free(); hologram.free();
   dutyMask.free(); bound.free(); recovered.free(); agentField?.free();
+  soft.free();
 }
 
 opticalDemo();
@@ -71,9 +90,11 @@ Validation and arithmetic failures throw a JS `Error` (never a
 for example `EmptyDimension`, `SizeOverflow`, `ShapeMismatch`,
 `LengthMismatch`, `OutOfBounds`, `NonZeroPadding`, `NonFinite`,
 `NegativeAmplitude`, `InvalidRotor`, `SingularEnvelope`, `Unrepresentable`,
-`InverseResidual`, `ZeroNorm`, `EmptyInput`, `UndefinedPhase`,
-`AmplitudeOutOfRange`, `DutyOutOfRange`, `InvalidCarrier`, `InvalidInteger` or
-`InvalidBit`.
+`InverseResidual`, `ZeroNorm`, `EmptyInput`, `InvalidBeta`, `UndefinedPhase`,
+`AmplitudeOutOfRange`, `DutyOutOfRange`, `InvalidCarrier`, `InvalidInteger`,
+`InvalidBit`, `InvalidFieldList`, `SeedProtocolRequired`,
+`UnsupportedSeedVersion` or `DuplicateSymbol`. List operands that are not
+arrays of live optical fields are refused with `InvalidFieldList`.
 
 Incoming dimensions, seeds and pixel indices are validated as finite
 nonnegative safe integers in the wasm32 `usize` range before narrowing, so a
@@ -153,32 +174,57 @@ residual. `similarity` throws `ZeroNorm` on a zero-energy operand.
 
 ### WasmOpticalCodebook
 
-- `new(width, height, baseSeed)`: checked codebook construction
-- `register(symbol)`: register symbol with auto-seed
-- `registerWithSeed(symbol, seed)`: register with a specific seed
-- `registerAll(symbols)`: register many symbols
+- `new(width, height, baseSeed)`: checked construction; `baseSeed` is a JS `bigint`
+- `register(symbol)`: register with a portable FNV-1a-64 v1 seed derived from
+  the base seed; throws `SeedProtocolRequired` on a restored explicit-only
+  book until `enableV1Registration()` is called
+- `registerWithSeed(symbol, seed)`: register with an explicit seed (`bigint`);
+  authoritative in both modes and never re-derived
+- `registerAll(symbols)`: register many symbols (same v1 protocol)
+- `enableV1Registration()`: opt in to v1 derivation for **future**
+  registrations only; no existing seed or field changes
 - `get(symbol)`: get or generate the field for a symbol
 - `generate(symbol)`: generate without caching
 - `contains(symbol)`: check registration
-- `getSeed(symbol)`: seed for a registered symbol
+- `getSeed(symbol)`: seed for a registered symbol as `bigint | undefined`
 - `symbols()`: registered symbol names
 - `clearCache()`, `remove(symbol)`
 
 Codebook dimensions and base seed are checked on construction. An empty
-codebook is valid. H5 owns cross-platform seed versioning.
+codebook is valid. The v1 seed protocol hashes `baseSeed` little-endian bytes,
+the exact symbol UTF-8 bytes and a `0xff` octet with FNV-1a-64, so seeds are
+portable across platforms and JS/Rust. FNV-1a is not collision-resistant: the
+symbol, not the seed, identifies an entry. A seed replays a field only with
+the same dimensions and a compatible generator; bit-identical `f32` trig or
+PRNG output across toolchains is not promised. Restored explicit-only wire
+input (missing or `"explicit-only"` `seed_derivation` tag) keeps seeds
+verbatim; an unknown tag is `UnsupportedSeedVersion` and a duplicate symbol
+is `DuplicateSymbol`.
 
-### WasmTropicalOpticalAlgebra
+### WasmPhaseSelector
 
-- `tropicalAdd(a, b)`: pointwise minimum phase magnitude
-- `tropicalMax(a, b)`: pointwise maximum phase magnitude
-- `tropicalMul(a, b)`: binding (phase addition)
-- `softTropicalAdd(a, b, beta)`: soft minimum with temperature
-- `phaseDistance(a, b)`, `normalizedPhaseDistance(a, b)`: phase distance
-- `attractorConverge(initial, attractors, maxIter, tolerance)`: attractor dynamics
+- `new(width, height)`: selector for fields of the given dimensions
+- `minAbsPhase(fields)`: pixelwise winner closest to identity; first index on
+  equal scores; empty list throws `EmptyInput`
+- `maxAbsPhase(fields)`: pixelwise winner farthest from identity
+- `softMinPair(a, b, beta)`: coherent complex mixture weighted by phase
+  distance; `beta = Infinity` is a hard minimum (first index on ties);
+  negative or NaN `beta` throws `InvalidBeta`
+- `meanPhaseDistance(a, b)`: mean unsigned angular separation in radians per
+  pixel (multiply by the pixel count for a sum)
+- `nearestCodeword(query, book)`: exact nearest complete codeword relative to
+  the query; returns `{ index, meanDistance }`; duplicate entries keep the
+  first index; every book entry is validated even when an earlier entry wins
 
-Until H5 replaces the selectors, every operation validates its shape and throws
-on invalid input. An invalid legacy arithmetic result is refused with
-`Unrepresentable`. H4 makes no selector or attractor promise.
+Selectors are phase heuristics, not a min-plus semiring: there is no
+shortest-path cost algebra, and selection does not distribute over `bind`.
+Hard selection copies the winner's full phase, direction and envelope at each
+pixel from stored phase metadata (dark pixels included); `softMinPair` mixes
+the actual complex fields and can cancel. `nearestCodeword` always selects
+one supplied book field, never a pixelwise mosaic, and a match is not
+evidence of convergence, denoising, reconstruction or memory membership.
+List calls borrow their input handles: fields passed to `minAbsPhase`,
+`maxAbsPhase` or `nearestCodeword` remain usable afterwards.
 
 ## Migration Notes
 
@@ -187,6 +233,21 @@ intended as **widths**, use `encodeDuty(phase, oldWidths)` instead; width 1 is
 now explicitly all on and legacy boundary bits are not promised. Do not rename
 `theoreticalEfficiency` without checking units and input meaning; recompute
 power instead of relabeling measured values.
+
+For H5 callers: `tropicalAdd`/`tropicalSum` → `minAbsPhase(fields)` (and
+`maxAbsPhase`); `tropicalMul` → ordinary `algebra.bind`; `softTropicalAdd` →
+`softMinPair(a, b, beta)` only for coherent complex operands, since the
+mixture weights full amplitudes and can cancel; `attractorConverge(initial,
+attractors, budget, tol)` → `const m = selector.nearestCodeword(initial,
+attractors)` and use `attractors[m.index]` — infer no acceptance or convergence
+from the index or distance. Version and rebuild selector results from the
+original ordered fields, query, book, scales and β; discard old convergence
+flags and rank caches. Before upgrading a codebook, export the actual
+explicit seeds, dimensions, generator provenance and base seed, and restore
+them without re-registration; extend a legacy book only after
+`enableV1Registration()` and only with new symbols. Seeds are exact 64-bit
+BigInts on the JS side (never `number`), so parse persisted JSON through a
+lossless integer path rather than a JS `Number` intermediary.
 
 For a phase adjoint use `conjugate`; for recovery use `checkedInverse`/`unbind`
 and handle zero or unrepresentable keys. Replacing a writable component view

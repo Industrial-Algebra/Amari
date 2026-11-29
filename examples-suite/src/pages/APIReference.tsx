@@ -2935,28 +2935,33 @@ console.log(\`Self-similarity: \${algebra.similarity(f, f)}\`); // 1.0`
       },
       {
         name: "WasmOpticalCodebook",
-        description: "Maps symbols to deterministically-generated rotor fields. Enables compact checkpointing.",
+        description: "Maps symbols to deterministically-generated rotor fields with portable, versioned seeds. Enables compact checkpointing.",
         methods: [
           {
             name: "constructor",
             signature: "new WasmOpticalCodebook(width: number, height: number, baseSeed: bigint)",
-            description: "Create codebook",
+            description: "Create codebook; baseSeed is an exact 64-bit BigInt",
             example: `const codebook = new WasmOpticalCodebook(64, 64, 12345n);`
           },
           {
             name: "register",
             signature: "register(symbol: string): void",
-            description: "Register symbol with auto-generated seed"
+            description: "Register symbol with a portable FNV-1a-64 v1 seed derived from the base seed; throws SeedProtocolRequired on a restored explicit-only book"
           },
           {
             name: "registerWithSeed",
             signature: "registerWithSeed(symbol: string, seed: bigint): void",
-            description: "Register symbol with specific seed"
+            description: "Register with an explicit seed; authoritative in both modes and never re-derived"
           },
           {
             name: "registerAll",
             signature: "registerAll(symbols: string[]): void",
-            description: "Register multiple symbols"
+            description: "Register multiple symbols with v1 seeds"
+          },
+          {
+            name: "enableV1Registration",
+            signature: "enableV1Registration(): void",
+            description: "Opt in to v1 derivation for future registrations only; no existing seed or field changes"
           },
           {
             name: "get",
@@ -2976,7 +2981,7 @@ console.log(\`Self-similarity: \${algebra.similarity(f, f)}\`); // 1.0`
           {
             name: "getSeed",
             signature: "getSeed(symbol: string): bigint | undefined",
-            description: "Get seed for registered symbol"
+            description: "Get seed for registered symbol as an exact 64-bit bigint"
           },
           {
             name: "symbols",
@@ -2996,52 +3001,41 @@ console.log(\`Self-similarity: \${algebra.similarity(f, f)}\`); // 1.0`
         ]
       },
       {
-        name: "WasmTropicalOpticalAlgebra",
-        description: "Tropical (min, +) operations on optical fields for attractor dynamics. Checked until H5 replaces the selectors; invalid legacy results throw Unrepresentable.",
+        name: "WasmPhaseSelector",
+        description: "Pixelwise phase selectors and an exact nearest-codeword scan on optical fields. Phase heuristics, not a min-plus semiring: selection does not distribute over bind and there is no shortest-path cost algebra.",
         methods: [
           {
             name: "constructor",
-            signature: "new WasmTropicalOpticalAlgebra(width: number, height: number)",
-            description: "Create tropical algebra",
-            example: `const tropical = new WasmTropicalOpticalAlgebra(32, 32);`
+            signature: "new WasmPhaseSelector(width: number, height: number)",
+            description: "Create selector for fields of the given dimensions",
+            example: `const selector = new WasmPhaseSelector(32, 32);`
           },
           {
-            name: "tropicalAdd",
-            signature: "tropicalAdd(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Pointwise minimum phase magnitude"
+            name: "minAbsPhase",
+            signature: "minAbsPhase(fields: WasmOpticalRotorField[]): WasmOpticalRotorField",
+            description: "Pixelwise winner closest to identity; first index on equal scores; empty list throws EmptyInput"
           },
           {
-            name: "tropicalMax",
-            signature: "tropicalMax(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Pointwise maximum phase magnitude"
+            name: "maxAbsPhase",
+            signature: "maxAbsPhase(fields: WasmOpticalRotorField[]): WasmOpticalRotorField",
+            description: "Pixelwise winner farthest from identity; first index on ties"
           },
           {
-            name: "tropicalMul",
-            signature: "tropicalMul(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Tropical multiplication (binding/phase addition)"
+            name: "softMinPair",
+            signature: "softMinPair(a: WasmOpticalRotorField, b: WasmOpticalRotorField, beta: number): WasmOpticalRotorField",
+            description: "Coherent complex mixture weighted by phase distance; +Infinity is a hard minimum, negative or NaN beta throws InvalidBeta"
           },
           {
-            name: "softTropicalAdd",
-            signature: "softTropicalAdd(a: WasmOpticalRotorField, b: WasmOpticalRotorField, beta: number): WasmOpticalRotorField",
-            description: "Soft minimum with temperature parameter"
+            name: "meanPhaseDistance",
+            signature: "meanPhaseDistance(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
+            description: "Mean unsigned angular separation in radians per pixel"
           },
           {
-            name: "phaseDistance",
-            signature: "phaseDistance(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
-            description: "Sum of absolute phase differences"
-          },
-          {
-            name: "normalizedPhaseDistance",
-            signature: "normalizedPhaseDistance(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
-            description: "Average phase difference per pixel"
-          },
-          {
-            name: "attractorConverge",
-            signature: "attractorConverge(initial: WasmOpticalRotorField, attractors: WasmOpticalRotorField[], maxIter: number, tolerance: number): WasmOpticalRotorField",
-            description: "Iterate until convergence to attractor",
-            example: `const result = tropical.attractorConverge(
-  initial, attractors, 100, 0.001
-);`
+            name: "nearestCodeword",
+            signature: "nearestCodeword(query: WasmOpticalRotorField, book: WasmOpticalRotorField[]): { index: number, meanDistance: number }",
+            description: "Exact nearest complete codeword relative to the query; duplicate entries keep the first index; input handles stay usable",
+            example: `const match = selector.nearestCodeword(query, book);
+console.log(match.index, match.meanDistance);`
           }
         ]
       }

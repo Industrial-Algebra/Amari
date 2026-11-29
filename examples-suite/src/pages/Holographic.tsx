@@ -688,13 +688,21 @@ patterns.forEach((p, i) => {
       title: "Symbol Codebook",
       description: "Deterministic symbol-to-field mapping for VSA",
       category: "Optical",
-      code: `// Codebook generates reproducible fields from symbols
+      code: `// Codebook generates reproducible fields from symbols.
+// baseSeed is an exact 64-bit BigInt; a new book derives portable
+// FNV-1a-64 v1 seeds on register.
 const codebook = new WasmOpticalCodebook(64, 64, 12345n);
 
-// Register symbols
+// Register symbols (portable v1 seed derivation)
 codebook.register("AGENT");
 codebook.register("ACTION");
 codebook.register("LOCATION");
+
+// Seeds are exact 64-bit bigints
+const seed = codebook.getSeed("AGENT");
+
+// Explicit seeds are authoritative and never re-derived
+codebook.registerWithSeed("LOCATION", 0xfffffffffffffffen);
 
 // Get field for symbol (deterministic)
 const agentField = codebook.get("AGENT");
@@ -709,17 +717,28 @@ console.log(\`AGENT·ACTION: \${algebra.similarity(agentField, actionField)}\`);
       onRun: simulateExample(() => {
         const symbols = ["AGENT", "ACTION", "LOCATION", "TIME", "OBJECT"];
 
-        // Simulate seed-based generation
-        const hashSymbol = (symbol: string, baseSeed: number) => {
-          let hash = baseSeed;
-          for (let i = 0; i < symbol.length; i++) {
-            hash = hash * 31 + symbol.charCodeAt(i);
+        // Portable v1 seed derivation as documented for H5:
+        // baseSeed little-endian bytes || exact symbol UTF-8 || 0xff,
+        // folded with FNV-1a-64 on exact 64-bit integers.
+        const deriveSeedV1 = (baseSeed: bigint, symbol: string): bigint => {
+          const octets: number[] = [];
+          let base = baseSeed;
+          for (let i = 0; i < 8; i++) {
+            octets.push(Number(base & 0xffn));
+            base >>= 8n;
           }
-          return hash;
+          for (const byte of new TextEncoder().encode(symbol)) octets.push(byte);
+          octets.push(0xff);
+          let h = 0xcbf29ce484222325n;
+          for (const byte of octets) {
+            h ^= BigInt(byte);
+            h = BigInt.asUintN(64, h * 0x100000001b3n);
+          }
+          return h;
         };
 
-        const baseSeed = 12345;
-        const seeds = symbols.map(s => hashSymbol(s, baseSeed));
+        const baseSeed = 12345n;
+        const seeds = symbols.map(s => deriveSeedV1(baseSeed, s));
 
         // Generate phases from seeds (simplified)
         const n = 64 * 64;
@@ -731,7 +750,7 @@ console.log(\`AGENT·ACTION: \${algebra.similarity(agentField, actionField)}\`);
           return Array(n).fill(0).map((_, i) => rng(seed + i) * 2 * Math.PI);
         };
 
-        const fields = symbols.map(s => generatePhases(hashSymbol(s, baseSeed)));
+        const fields = symbols.map(s => generatePhases(Number(deriveSeedV1(baseSeed, s) % 2147483647n)));
 
         // Compute pairwise similarities
         const similarity = (a: number[], b: number[]) => {
@@ -748,8 +767,8 @@ console.log(\`AGENT·ACTION: \${algebra.similarity(agentField, actionField)}\`);
           `Base seed: ${baseSeed}`,
           `Registered symbols: ${symbols.join(", ")}`,
           "",
-          "Symbol → Seed mapping (FNV hash):",
-          ...symbols.map((s, i) => `  ${s}: ${seeds[i]}`),
+          "Symbol → Seed mapping (portable FNV-1a-64 v1, hex):",
+          ...symbols.map((s, i) => `  ${s}: 0x${seeds[i].toString(16)}`),
           "",
           "Pairwise similarities (should be ≈0):",
           `  AGENT · ACTION: ${similarity(fields[0], fields[1]).toFixed(4)}`,
@@ -761,86 +780,52 @@ console.log(\`AGENT·ACTION: \${algebra.similarity(agentField, actionField)}\`);
           "",
           "Benefits:",
           "  • Reproducible across sessions",
+          "  • Portable across platforms and JS/Rust (exact 64-bit seeds)",
           "  • Minimal storage (just store seeds)",
           "  • Lazy generation on demand"
         ].join('\n');
       })
     },
     {
-      title: "Tropical Attractor Dynamics",
-      description: "Use tropical (min, +) algebra for attractor pattern completion",
+      title: "Phase Selectors & Nearest Codeword",
+      description: "Query-sensitive nearest-codeword selection on optical fields",
       category: "Optical",
-      code: `// Tropical operations find stable attractors
-const tropical = new WasmTropicalOpticalAlgebra(32, 32);
+      code: `// Phase selectors rank pixelwise distance to identity;
+// nearestCodeword scans a book relative to the query.
+const selector = new WasmPhaseSelector(32, 32);
 
-// Create attractor patterns
-const attractors = [
+const book = [
   WasmOpticalRotorField.random(32, 32, 100n),
   WasmOpticalRotorField.random(32, 32, 200n),
   WasmOpticalRotorField.random(32, 32, 300n)
 ];
 
-// Start with noisy initial state
-const initial = WasmOpticalRotorField.random(32, 32, 999n);
+// A noisy query selects one complete codeword, never a pixelwise mosaic.
+const query = WasmOpticalRotorField.random(32, 32, 999n);
+const match = selector.nearestCodeword(query, book);
+console.log(\`Nearest codeword: index \${match.index}, \${match.meanDistance} rad/pixel\`);
 
-// Run attractor dynamics until convergence
-const result = tropical.attractorConverge(
-  initial, attractors, 100, 0.001
-);
+// Soft coherent mixture of two fields (beta = Infinity is a hard minimum)
+const soft = selector.softMinPair(book[0], book[1], 10);
 
-// Check which attractor was reached
-attractors.forEach((a, i) => {
-  console.log(\`Distance to attractor \${i}: \${tropical.phaseDistance(result, a)}\`);
-});`,
+// Input handles remain usable after list calls
+console.log(book[0].phaseAt(0, 0));`,
       onRun: simulateExample(() => {
         const n = 32 * 32;
-        const numAttractors = 3;
+        const numCodewords = 3;
 
-        // Generate random attractors
-        const attractors: number[][] = [];
-        for (let a = 0; a < numAttractors; a++) {
-          attractors.push(Array(n).fill(0).map(() => Math.random() * 2 * Math.PI));
+        // Generate random codewords (stored book entries)
+        const codewords: number[][] = [];
+        for (let c = 0; c < numCodewords; c++) {
+          codewords.push(Array(n).fill(0).map(() => Math.random() * 2 * Math.PI));
         }
 
-        // Initial state: slightly perturbed version of attractor 0
-        const initial = attractors[0].map(p => p + (Math.random() - 0.5) * 0.5);
+        // Noisy query: slightly perturbed codeword 0
+        const query = codewords[0].map(p => p + (Math.random() - 0.5) * 0.5);
 
-        // Tropical dynamics: converge to nearest attractor
-        let state = [...initial];
-        const iterations = [];
-
-        for (let iter = 0; iter < 10; iter++) {
-          // Find closest attractor at each point
-          const newState = state.map((_, i) => {
-            let minDist = Infinity;
-            let bestPhase = state[i];
-
-            for (const attr of attractors) {
-              const dist = Math.abs(state[i] - attr[i]);
-              const wrappedDist = Math.min(dist, 2 * Math.PI - dist);
-              if (wrappedDist < minDist) {
-                minDist = wrappedDist;
-                bestPhase = attr[i];
-              }
-            }
-
-            return bestPhase;
-          });
-
-          // Compute average movement
-          const movement = state.reduce((s, p, i) => {
-            const d = Math.abs(p - newState[i]);
-            return s + Math.min(d, 2 * Math.PI - d);
-          }, 0) / n;
-
-          iterations.push({ iter, movement });
-          state = newState;
-
-          if (movement < 0.001) break;
-        }
-
-        // Find distances to each attractor
-        const phaseDistance = (a: number[], b: number[]) => {
+        // Mean unsigned angular distance per pixel, exactly how the selector
+        // scores complete codewords relative to the query.
+        const meanPhaseDistance = (a: number[], b: number[]) => {
           let sum = 0;
           for (let i = 0; i < a.length; i++) {
             const d = Math.abs(a[i] - b[i]);
@@ -849,30 +834,27 @@ attractors.forEach((a, i) => {
           return sum / a.length;
         };
 
-        const finalDistances = attractors.map(a => phaseDistance(state, a));
-        const convergedTo = finalDistances.indexOf(Math.min(...finalDistances));
+        const distances = codewords.map(c => meanPhaseDistance(query, c));
+        const selected = distances.indexOf(Math.min(...distances));
 
         return [
-          "Tropical Attractor Dynamics",
+          "Phase Selectors & Nearest Codeword",
           "",
-          `${numAttractors} attractors, ${n} points per field`,
+          `${numCodewords} codewords, ${n} points per field`,
           "",
-          "Dynamics: each point moves toward nearest attractor phase",
-          "  Uses tropical min-plus algebra: select minimum distance",
+          "Selection: exact scan of complete codewords relative to the query",
+          "  score = mean angular distance per pixel (radians)",
+          "  first index wins ties; no convergence loop, flag or threshold",
           "",
-          "Convergence:",
-          ...iterations.map(it =>
-            `  Iter ${it.iter}: avg movement = ${it.movement.toFixed(6)}`
+          "Query distances to codewords:",
+          ...distances.map((d, i) =>
+            `  Codeword ${i}: ${d.toFixed(6)}${i === selected ? " ← selected" : ""}`
           ),
           "",
-          "Final distances to attractors:",
-          ...finalDistances.map((d, i) =>
-            `  Attractor ${i}: ${d.toFixed(6)}${i === convergedTo ? " ← converged" : ""}`
-          ),
-          "",
-          "Application: content-addressable memory",
-          "  • Store patterns as attractors",
-          "  • Noisy query converges to stored pattern"
+          "Application: content-addressable cleanup",
+          "  • Store patterns as book entries",
+          "  • Noisy query selects one complete stored pattern",
+          "  • A match is not a reconstruction or convergence proof"
         ].join('\n');
       })
     }
@@ -914,7 +896,7 @@ attractors.forEach((a, i) => {
                   <li>Rotor field wavefronts</li>
                   <li>Lee hologram encoding</li>
                   <li>VSA bind/bundle/similarity</li>
-                  <li>Tropical attractor dynamics</li>
+                  <li>Phase selectors and nearest-codeword queries</li>
                 </Text>
               </div>
               <div>
