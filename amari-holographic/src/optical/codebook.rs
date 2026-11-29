@@ -350,6 +350,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn portable_seed_wire_v1() {
+        let base = 0x0102030405060708u64;
+        let x = SymbolId::from("X");
+        assert_eq!(
+            seed_octets(base, &x).collect::<Vec<_>>(),
+            [8, 7, 6, 5, 4, 3, 2, 1, 0x58, 0xff]
+        );
+        assert_eq!(
+            OpticalCodebook::derive_seed_v1(base.swap_bytes(), &x),
+            0x8ff883bd769f9f50
+        );
+        for (name, expected) in [
+            ("X", 0x6ad4880886c80eb8),
+            ("", 0x9604b6611f7f825e),
+            ("é", 0x4a6d5e7abfceffca),
+            ("e\u{301}", 0xde815b99afe883b0),
+            ("x\0y", 0x1980ad7cc618c3a1),
+        ] {
+            assert_eq!(
+                OpticalCodebook::derive_seed_v1(base, &name.into()),
+                expected
+            );
+        }
+    }
+
+    #[cfg(feature = "serialize")]
+    #[test]
+    fn authoritative_checkpoint_modes() {
+        let legacy = r#"{"config":{"dimensions":[2,1],"base_seed":72623859790382856},"seeds":[["X",18446744073709551614]]}"#;
+        let mut b: OpticalCodebook = serde_json::from_str(legacy).unwrap();
+        let x = SymbolId::from("X");
+        let field = b.get(&x).unwrap().clone();
+        let roundtrip = |b: &OpticalCodebook, tag: &str| {
+            let wire = serde_json::to_value(b).unwrap();
+            assert_eq!(wire["seed_derivation"], tag);
+            assert_eq!(wire["seeds"][0][1].as_u64(), Some(u64::MAX - 1));
+            assert!(wire.get("cache").is_none());
+            serde_json::from_value::<OpticalCodebook>(wire).unwrap()
+        };
+        let mut b = roundtrip(&b, "explicit-only");
+        assert_eq!(
+            b.register(x.clone()),
+            Err(OpticalError::SeedProtocolRequired)
+        );
+        assert_eq!(
+            b.register_all(["Y".into(), "Z".into()]),
+            Err(OpticalError::SeedProtocolRequired)
+        );
+        assert_eq!(b.len(), 1);
+        b.import_seeds(b.export_seeds());
+        assert_eq!(b.register_all([]), Err(OpticalError::SeedProtocolRequired));
+        b.register_with_seed(x.clone(), u64::MAX - 1);
+        assert_eq!(b.get(&x), Some(&field));
+        b.enable_v1_registration();
+        assert_eq!(b.get(&x), Some(&field));
+        let mut b = roundtrip(&b, "fnv1a64-le-utf8-ff-v1");
+        assert_eq!(b.get(&x), Some(&field));
+        b.register(x.clone()).unwrap();
+        assert_eq!(b.get_seed(&x), Some(0x6ad4880886c80eb8));
+        assert_ne!(b.get(&x), Some(&field));
+        b.register_all(["Y".into(), "Z".into()]).unwrap();
+        b.import_seeds([(x.clone(), u64::MAX - 1)].into());
+        assert_eq!(b.len(), 1);
+        assert_eq!(b.get(&x), Some(&field));
+        for (wire, reason) in [
+            (
+                legacy.replace("\"seeds\"", "\"seed_derivation\":\"v7\",\"seeds\""),
+                "UnsupportedSeedVersion",
+            ),
+            (
+                legacy.replace("[[\"X\"", "[[\"X\",0],[\"X\""),
+                "DuplicateSymbol",
+            ),
+        ] {
+            assert!(serde_json::from_str::<OpticalCodebook>(&wire)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains(reason));
+        }
+    }
+
+    #[test]
     fn test_symbol_id() {
         let id1 = SymbolId::new("AGENT");
         let id2: SymbolId = "AGENT".into();

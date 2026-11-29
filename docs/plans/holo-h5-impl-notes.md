@@ -44,3 +44,19 @@ error: could not compile `amari-holographic` (test "h5_selectors") due to 7 prev
 ```
 
 GREEN: same features, 7/7. Exact self matches switch index 1→0; two-pixel scores 1 vs 0.5 rad/pixel; wrap, duplicate and late mismatch checked.
+
+## U4
+
+RED on `7c00c6e2`: `cargo test -p amari-holographic --features serialize --lib optical::codebook --message-format short`, exit 101, no tests executed. Verbatim failing diagnostics:
+```text
+amari-holographic/src/optical/codebook.rs:357:13: error[E0425]: cannot find function `seed_octets` in this scope: not found in this scope
+amari-holographic/src/optical/codebook.rs:361:30: error[E0599]: no associated function or constant named `derive_seed_v1` found for struct `codebook::OpticalCodebook` in the current scope: associated function or constant not found in `codebook::OpticalCodebook`
+amari-holographic/src/optical/codebook.rs:372:34: error[E0599]: no associated function or constant named `derive_seed_v1` found for struct `codebook::OpticalCodebook` in the current scope: associated function or constant not found in `codebook::OpticalCodebook`
+amari-holographic/src/optical/codebook.rs:395:31: error[E0599]: no variant, associated function, or constant named `SeedProtocolRequired` found for enum `optical::OpticalError` in the current scope: variant, associated function, or constant not found in `optical::OpticalError`
+amari-holographic/src/optical/codebook.rs:399:31: error[E0599]: no variant, associated function, or constant named `SeedProtocolRequired` found for enum `optical::OpticalError` in the current scope: variant, associated function, or constant not found in `optical::OpticalError`
+amari-holographic/src/optical/codebook.rs:403:58: error[E0599]: no variant, associated function, or constant named `SeedProtocolRequired` found for enum `optical::OpticalError` in the current scope: variant, associated function, or constant not found in `optical::OpticalError`
+amari-holographic/src/optical/codebook.rs:406:11: error[E0599]: no method named `enable_v1_registration` found for struct `codebook::OpticalCodebook` in the current scope: method not found in `codebook::OpticalCodebook`
+amari-holographic/src/optical/codebook.rs:410:31: error[E0599]: no method named `unwrap` found for unit type `()` in the current scope: method not found in `()`
+amari-holographic/src/optical/codebook.rs:413:50: error[E0599]: no method named `unwrap` found for unit type `()` in the current scope: method not found in `()`
+error: could not compile `amari-holographic` (lib test) due to 9 previous errors
+```
