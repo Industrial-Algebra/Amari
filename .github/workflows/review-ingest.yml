@@ -8,14 +8,20 @@ name: Review ingest
 on:
   pull_request:
     types: [closed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to ingest (on demand)"
+        required: true
+        type: number
 
 jobs:
   ingest:
-    uses: Industrial-Algebra/IA-home/.github/workflows/review-ingest.yml@main
+    uses: Industrial-Algebra/IA-ci/.github/workflows/review-ingest.yml@main
     with:
       repo_name: amari
       wall: ns_ia_shared
-      pr_number: ${{ github.event.pull_request.number }}
+      pr_number: ${{ inputs.pr_number || github.event.pull_request.number }}
     secrets:
       IJIMA_REVIEW_INGEST_TOKEN: ${{ secrets.IJIMA_REVIEW_INGEST_TOKEN }}
       IJIMA_INGEST_URL: ${{ secrets.IJIMA_INGEST_URL }}
