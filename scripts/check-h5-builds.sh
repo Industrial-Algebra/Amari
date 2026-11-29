@@ -5,7 +5,11 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_TARGET RUSTC_WRAPPER RUSTC_WORKSPACE_W
 export RUSTUP_TOOLCHAIN=1.100.0
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 consumer=$(mktemp -d); trap 'rm -rf "$consumer"' EXIT
-mkdir "$consumer/src"; cp Cargo.lock "$consumer/Cargo.lock"
+mkdir "$consumer/src"
+# The workspace lockfile is local on fresh clones; resolve once before copying
+# so the independent client checks the same dependency versions, not the wrapper graph.
+if [[ ! -f Cargo.lock ]]; then cargo generate-lockfile; fi
+cp Cargo.lock "$consumer/Cargo.lock"
 cat > "$consumer/Cargo.toml" <<EOF
 [package]
 name="h5-client"

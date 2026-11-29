@@ -97,6 +97,8 @@ pub enum OpticalError {
     SeedProtocolRequired,
     UnsupportedSeedVersion,
     DuplicateSymbol,
+    /// JS list operand is not an array of live optical fields.
+    InvalidFieldList,
 }
 
 impl core::fmt::Display for OpticalError {

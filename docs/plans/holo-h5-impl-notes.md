@@ -226,3 +226,5 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 error: test failed, to rerun pass `-p amari-discovery --test h5_phase_surface`
 ```
+
+U6 web GREEN: fresh dev web build; H5 and migrated H4 Node scripts exit 0. Both book handles were reusable; null and freed list entries threw `Error` with `InvalidFieldList`. Generated `nearestCodeword` returns `{index,meanDistance}` via a typed interface; `getSeed` is `bigint | undefined`. Strict TS 5.9.3 compiled `h4-optical.ts` and `h5-phase.ts`. No JS object is consumed to borrow a book entry.
