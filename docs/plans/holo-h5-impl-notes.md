@@ -62,3 +62,130 @@ error: could not compile `amari-holographic` (lib test) due to 9 previous errors
 ```
 
 GREEN: same native serialize codebook suite: test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 147 filtered out; finished in 0.00s. LE, reversed-prefix negative model, empty, composed/decomposed and NUL fixtures; both wire modes, exact large integer, late opt-in and warm caches.
+
+## U5 — isolated build failures
+
+RED at `8cc5a59f`. All three checks exited 101. For the library, `cargo check -p amari-holographic --lib --message-format short` with (1) `--target x86_64-unknown-linux-gnu --no-default-features` and (2) `--target wasm32-unknown-unknown` (defaults). Third: fresh path-only consumer, dependency defaults disabled, native `cargo check --offline --message-format short`. Verbatim diagnostics (excerpt):
+```text
+amari-holographic/src/optical/algebra.rs:186:24: error: cannot find macro `vec` in this scope
+amari-holographic/src/optical/algebra.rs:187:24: error: cannot find macro `vec` in this scope
+/home/lucien/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/getrandom-0.4.3/src/backends.rs:176:17: error: The wasm32/64-unknown-unknown are not supported by default; you may need to enable the "wasm_js" crate feature. For more information see: https://docs.rs/getrandom/0.4.3/#webassembly-support
+error: could not compile `getrandom` (lib) due to 1 previous error
+/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-holographic/src/optical/algebra.rs:186:24: error: cannot find macro `vec` in this scope
+/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-holographic/src/optical/algebra.rs:187:24: error: cannot find macro `vec` in this scope
+```
+
+`cargo tree -p <crate> --target wasm32-unknown-unknown -e features -i getrandom@0.4.3`: standalone holographic graph then wrapper graph:
+```text
+getrandom v0.4.3
+├── getrandom feature "default"
+│   └── rand v0.10.4
+│       ├── rand feature "alloc"
+│       │   └── rand feature "std"
+│       │       ├── rand feature "default"
+│       │       │   └── amari-holographic v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-holographic)
+│       │       │       ├── amari-holographic feature "default" (command-line)
+│       │       │       └── amari-holographic feature "std"
+│       │       │           └── amari-holographic feature "default" (command-line)
+│       │       └── rand feature "thread_rng"
+│       │           └── rand feature "default" (*)
+│       ├── rand feature "default" (*)
+│       ├── rand feature "getrandom"
+│       │   └── rand feature "sys_rng"
+│       │       ├── rand feature "default" (*)
+│       │       └── rand feature "thread_rng" (*)
+│       ├── rand feature "std" (*)
+│       ├── rand feature "std_rng"
+│       │   ├── rand feature "default" (*)
+│       │   └── rand feature "thread_rng" (*)
+│       ├── rand feature "sys_rng" (*)
+│       └── rand feature "thread_rng" (*)
+├── getrandom feature "std"
+│   └── rand feature "std" (*)
+└── getrandom feature "sys_rng"
+    └── rand feature "sys_rng" (*)
+getrandom v0.4.3
+├── getrandom feature "default"
+│   ├── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm)
+│   │   └── amari-wasm feature "default" (command-line)
+│   └── rand v0.10.4
+│       └── rand_distr v0.6.0
+│           ├── rand_distr feature "alloc"
+│           │   └── rand_distr feature "std"
+│           │       └── rand_distr feature "default"
+│           │           ├── amari-flynn v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-flynn)
+│           │           │   ├── amari-flynn feature "alloc"
+│           │           │   │   └── amari-flynn feature "std"
+│           │           │   │       └── amari-flynn feature "default"
+│           │           │   │           └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│           │           │   ├── amari-flynn feature "default" (*)
+│           │           │   └── amari-flynn feature "std" (*)
+│           │           └── amari-probabilistic v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-probabilistic)
+│           │               ├── amari-probabilistic feature "default"
+│           │               │   └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│           │               └── amari-probabilistic feature "std"
+│           │                   └── amari-probabilistic feature "default" (*)
+│           ├── rand_distr feature "default" (*)
+│           └── rand_distr feature "std" (*)
+│       ├── rand feature "alloc"
+│       │   ├── rand feature "std"
+│       │   │   ├── rand feature "default"
+│       │   │   │   ├── amari-flynn v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-flynn) (*)
+│       │   │   │   ├── amari-holographic v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-holographic)
+│       │   │   │   │   ├── amari-holographic feature "default"
+│       │   │   │   │   │   └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│       │   │   │   │   └── amari-holographic feature "std"
+│       │   │   │   │       └── amari-holographic feature "default" (*)
+│       │   │   │   ├── amari-measure v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-measure)
+│       │   │   │   │   ├── amari-measure feature "default"
+│       │   │   │   │   │   ├── amari-calculus v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-calculus)
+│       │   │   │   │   │   │   ├── amari-calculus feature "default"
+│       │   │   │   │   │   │   │   ├── amari-functional v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-functional)
+│       │   │   │   │   │   │   │   │   ├── amari-functional feature "default"
+│       │   │   │   │   │   │   │   │   │   └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│       │   │   │   │   │   │   │   │   └── amari-functional feature "std"
+│       │   │   │   │   │   │   │   │       └── amari-functional feature "default" (*)
+│       │   │   │   │   │   │   │   ├── amari-topology v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-topology)
+│       │   │   │   │   │   │   │   │   ├── amari-topology feature "default"
+│       │   │   │   │   │   │   │   │   │   └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│       │   │   │   │   │   │   │   │   └── amari-topology feature "std"
+│       │   │   │   │   │   │   │   │       └── amari-topology feature "default" (*)
+│       │   │   │   │   │   │   │   └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│       │   │   │   │   │   │   └── amari-calculus feature "std"
+│       │   │   │   │   │   │       └── amari-calculus feature "default" (*)
+│       │   │   │   │   │   ├── amari-functional v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-functional) (*)
+│       │   │   │   │   │   ├── amari-probabilistic v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-probabilistic) (*)
+│       │   │   │   │   │   └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│       │   │   │   │   └── amari-measure feature "std"
+│       │   │   │   │       ├── amari-calculus feature "std" (*)
+│       │   │   │   │       └── amari-measure feature "default" (*)
+│       │   │   │   ├── amari-optimization v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-optimization)
+│       │   │   │   │   ├── amari-optimization feature "default"
+│       │   │   │   │   │   └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│       │   │   │   │   ├── amari-optimization feature "std"
+│       │   │   │   │   │   └── amari-optimization feature "default" (*)
+│       │   │   │   │   └── amari-optimization feature "wasm"
+│       │   │   │   │       └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+│       │   │   │   └── amari-probabilistic v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-probabilistic) (*)
+│       │   │   ├── rand feature "thread_rng"
+│       │   │   │   └── rand feature "default" (*)
+│       │   │   └── rand_distr feature "std" (*)
+│       │   └── rand_distr feature "alloc" (*)
+│       ├── rand feature "default" (*)
+│       ├── rand feature "getrandom"
+│       │   └── rand feature "sys_rng"
+│       │       ├── rand feature "default" (*)
+│       │       └── rand feature "thread_rng" (*)
+│       ├── rand feature "std" (*)
+│       ├── rand feature "std_rng"
+│       │   ├── rand feature "default" (*)
+│       │   └── rand feature "thread_rng" (*)
+│       ├── rand feature "sys_rng" (*)
+│       └── rand feature "thread_rng" (*)
+├── getrandom feature "std"
+│   └── rand feature "std" (*)
+├── getrandom feature "sys_rng"
+│   └── rand feature "sys_rng" (*)
+└── getrandom feature "wasm_js"
+    └── amari-wasm v0.24.1 (/home/lucien/working/industrial-algebra/Amari/.worktrees/holo-audit/amari-wasm) (*)
+```
