@@ -72,9 +72,17 @@ impl Z3RewriteSolver {
         let _guard = Z3_BOUNDARY
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Self::initialize_locked()
+    }
+
+    fn initialize_locked() -> Result<(), SmtError> {
         if INITIALIZED.load(Ordering::Acquire) {
             return enforce_process_global_boundary();
         }
+        // Exclusive opt-in: establish Z3's COMPLETE native default baseline
+        // once, then pin the supported profile. No later call resets anything.
+        // Pin the supported baseline explicitly. No reset is attempted and no
+        // later call writes or resets anything.
         for (name, value) in SolverProfile::GLOBAL_PROFILE {
             z3::set_global_param(name, value);
         }
@@ -321,7 +329,8 @@ fn enforce_process_global_boundary() -> Result<(), SmtError> {
         });
     }
     for (name, expected) in SolverProfile::GLOBAL_PROFILE {
-        if z3::get_global_param(name).as_deref() != Some(expected) {
+        let actual = z3::get_global_param(name);
+        if actual.is_some_and(|value| value != expected) {
             return Err(SmtError::Backend {
                 kind: BackendFailureKind::AmbientConfiguration,
             });
@@ -416,6 +425,23 @@ mod tests {
     use super::*;
     use crate::relation::RankedSymbol;
 
+    fn enter_temp(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let original = std::env::current_dir().expect("current directory");
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("amari-smt-{name}-{unique}"));
+        std::fs::create_dir_all(&directory).expect("owned temporary directory");
+        std::env::set_current_dir(&directory).expect("enter owned temporary directory");
+        (original, directory)
+    }
+
+    fn leave_temp(original: std::path::PathBuf, directory: std::path::PathBuf) {
+        std::env::set_current_dir(original).expect("restore current directory");
+        std::fs::remove_dir_all(directory).expect("remove owned temporary directory");
+    }
+
     #[test]
     fn solver_handle_is_send_and_sync() {
         // The handle holds plain validated data only: every Z3 object is
@@ -458,9 +484,65 @@ mod tests {
     }
 
     #[test]
+    fn initialization_lifecycle_and_individual_drift_are_enforced() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        INITIALIZED.store(false, Ordering::Release);
+        let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
+        let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
+            .expect("valid solver");
+        z3::set_global_param("sat.euf", "true");
+        z3::set_global_param("verbose", "21");
+        assert_eq!(
+            solver
+                .check_equivalence_locked(&Term::var("x"), &Term::var("y"))
+                .expect_err("solving requires opt-in initialization"),
+            SmtError::Backend {
+                kind: BackendFailureKind::InitializationRequired,
+            }
+        );
+        Z3RewriteSolver::initialize_locked().expect("first initialization writes the baseline");
+        assert_eq!(z3::get_global_param("sat.euf").as_deref(), Some("false"));
+        assert_eq!(z3::get_global_param("verbose").as_deref(), Some("0"));
+
+        for (name, rejected) in [
+            ("solver.smtlib2_log", "default"),
+            ("trace", "true"),
+            ("smt.phase_selection", "99"),
+            ("rlimit", "1"),
+            ("sat.euf", "true"),
+            ("verbose", "21"),
+        ] {
+            z3::set_global_param(name, rejected);
+            assert_eq!(
+                solver
+                    .check_equivalence_locked(&Term::var("x"), &Term::var("y"))
+                    .expect_err("one changed setting must be rejected"),
+                SmtError::Backend {
+                    kind: BackendFailureKind::AmbientConfiguration,
+                },
+                "changed setting: {name}"
+            );
+            assert_eq!(
+                Z3RewriteSolver::initialize_locked(),
+                Err(SmtError::Backend {
+                    kind: BackendFailureKind::AmbientConfiguration,
+                }),
+                "reinitialization must verify, not reset: {name}"
+            );
+            let expected = SolverProfile::GLOBAL_PROFILE
+                .iter()
+                .find_map(|(candidate, value)| (*candidate == name).then_some(*value))
+                .expect("drift fixture belongs to the profile");
+            z3::set_global_param(name, expected);
+            Z3RewriteSolver::initialize_locked().expect("restored profile verifies");
+        }
+    }
+
+    #[test]
     fn explicit_default_log_filename_is_rejected() {
         Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let (original, directory) = enter_temp("default-log");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
             .expect("valid solver");
@@ -471,7 +553,11 @@ mod tests {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
         }));
-        let _ = std::fs::remove_file("default");
+        assert!(
+            !directory.join("default").exists(),
+            "no default transcript is created"
+        );
+        leave_temp(original, directory);
         match old_log {
             Some(value) => z3::set_global_param("solver.smtlib2_log", &value),
             None => z3::set_global_param("solver.smtlib2_log", ""),
@@ -495,6 +581,7 @@ mod tests {
     fn ambient_trace_and_phase_selection_are_rejected() {
         Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let (original, directory) = enter_temp("trace-log");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
             .expect("valid solver");
@@ -505,7 +592,11 @@ mod tests {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
         }));
-        let _ = std::fs::remove_file("z3.log");
+        assert!(
+            !directory.join("z3.log").exists(),
+            "no trace transcript is created"
+        );
+        leave_temp(original, directory);
         match old_trace {
             Some(value) => z3::set_global_param("trace", &value),
             None => z3::set_global_param("trace", "false"),

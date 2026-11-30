@@ -243,7 +243,7 @@ fn resource_meter_charges_work_and_reports_typed_exhaustion() {
 
 #[test]
 fn solver_profile_is_fixed_and_versioned() {
-    assert_eq!(SolverProfile::ID, "amari.smt.profile/v3");
+    assert_eq!(SolverProfile::ID, "amari.smt.profile/v4");
     assert_eq!(SolverProfile::TACTIC, "smt");
     assert_eq!(SolverProfile::RANDOM_SEED, 0);
     assert_eq!(
@@ -790,13 +790,16 @@ fn pending_children_are_rejected_before_naming_or_queue_allocation() {
 fn internal_branch_accounts_for_already_pending_siblings() {
     let signature = signature(&[("f", 2), ("g", 1), ("a", 0), ("b", 0), ("x", 0)]);
     let config = SmtConfig::default()
-        .with_term_nodes(3)
-        .expect("three-node budget");
-    let lhs = sym("f", &[sym("g", &[sym("a", &[])]), sym("b", &[])]);
+        .with_term_nodes(4)
+        .expect("four-node budget");
+    // The pending sibling b and mandatory RHS root make the missing child
+    // unaffordable. If pending siblings were ignored, inspection would instead
+    // report the undeclared child.
+    let lhs = sym("f", &[sym("g", &[sym("missing", &[])]), sym("b", &[])]);
     let rhs = var("x");
     let mut resources = SmtResources::new(&config);
     let (bytes, outcome) = measure_bytes(|| encode_query(&signature, &lhs, &rhs, &mut resources));
-    limit_exceeded(outcome, "smt term nodes", 3);
+    limit_exceeded(outcome, "smt term nodes", 4);
     assert!(
         bytes < 192,
         "the pending sibling consumes the last slot before g is named or queued: {bytes} bytes"

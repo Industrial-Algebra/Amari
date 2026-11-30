@@ -27616,14 +27616,14 @@
     {
       "path": "amari_rewrite::smt::SolverProfile::GLOBAL_PROFILE",
       "kind": "const",
-      "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 14]",
+      "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 16]",
       "source_path": "amari-rewrite/src/smt/config.rs",
       "is_reexport": true,
       "source_module": "amari_rewrite::smt::config",
       "variants": [
         {
           "kind": "const",
-          "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 14]",
+          "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 16]",
           "source_path": "amari-rewrite/src/smt/config.rs",
           "source_module": "amari_rewrite::smt::config",
           "is_reexport": true,
@@ -34521,7 +34521,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -34539,7 +34539,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::EncodedQuery",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -34557,7 +34557,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::EncodedRule",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 19,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -34575,7 +34575,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::EncodedTerm",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -34809,7 +34809,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::Variables",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39810,7 +39810,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -39828,7 +39828,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::EncodedQuery",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -39846,7 +39846,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::EncodedRule",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 19,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -39864,7 +39864,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::EncodedTerm",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -40098,7 +40098,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::Variables",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -43321,7 +43321,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -43339,7 +43339,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::EncodedQuery",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -43357,7 +43357,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::EncodedRule",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 19,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -43375,7 +43375,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::EncodedTerm",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -43609,7 +43609,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::Variables",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -44656,7 +44656,7 @@
       "trait_path": "Hash",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "Hash"
@@ -45124,7 +45124,7 @@
       "trait_path": "Ord",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "Ord"
@@ -48203,7 +48203,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -48221,7 +48221,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::EncodedQuery",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 17,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -48239,7 +48239,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::EncodedRule",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 19,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -48257,7 +48257,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::EncodedTerm",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -48491,7 +48491,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::Variables",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -49211,7 +49211,7 @@
       "trait_path": "PartialOrd",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialOrd"
@@ -49690,7 +49690,7 @@
       "trait_path": "fmt::Display",
       "impl_type_path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 5,
+      "source_ordinal": 6,
       "trait_endpoint": {
         "kind": "external",
         "path": "fmt::Display"
@@ -57302,7 +57302,7 @@
     {
       "path": "amari_rewrite::smt::CanonicalName",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -57318,7 +57318,7 @@
     {
       "path": "amari_rewrite::smt::EncodedQuery",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 17,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -57358,7 +57358,7 @@
     {
       "path": "amari_rewrite::smt::EncodedRule",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 18,
+      "source_ordinal": 19,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -57390,7 +57390,7 @@
     {
       "path": "amari_rewrite::smt::EncodedTerm",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -57526,7 +57526,7 @@
     {
       "path": "amari_rewrite::smt::MAX_TERM_DEPTH",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 3,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58102,7 +58102,7 @@
     {
       "path": "amari_rewrite::smt::Variables",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58150,7 +58150,7 @@
     {
       "path": "amari_rewrite::smt::Z3RewriteSolver::check_equivalence",
       "source_path": "amari-rewrite/src/smt/solver.rs",
-      "source_ordinal": 5,
+      "source_ordinal": 6,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -58158,7 +58158,7 @@
     {
       "path": "amari_rewrite::smt::Z3RewriteSolver::config",
       "source_path": "amari-rewrite/src/smt/solver.rs",
-      "source_ordinal": 4,
+      "source_ordinal": 5,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -58174,7 +58174,7 @@
     {
       "path": "amari_rewrite::smt::Z3RewriteSolver::new",
       "source_path": "amari-rewrite/src/smt/solver.rs",
-      "source_ordinal": 1,
+      "source_ordinal": 2,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -58182,7 +58182,7 @@
     {
       "path": "amari_rewrite::smt::Z3RewriteSolver::signature",
       "source_path": "amari-rewrite/src/smt/solver.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 3,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -58190,7 +58190,7 @@
     {
       "path": "amari_rewrite::smt::Z3RewriteSolver::system",
       "source_path": "amari-rewrite/src/smt/solver.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 4,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -58198,7 +58198,7 @@
     {
       "path": "amari_rewrite::smt::bound_variable_name",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58214,7 +58214,7 @@
     {
       "path": "amari_rewrite::smt::encode_query",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 20,
+      "source_ordinal": 21,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58222,7 +58222,7 @@
     {
       "path": "amari_rewrite::smt::encode_rule",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 21,
+      "source_ordinal": 22,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58230,7 +58230,7 @@
     {
       "path": "amari_rewrite::smt::free_variable_name",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 10,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58238,7 +58238,7 @@
     {
       "path": "amari_rewrite::smt::function_name",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 8,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58246,7 +58246,7 @@
     {
       "path": "amari_rewrite::smt::function_name_checked",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 9,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -58270,7 +58270,7 @@
     {
       "path": "amari_rewrite::smt::term_sort_name",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 6,
+      "source_ordinal": 7,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"

@@ -21,6 +21,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[cfg(test)]
+static DECLARATION_CONSTRUCTIONS: AtomicUsize = AtomicUsize::new(0);
+
 use z3::ast::{Ast, Bool, Dynamic};
 use z3::{FuncDecl, Sort, Symbol};
 
@@ -604,6 +610,8 @@ fn apply(
         // The encoder admitted this ordinal and arity, so indexing cannot
         // fail and the name is hashed only on the first application.
         let function = symbol_name(signature.symbols()[ordinal].name(), arity);
+        #[cfg(test)]
+        DECLARATION_CONSTRUCTIONS.fetch_add(1, Ordering::SeqCst);
         let domain: Vec<&Sort> = core::iter::repeat_n(sort, arity).collect();
         FuncDecl::new(function.as_str(), &domain, sort)
     });
@@ -661,8 +669,9 @@ mod tests {
         let encoded_rule = encode_rule(&signature, &rule, &mut rule_resources).expect("valid rule");
         Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        DECLARATION_CONSTRUCTIONS.store(0, Ordering::SeqCst);
         let context = SolverProfile::context();
-        let (free, bound, declaration_count) = z3::with_z3_config(&context, || {
+        let (free, bound, declaration_count, query_text) = z3::with_z3_config(&context, || {
             let mut declarations = BTreeMap::new();
             let built = build_query(&query, &signature, &mut declarations);
             let axiom = build_axiom(
@@ -675,11 +684,18 @@ mod tests {
                 built.variables[0].to_string(),
                 axiom.to_string(),
                 declarations.len(),
+                built.lhs.to_string(),
             )
         });
+        assert_eq!(declaration_count, 1, "one cache entry");
         assert_eq!(
-            declaration_count, 1,
-            "query and axiom share one f declaration"
+            DECLARATION_CONSTRUCTIONS.load(Ordering::SeqCst),
+            1,
+            "query and axiom invoke one f declaration constructor"
+        );
+        assert!(
+            query_text.contains("v0"),
+            "the query AST itself contains the free variable: {query_text}"
         );
         assert_eq!(free, "v0");
         assert!(

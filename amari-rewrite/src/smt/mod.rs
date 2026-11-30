@@ -191,8 +191,10 @@ pub enum BackendFailureKind {
     /// Amari has not been explicitly initialized for exclusive Z3 ownership.
     #[error("Z3RewriteSolver::initialize() is required before solving")]
     InitializationRequired,
-    /// Process-global logging or resource settings cannot be made local.
-    #[error("process-global Z3 logging or resource limits are not supported")]
+    /// The initialized Z3 global profile changed or setup was otherwise
+    /// unsupported. First initialization writes the baseline; later calls only
+    /// verify it and never reset drift.
+    #[error("Z3 global profile drift or unsupported setup")]
     AmbientConfiguration,
     /// The solver reported satisfiable but supplied no usable separating model.
     #[error("the solver reported satisfiable but supplied no model")]
