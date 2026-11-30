@@ -1683,6 +1683,20 @@ fn identifier_error_reports_the_cumulative_input_node() {
     );
 }
 
+#[test]
+fn tied_hole_permutations_preserve_relation_identity() {
+    let first = [
+        TermConstraint::NotEqual(var("?0.0"), sym("a", &[])),
+        TermConstraint::NotEqual(var("?0.1"), sym("a", &[])),
+    ];
+    let reversed = [first[1].clone(), first[0].clone()];
+    let holes = [hole(0, 0), hole(0, 1)];
+    assert_eq!(
+        relation_hash(&first, &holes),
+        relation_hash(&reversed, &holes)
+    );
+}
+
 // ---- U5: source hygiene ------------------------------------------------
 
 #[test]

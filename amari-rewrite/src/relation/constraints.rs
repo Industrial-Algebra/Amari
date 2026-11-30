@@ -200,8 +200,13 @@ impl ConstraintSet {
             residuals.push(TermConstraint::NotEqual(left, right).canonical_side_order());
         }
         residuals.sort_by_key(TermConstraint::canonical_digest);
+        resources.record_operations(residuals.len())?;
         let mut seen = BTreeSet::new();
-        residuals.retain(|residual| seen.insert(residual.clone()));
+        for residual in &residuals {
+            resources.record_operations(1)?;
+            seen.insert(residual.clone());
+        }
+        residuals.retain(|residual| seen.contains(residual));
         Ok(ConstraintOutcome::Satisfiable {
             substitution,
             residuals,

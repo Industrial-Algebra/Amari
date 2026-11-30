@@ -280,13 +280,109 @@ pub enum ConstraintVerdict {
 /// identity while hole occurrence remains significant.
 pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) -> Sha256Digest {
     let residuals = canonical_residuals(residuals);
+    let encoding = canonical_constraint_set_encoding(&residuals, existentials);
+    let mut payload = encoding;
+    let count = u32::try_from(existentials.len()).unwrap_or(u32::MAX);
+    payload.extend_from_slice(&count.to_le_bytes());
+    for existential in existentials {
+        payload.extend_from_slice(&existential.scope().to_le_bytes());
+        payload.extend_from_slice(&existential.index().to_le_bytes());
+    }
+    Sha256Digest::framed(RELATION_FRAME, &payload)
+}
+
+/// Encode one residual set with one shared variable namespace. Tied
+/// per-constraint keys are enumerated (up to 720 arrangements) and the
+/// lexicographically smallest full encoding wins, so residual order cannot
+/// change identity while variable sharing and declared holes remain bound.
+fn canonical_constraint_set_encoding(
+    residuals: &[TermConstraint],
+    existentials: &[LogicVar],
+) -> Vec<u8> {
+    let mut decorated: Vec<(Sha256Digest, &TermConstraint)> = residuals
+        .iter()
+        .map(|residual| {
+            (
+                constraint_digest_with_holes(residual, existentials),
+                residual,
+            )
+        })
+        .collect();
+    decorated.sort_by_key(|left| left.0);
+
+    let mut runs: Vec<core::ops::Range<usize>> = Vec::new();
+    let mut start = 0usize;
+    for index in 1..=decorated.len() {
+        if index == decorated.len() || decorated[index].0 != decorated[start].0 {
+            runs.push(start..index);
+            start = index;
+        }
+    }
+    let mut arrangements: u64 = 1;
+    for run in &runs {
+        let size = (run.end - run.start) as u64;
+        let mut factorial: u64 = 1;
+        for factor in 2..=size {
+            factorial = factorial.saturating_mul(factor);
+        }
+        arrangements = arrangements.saturating_mul(factorial);
+        if arrangements > 720 {
+            break;
+        }
+    }
+
+    let mut best: Option<Vec<u8>> = None;
+    if arrangements <= 720 && !runs.is_empty() {
+        let run_perms: Vec<Vec<Vec<usize>>> = runs
+            .iter()
+            .map(|run| permutations(run.end - run.start))
+            .collect();
+        let mut odometer = vec![0usize; runs.len()];
+        'arrangements: loop {
+            let mut order: Vec<&TermConstraint> = Vec::with_capacity(residuals.len());
+            for (slot, run) in runs.iter().enumerate() {
+                for &local in &run_perms[slot][odometer[slot]] {
+                    order.push(decorated[run.start + local].1);
+                }
+            }
+            let encoding = encode_constraint_set(&order, existentials);
+            if best.as_ref().is_none_or(|current| encoding < *current) {
+                best = Some(encoding);
+            }
+            let mut slot = runs.len();
+            while slot > 0 {
+                slot -= 1;
+                odometer[slot] += 1;
+                if odometer[slot] < run_perms[slot].len() {
+                    break;
+                }
+                odometer[slot] = 0;
+                if slot == 0 {
+                    break 'arrangements;
+                }
+            }
+        }
+    }
+    if let Some(encoding) = best {
+        return encoding;
+    }
+    encode_constraint_set(
+        &decorated
+            .iter()
+            .map(|(_, residual)| *residual)
+            .collect::<Vec<_>>(),
+        existentials,
+    )
+}
+
+fn encode_constraint_set(residuals: &[&TermConstraint], existentials: &[LogicVar]) -> Vec<u8> {
     let mut variables: Vec<String> = existentials
         .iter()
         .map(|existential| existential.to_string())
         .collect();
     let mut encoding = Vec::new();
     encoding.extend_from_slice(&(residuals.len() as u32).to_le_bytes());
-    for residual in &residuals {
+    for residual in residuals {
         match residual {
             TermConstraint::Equal(left, right) => {
                 encoding.push(0x10);
@@ -300,14 +396,37 @@ pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) ->
             }
         }
     }
-    let mut payload = encoding;
-    let count = u32::try_from(existentials.len()).unwrap_or(u32::MAX);
-    payload.extend_from_slice(&count.to_le_bytes());
-    for existential in existentials {
-        payload.extend_from_slice(&existential.scope().to_le_bytes());
-        payload.extend_from_slice(&existential.index().to_le_bytes());
+    encoding
+}
+
+fn permutations(length: usize) -> Vec<Vec<usize>> {
+    let mut result = Vec::new();
+    let mut indices: Vec<usize> = (0..length).collect();
+    loop {
+        result.push(indices.clone());
+        if !next_permutation(&mut indices) {
+            break;
+        }
     }
-    Sha256Digest::framed(RELATION_FRAME, &payload)
+    result
+}
+
+fn next_permutation(indices: &mut [usize]) -> bool {
+    let Some(pivot) = (0..indices.len().saturating_sub(1))
+        .rev()
+        .find(|&index| indices[index] < indices[index + 1])
+    else {
+        return false;
+    };
+    let Some(replacement) = (pivot + 1..indices.len())
+        .rev()
+        .find(|&index| indices[pivot] < indices[index])
+    else {
+        return false;
+    };
+    indices.swap(pivot, replacement);
+    indices[pivot + 1..].reverse();
+    true
 }
 
 fn canonical_residuals(residuals: &[TermConstraint]) -> Vec<TermConstraint> {
@@ -517,6 +636,7 @@ pub fn encode_constraints(
     resources: &mut SmtResources,
 ) -> Result<EncodedConstraints, RelationError> {
     let mut variables: Vec<String> = Vec::new();
+    let mut indices: BTreeMap<String, usize> = BTreeMap::new();
     let mut occurred: Vec<bool> = Vec::new();
     for (ordinal, existential) in existentials.iter().enumerate() {
         if existentials[..ordinal]
@@ -533,7 +653,7 @@ pub fn encode_constraints(
                 limit: Signature::MAX_IDENTIFIER_BYTES,
             }));
         }
-        intern(&mut variables, &spelling, resources)?;
+        intern(&mut variables, &mut indices, &spelling, resources)?;
         occurred.push(false);
     }
 
@@ -549,6 +669,7 @@ pub fn encode_constraints(
             signature,
             left,
             &mut variables,
+            &mut indices,
             &mut occurred,
             resources,
             offset,
@@ -558,6 +679,7 @@ pub fn encode_constraints(
             signature,
             right,
             &mut variables,
+            &mut indices,
             &mut occurred,
             resources,
             offset,
@@ -584,18 +706,17 @@ pub fn encode_constraints(
 /// Reserve or look up one shared free constant, charging a new variable.
 fn intern(
     variables: &mut Vec<String>,
+    indices: &mut BTreeMap<String, usize>,
     spelling: &str,
     resources: &mut SmtResources,
 ) -> Result<usize, RelationError> {
-    if let Some(index) = variables
-        .iter()
-        .position(|known| known.as_str() == spelling)
-    {
-        return Ok(index);
+    if let Some(index) = indices.get(spelling) {
+        return Ok(*index);
     }
     resources.record_variable()?;
     let index = variables.len();
     variables.push(String::from(spelling));
+    indices.insert(String::from(spelling), index);
     Ok(index)
 }
 
@@ -609,6 +730,7 @@ fn encode_side(
     signature: &Signature,
     term: &Term,
     variables: &mut Vec<String>,
+    indices: &mut BTreeMap<String, usize>,
     occurred: &mut [bool],
     resources: &mut SmtResources,
     offset: usize,
@@ -620,7 +742,9 @@ fn encode_side(
     // The root is charged and inspected first, before any pending child is
     // named or queued.
     resources.record_term_node()?;
-    let (root, children) = inspect(signature, term, variables, occurred, resources, offset)?;
+    let (root, children) = inspect(
+        signature, term, variables, indices, occurred, resources, offset,
+    )?;
     resources.ensure_term_nodes(children.map_or(0, <[Term]>::len))?;
     schedule(&mut worklist, children, 2);
 
@@ -636,7 +760,7 @@ fn encode_side(
         max_depth = max_depth.max(depth);
         let node_index = offset.saturating_add(descendants.len()).saturating_add(1);
         let (node, children) = inspect(
-            signature, current, variables, occurred, resources, node_index,
+            signature, current, variables, indices, occurred, resources, node_index,
         )?;
         resources.ensure_term_nodes(
             worklist
@@ -672,6 +796,7 @@ fn inspect<'a>(
     signature: &Signature,
     term: &'a Term,
     variables: &mut Vec<String>,
+    indices: &mut BTreeMap<String, usize>,
     occurred: &mut [bool],
     resources: &mut SmtResources,
     node: usize,
@@ -685,7 +810,7 @@ fn inspect<'a>(
                     limit: Signature::MAX_IDENTIFIER_BYTES,
                 }));
             }
-            let index = intern(variables, variable.as_str(), resources)?;
+            let index = intern(variables, indices, variable.as_str(), resources)?;
             if let Some(flag) = occurred.get_mut(index) {
                 *flag = true;
             }
@@ -1253,7 +1378,7 @@ impl Z3RelationValidator {
             ConstraintOutcome::Satisfiable { residuals, .. } => {
                 // The substitution has already been applied to the
                 // residuals and solved variables are eliminated.
-                self.constraint_obligation(&residuals, existentials)
+                self.constraint_obligation(&residuals, existentials, &mut admission)
             }
         }
     }
@@ -1443,8 +1568,10 @@ impl Z3RelationValidator {
         &self,
         residuals: &[TermConstraint],
         existentials: &[LogicVar],
+        admission: &mut RelationResources,
     ) -> Result<ConstraintCertificate, RelationError> {
         let admission_count = residuals.len();
+        admission.record_operations(admission_count)?;
         let residuals = canonical_residuals(residuals);
         let config = self.solver.config();
         let rules = self.solver.system().rules().len();
@@ -1457,11 +1584,6 @@ impl Z3RelationValidator {
         }
 
         let mut resources = SmtResources::new(config);
-        // Exact-key dedup is O(n log n) with borrowed keys; charge each
-        // insertion attempt before encoding or hashing anything else.
-        for _ in 0..admission_count {
-            resources.record_term_node()?;
-        }
         let encoded = encode_constraints(
             self.solver.signature(),
             &residuals,
@@ -1778,18 +1900,31 @@ mod tests {
             Z3RelationValidator::new(signature, TermSystem::default(), SmtConfig::default())
                 .expect("valid validator");
 
-        // A core-contradictory set is decided WITHOUT consulting globals …
-        z3::set_global_param("sat.euf", "true");
-        let core = validator
-            .check_constraints_locked(
-                &set(Vec::from([
-                    TermConstraint::Equal(Term::constant("a"), Term::constant("b")),
-                    TermConstraint::NotEqual(Term::constant("a"), Term::constant("b")),
-                ])),
+        let (core, drifted) = {
+            let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+            let _restore = RestoreEuf;
+            let core = validator
+                .check_constraints_locked(
+                    &set(Vec::from([
+                        TermConstraint::Equal(Term::constant("a"), Term::constant("b")),
+                        TermConstraint::NotEqual(Term::constant("a"), Term::constant("b")),
+                    ])),
+                    &[],
+                    &RelationLimits::default(),
+                )
+                .expect("core verdict");
+            z3::set_global_param("sat.euf", "true");
+            let drifted = validator.check_constraints_locked(
+                &set(Vec::from([TermConstraint::NotEqual(
+                    Term::var("X"),
+                    Term::constant("a"),
+                )])),
                 &[],
                 &RelationLimits::default(),
-            )
-            .expect("core verdict");
+            );
+            z3::set_global_param("sat.euf", "false");
+            (core, drifted)
+        };
         assert!(core.is_core_unsatisfiable());
         assert_eq!(core.solver(), None);
 
