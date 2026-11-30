@@ -65,13 +65,17 @@
 //! [`SmtConfig`], and both meters charge before the work they bound. Only
 //! tighten-only ceilings are used; no new ceiling type is introduced.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::error::RewriteError;
 use crate::relation::{ConstraintOutcome, ConstraintSet, LogicVar, Sha256Digest, TermConstraint};
+use crate::trs::Term;
 
 use super::certificate::{RefutationSummary, SolverIdentity, UnknownReason};
-use super::config::{count_u64, push_text};
+use super::config::{count_u64, push_text, SmtResources};
+use super::signature::Signature;
+use super::translate::MAX_TERM_DEPTH;
 use super::SmtError;
 
 /// Frame label for the constrained-relation identity.
@@ -278,6 +282,353 @@ pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) ->
         payload.extend_from_slice(&existential.index().to_le_bytes());
     }
     Sha256Digest::framed(RELATION_FRAME, &payload)
+}
+
+// ---- encoding IR (shared namespace) ------------------------------------
+
+/// One preorder node of an encoded constraint side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConstraintNode {
+    /// A variable occurrence: its positional index in the shared namespace.
+    Var {
+        /// Positional index in the shared namespace.
+        index: usize,
+    },
+    /// A symbol application.
+    App {
+        /// Canonical signature ordinal.
+        ordinal: usize,
+        /// Applied arity.
+        arity: usize,
+    },
+}
+
+/// One encoded side of one residual disequality.
+///
+/// Names are never caller text: variables are positional (`v<i>`) and
+/// applications are content-addressed, exactly as the query encoder emits
+/// them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncodedConstraintSide {
+    root: ConstraintNode,
+    descendants: Vec<ConstraintNode>,
+    depth: usize,
+}
+
+impl EncodedConstraintSide {
+    /// Application nodes plus variable occurrences.
+    pub fn node_count(&self) -> usize {
+        self.descendants.len().saturating_add(1)
+    }
+
+    /// Structural depth: a variable or constant is depth 1.
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// The root followed by every descendant, in preorder.
+    fn nodes(&self) -> impl Iterator<Item = &ConstraintNode> {
+        core::iter::once(&self.root).chain(self.descendants.iter())
+    }
+}
+
+/// Every residual disequality encoded under ONE shared free-variable
+/// namespace, with the declared existentials interned first.
+///
+/// This is the property two independent query encodings cannot express: a
+/// variable occurring in two residuals is the same free constant of the
+/// obligation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EncodedConstraints {
+    pairs: Vec<(EncodedConstraintSide, EncodedConstraintSide)>,
+    disequalities: Vec<bool>,
+    variables: Vec<String>,
+    existentials: Vec<LogicVar>,
+}
+
+impl EncodedConstraints {
+    /// Number of residual constraints.
+    pub fn len(&self) -> usize {
+        self.pairs.len()
+    }
+
+    /// True when no residual constraint was supplied.
+    pub fn is_empty(&self) -> bool {
+        self.pairs.is_empty()
+    }
+
+    /// Nodes over all sides.
+    pub fn node_count(&self) -> usize {
+        self.pairs.iter().fold(0usize, |total, (left, right)| {
+            total
+                .saturating_add(left.node_count())
+                .saturating_add(right.node_count())
+        })
+    }
+
+    /// Deepest encoded side, or zero for an empty conjunction.
+    pub fn max_depth(&self) -> usize {
+        self.pairs.iter().fold(0usize, |deepest, (left, right)| {
+            deepest.max(left.depth()).max(right.depth())
+        })
+    }
+
+    /// Distinct variables interned, existentials first.
+    pub fn variable_count(&self) -> usize {
+        self.variables.len()
+    }
+
+    /// The admitted existential list, in declaration order.
+    pub fn existentials(&self) -> &[LogicVar] {
+        &self.existentials
+    }
+
+    /// The (left, right) sides, in residual order.
+    pub fn sides(&self) -> &[(EncodedConstraintSide, EncodedConstraintSide)] {
+        &self.pairs
+    }
+
+    /// Whether each pair is asserted as a disequality (`true`) or as an
+    /// equality (`false`).
+    ///
+    /// A core residual set contains only disequalities; the flag keeps the
+    /// encoder total over [`TermConstraint`] instead of silently reinterpreting
+    /// an equality as its negation.
+    fn disequalities(&self) -> &[bool] {
+        &self.disequalities
+    }
+}
+
+/// Validate and encode the normalized residual disequalities under one shared
+/// namespace. Charges nodes/variables BEFORE the work. Only
+/// `RelationError::{Smt, DuplicateExistential, UndeclaredExistential}` can be
+/// produced here.
+///
+/// Declared existential holes are interned first, so their spelling
+/// (`?<scope>.<index>`, exactly what `BackwardClause::freshen` writes into
+/// freshened terms) shares one free constant with any term variable spelled
+/// the same way. A declared hole that does not occur in the residual set is a
+/// typed rejection: a verdict about a formula that never mentions the hole
+/// says nothing about it.
+pub fn encode_constraints(
+    signature: &Signature,
+    residuals: &[TermConstraint],
+    existentials: &[LogicVar],
+    resources: &mut SmtResources,
+) -> Result<EncodedConstraints, RelationError> {
+    let mut variables: Vec<String> = Vec::new();
+    let mut occurred: Vec<bool> = Vec::new();
+    for (ordinal, existential) in existentials.iter().enumerate() {
+        if existentials[..ordinal]
+            .iter()
+            .any(|known| known == existential)
+        {
+            return Err(RelationError::DuplicateExistential { ordinal });
+        }
+        let spelling = existential.to_string();
+        if spelling.len() > Signature::MAX_IDENTIFIER_BYTES {
+            return Err(RelationError::Smt(SmtError::IdentifierTooLong {
+                node: ordinal,
+                value: spelling.len(),
+                limit: Signature::MAX_IDENTIFIER_BYTES,
+            }));
+        }
+        intern(&mut variables, &spelling, resources)?;
+        occurred.push(false);
+    }
+
+    let mut pairs = Vec::new();
+    let mut disequalities = Vec::new();
+    let mut offset = 0usize;
+    for residual in residuals {
+        let (left, right, is_disequality) = match residual {
+            TermConstraint::Equal(left, right) => (left, right, false),
+            TermConstraint::NotEqual(left, right) => (left, right, true),
+        };
+        let (encoded_left, left_nodes) = encode_side(
+            signature,
+            left,
+            &mut variables,
+            &mut occurred,
+            resources,
+            offset,
+        )?;
+        offset = offset.saturating_add(left_nodes);
+        let (encoded_right, right_nodes) = encode_side(
+            signature,
+            right,
+            &mut variables,
+            &mut occurred,
+            resources,
+            offset,
+        )?;
+        offset = offset.saturating_add(right_nodes);
+        pairs.push((encoded_left, encoded_right));
+        disequalities.push(is_disequality);
+    }
+
+    for (ordinal, seen) in occurred.iter().enumerate() {
+        if !seen {
+            return Err(RelationError::UndeclaredExistential { ordinal });
+        }
+    }
+
+    Ok(EncodedConstraints {
+        pairs,
+        disequalities,
+        variables,
+        existentials: existentials.to_vec(),
+    })
+}
+
+/// Reserve or look up one shared free constant, charging a new variable.
+fn intern(
+    variables: &mut Vec<String>,
+    spelling: &str,
+    resources: &mut SmtResources,
+) -> Result<usize, RelationError> {
+    if let Some(index) = variables
+        .iter()
+        .position(|known| known.as_str() == spelling)
+    {
+        return Ok(index);
+    }
+    resources.record_variable()?;
+    let index = variables.len();
+    variables.push(String::from(spelling));
+    Ok(index)
+}
+
+/// Metered, iterative, preorder encoding of one constraint side.
+///
+/// `offset` is the number of nodes already encoded in the obligation, so the
+/// reported node ordinals are positions in the whole constraint conjunction.
+/// The traversal uses an explicit worklist and pushes children in reverse, so
+/// pop order is preorder and depth never depends on the call stack.
+fn encode_side(
+    signature: &Signature,
+    term: &Term,
+    variables: &mut Vec<String>,
+    occurred: &mut [bool],
+    resources: &mut SmtResources,
+    offset: usize,
+) -> Result<(EncodedConstraintSide, usize), RelationError> {
+    let mut descendants: Vec<ConstraintNode> = Vec::new();
+    let mut worklist: Vec<(&Term, usize)> = Vec::new();
+    let mut max_depth = 1usize;
+
+    // The root is charged and inspected first, before any pending child is
+    // named or queued.
+    resources.record_term_node()?;
+    let (root, children) = inspect(signature, term, variables, occurred, resources, offset)?;
+    resources.ensure_term_nodes(children.map_or(0, <[Term]>::len))?;
+    schedule(&mut worklist, children, 2);
+
+    while let Some((current, depth)) = worklist.pop() {
+        // Charge one node BEFORE inspecting it.
+        resources.record_term_node()?;
+        if depth > MAX_TERM_DEPTH {
+            return Err(RelationError::Smt(SmtError::LimitExceeded {
+                resource: "smt term depth",
+                limit: MAX_TERM_DEPTH,
+            }));
+        }
+        max_depth = max_depth.max(depth);
+        let node_index = offset.saturating_add(descendants.len()).saturating_add(1);
+        let (node, children) =
+            inspect(signature, current, variables, occurred, resources, node_index)?;
+        resources.ensure_term_nodes(
+            worklist
+                .len()
+                .saturating_add(children.map_or(0, <[Term]>::len)),
+        )?;
+        descendants.push(node);
+        schedule(&mut worklist, children, depth.saturating_add(1));
+    }
+
+    let nodes = descendants.len().saturating_add(1);
+    Ok((
+        EncodedConstraintSide {
+            root,
+            descendants,
+            depth: max_depth,
+        },
+        nodes,
+    ))
+}
+
+/// Push children so that pop order is preorder.
+fn schedule<'a>(worklist: &mut Vec<(&'a Term, usize)>, children: Option<&'a [Term]>, depth: usize) {
+    if let Some(children) = children {
+        for child in children.iter().rev() {
+            worklist.push((child, depth));
+        }
+    }
+}
+
+/// Validate one node without naming it or allocating encoded IR.
+fn inspect<'a>(
+    signature: &Signature,
+    term: &'a Term,
+    variables: &mut Vec<String>,
+    occurred: &mut [bool],
+    resources: &mut SmtResources,
+    node: usize,
+) -> Result<(ConstraintNode, Option<&'a [Term]>), RelationError> {
+    match term {
+        Term::Var(variable) => {
+            if variable.as_str().len() > Signature::MAX_IDENTIFIER_BYTES {
+                return Err(RelationError::Smt(SmtError::IdentifierTooLong {
+                    node,
+                    value: variable.as_str().len(),
+                    limit: Signature::MAX_IDENTIFIER_BYTES,
+                }));
+            }
+            let index = intern(variables, variable.as_str(), resources)?;
+            if let Some(flag) = occurred.get_mut(index) {
+                *flag = true;
+            }
+            Ok((ConstraintNode::Var { index }, None))
+        }
+        Term::Sym(symbol, args) => {
+            if symbol.as_str().len() > Signature::MAX_IDENTIFIER_BYTES {
+                return Err(RelationError::Smt(SmtError::IdentifierTooLong {
+                    node,
+                    value: symbol.as_str().len(),
+                    limit: Signature::MAX_IDENTIFIER_BYTES,
+                }));
+            }
+            let Some(declared) = signature.arity_of(symbol.as_str()) else {
+                return Err(RelationError::Smt(SmtError::UndeclaredSymbol {
+                    node,
+                    arity: args.len(),
+                }));
+            };
+            if declared != args.len() {
+                return Err(RelationError::Smt(SmtError::ArityMismatch {
+                    node,
+                    declared,
+                    found: args.len(),
+                }));
+            }
+            let Some(ordinal) = signature.ordinal_of(symbol.as_str(), declared) else {
+                // `arity_of` and `ordinal_of` agree on an admitted signature,
+                // so this arm is unreachable; it reports the same typed
+                // rejection instead of panicking.
+                return Err(RelationError::Smt(SmtError::UndeclaredSymbol {
+                    node,
+                    arity: args.len(),
+                }));
+            };
+            Ok((
+                ConstraintNode::App {
+                    ordinal,
+                    arity: args.len(),
+                },
+                Some(args.as_slice()),
+            ))
+        }
+    }
 }
 
 // ---- constraint certificate --------------------------------------------

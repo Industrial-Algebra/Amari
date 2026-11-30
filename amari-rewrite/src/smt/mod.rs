@@ -85,9 +85,10 @@ pub use certificate::{
 };
 pub use config::{SmtConfig, SmtResources, SolverProfile};
 pub use relation::{
-    classify_constraint_outcome, relation_hash, ConstraintCertificate, ConstraintClass,
-    ConstraintEvidence, ConstraintObservation, ConstraintVerdict, RelationError,
-    RoundTripCertificate, RoundTripEvidence, RoundTripObservation, SatisfiabilitySummary,
+    classify_constraint_outcome, encode_constraints, relation_hash, ConstraintCertificate,
+    ConstraintClass, ConstraintEvidence, ConstraintObservation, ConstraintVerdict,
+    EncodedConstraintSide, EncodedConstraints, RelationError, RoundTripCertificate,
+    RoundTripEvidence, RoundTripObservation, SatisfiabilitySummary,
 };
 pub use signature::Signature;
 #[cfg(test)]
