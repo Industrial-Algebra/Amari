@@ -188,6 +188,49 @@ pub(crate) fn encode_term_metered(
     Ok(())
 }
 
+/// Encode with a fixed base namespace (declared holes) and a fresh local
+/// namespace for non-hole variables. The base map is borrowed: callers can
+/// reuse it across every constraint without rebuilding the hole index.
+#[cfg(feature = "smt")]
+pub(crate) fn encode_term_with_base(
+    term: &Term,
+    base: &BTreeMap<String, usize>,
+    variables: &mut Vec<String>,
+    indices: &mut BTreeMap<String, usize>,
+    out: &mut Vec<u8>,
+) {
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        match node {
+            Term::Var(variable) => {
+                let name = variable.to_string();
+                let index = if let Some(index) = base.get(&name) {
+                    *index
+                } else if let Some(index) = indices.get(&name) {
+                    *index
+                } else {
+                    let index = base.len().saturating_add(variables.len());
+                    variables.push(name.clone());
+                    indices.insert(name, index);
+                    index
+                };
+                out.push(0x00);
+                push_u32(out, index as u32);
+            }
+            Term::Sym(symbol, args) => {
+                out.push(0x01);
+                let name = symbol.to_string();
+                push_u32(out, args.len() as u32);
+                push_u32(out, name.len() as u32);
+                out.extend_from_slice(name.as_bytes());
+                for arg in args.iter().rev() {
+                    stack.push(arg);
+                }
+            }
+        }
+    }
+}
+
 fn push_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }

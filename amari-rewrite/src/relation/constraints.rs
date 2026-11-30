@@ -199,14 +199,15 @@ impl ConstraintSet {
             }
             residuals.push(TermConstraint::NotEqual(left, right).canonical_side_order());
         }
-        residuals.sort_by_key(TermConstraint::canonical_digest);
+        // Admit canonicalization before serializing any sort key.
         resources.record_operations(residuals.len())?;
+        residuals.sort_by_key(TermConstraint::canonical_digest);
         let mut seen = BTreeSet::new();
         let mut deduped = Vec::new();
-        for residual in residuals {
+        for residual in &residuals {
             resources.record_operations(1)?;
-            if seen.insert(residual.clone()) {
-                deduped.push(residual);
+            if seen.insert(residual) {
+                deduped.push(residual.clone());
             }
         }
         let residuals = deduped;

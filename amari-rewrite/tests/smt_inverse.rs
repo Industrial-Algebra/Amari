@@ -30,7 +30,35 @@ use amari_rewrite::smt::{
 };
 use amari_rewrite::trs::{Rule, Substitution, Term, TermSystem};
 use amari_rewrite::RewriteError;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::Once;
+
+thread_local! {
+    static THREAD_ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+struct Counting;
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        THREAD_ALLOCATIONS.with(|count| count.set(count.get() + 1));
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn measure_allocations<T>(body: impl FnOnce() -> T) -> (usize, T) {
+    THREAD_ALLOCATIONS.with(|count| count.set(0));
+    let value = body();
+    (THREAD_ALLOCATIONS.with(Cell::get), value)
+}
 
 // ---- shared fixtures ----------------------------------------------------
 
@@ -58,7 +86,7 @@ fn canonical_hash_for_test(
     residuals: &[TermConstraint],
     existentials: &[LogicVar],
 ) -> Sha256Digest {
-    amari_rewrite::smt::relation_hash(residuals, existentials)
+    amari_rewrite::smt::relation_hash(residuals, existentials).expect("canonical relation")
 }
 
 fn set(constraints: Vec<TermConstraint>) -> ConstraintSet {
@@ -1742,7 +1770,7 @@ fn multi_constraint_alpha_renaming_is_order_independent() {
 }
 
 #[test]
-fn large_tied_set_is_order_independent() {
+fn excessive_tied_canonicalization_is_a_typed_error() {
     let residuals: Vec<TermConstraint> = (0..6)
         .map(|index| TermConstraint::NotEqual(var(&format!("X{index}")), sym("a", &[])))
         .chain(core::iter::once(TermConstraint::NotEqual(
@@ -1752,9 +1780,90 @@ fn large_tied_set_is_order_independent() {
         .collect();
     let mut reversed = residuals.clone();
     reversed.reverse();
-    assert_eq!(
-        relation_hash(&residuals, &[]),
-        relation_hash(&reversed, &[])
+    let forward = relation_hash(&residuals, &[]);
+    let backward = relation_hash(&reversed, &[]);
+    assert_eq!(forward, backward);
+    assert!(matches!(
+        forward,
+        Err(RelationError::CanonicalizationLimit { limit: 720, .. })
+    ));
+}
+
+#[test]
+fn relation_identity_distinguishes_variable_incidence() {
+    let hole_name = hole(0, 0).to_string();
+    let first = Vec::from([
+        TermConstraint::NotEqual(var("X"), sym("f", &[var("Y")])),
+        TermConstraint::NotEqual(var(&hole_name), var("X")),
+    ]);
+    let second = Vec::from([
+        TermConstraint::NotEqual(var("Y"), sym("f", &[var("X")])),
+        TermConstraint::NotEqual(var(&hole_name), var("X")),
+    ]);
+    assert_ne!(
+        canonical_hash_for_test(&first, &[hole(0, 0)]),
+        canonical_hash_for_test(&second, &[hole(0, 0)])
+    );
+}
+
+#[test]
+fn declared_hole_indexing_does_not_rebuild_per_constraint() {
+    let holes: Vec<LogicVar> = (0..512).map(|index| hole(0, index)).collect();
+    let residuals: Vec<TermConstraint> = holes
+        .iter()
+        .map(|existential| TermConstraint::NotEqual(var(&existential.to_string()), sym("a", &[])))
+        .collect();
+    let (allocations, _) = measure_allocations(|| canonical_hash_for_test(&residuals, &holes));
+    assert!(
+        allocations < 10_000,
+        "hole indices must be seeded once, not rebuilt per constraint: {allocations}"
+    );
+}
+
+#[test]
+fn core_canonicalization_is_rejected_before_digest_allocation() {
+    let deep = (0..32).fold(sym("a", &[]), |term, _| sym("f", &[term]));
+    let constraints = set(Vec::from([
+        TermConstraint::NotEqual(var("X"), deep.clone()),
+        TermConstraint::NotEqual(var("Y"), deep),
+    ]));
+    let limits = RelationLimits::new(4_096, 64, 16, 68).expect("68 operations");
+    let (allocations, outcome) = measure_allocations(|| constraints.normalize(&limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        allocations < 400,
+        "canonical digest allocation must follow budget admission (RED 478): {allocations}"
+    );
+}
+
+#[test]
+fn replay_rule_metadata_is_not_built_after_budget_exhaustion() {
+    let name = "F".repeat(256);
+    let lhs = (0..32).fold(sym("a", &[]), |term, _| sym(&name, &[term]));
+    let rule = checked_rule(lhs, sym("a", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        rule.lhs(),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let validator = validator(&[(&name, 1), ("a", 0)], vec![rule], SmtConfig::default());
+    let limits = RelationLimits::new(1, 64, 16, 1).expect("one operation");
+    let (allocations, outcome) =
+        measure_allocations(|| validator.check_round_trip(&step.residual, &step.target, &limits));
+    assert!(outcome.is_err());
+    assert!(
+        allocations < 100,
+        "rule metadata must be metered before serialization: {allocations}"
     );
 }
 
