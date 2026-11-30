@@ -20,11 +20,15 @@ rayon = { version = "1.10", optional = true }
 rand = "0.10"
 rand_chacha = "0.10"
 
+[target.wasm32-unknown-unknown.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
 [dev-dependencies]
 serde_json.workspace = true
 approx = { workspace = true }
 
 [features]
+# std is required even without default features; keep the marker for clients.
 default = ["std"]
 std = []
 serialize = ["serde"]

@@ -158,8 +158,8 @@
 //!
 //! | Feature | Description |
 //! |---------|-------------|
-//! | `std` | Standard library support (default) |
-//! | `parallel` | Parallel operations via rayon |
+//! | `std` | Compatibility marker (default). Rust std is required even with defaults disabled. |
+//! | `parallel` | Native parallel operations via Rayon. JS-hosted wasm32 supports serial execution. |
 //! | `serialize` | Serde serialization support |
 //!
 //! # Integration
@@ -229,7 +229,6 @@
 //! println!("Cat is-a: similarity to animal = {}", result.raw_value.similarity(&animal));
 //! ```
 
-#![cfg_attr(not(feature = "std"), no_std)]
 // Allow index loops for clarity in algebra implementations
 #![allow(clippy::needless_range_loop)]
 #![allow(clippy::manual_range_contains)]

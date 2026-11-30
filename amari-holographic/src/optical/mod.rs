@@ -56,7 +56,7 @@ mod codebook;
 mod hologram;
 mod lee_encoder;
 mod rotor_field;
-mod tropical;
+mod selector;
 
 #[cfg(test)]
 mod tests;
@@ -66,7 +66,7 @@ pub use codebook::{CodebookConfig, OpticalCodebook, SymbolId};
 pub use hologram::BinaryHologram;
 pub use lee_encoder::{GeometricLeeEncoder, LeeEncoderConfig};
 pub use rotor_field::OpticalRotorField;
-pub use tropical::TropicalOpticalAlgebra;
+pub use selector::{PhaseMatch, PhaseSelector};
 
 /// Admission, geometry and arithmetic failures in optical operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +91,12 @@ pub enum OpticalError {
     InvalidCarrier,
     InvalidInteger,
     InvalidBit,
+    InvalidBeta,
+    SeedProtocolRequired,
+    UnsupportedSeedVersion,
+    DuplicateSymbol,
+    /// JS list operand is not an array of live optical fields.
+    InvalidFieldList,
 }
 
 impl core::fmt::Display for OpticalError {

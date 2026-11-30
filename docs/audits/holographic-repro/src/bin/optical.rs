@@ -1,9 +1,12 @@
-//! Archived optical audit reproducer, migrated to the H4 checked surface.
+//! Archived optical audit reproducer, migrated to the H4/H5 checked surfaces.
 //!
 //! This binary replays the O1/O2/O3/O4/O7/O8/O9 probes from the
-//! 2026-11-18 holographic audit against the H4 implementation. Historical
-//! `optical.out` is retained as the pre-migration evidence; this source is
-//! not that evidence and its output is written outside the repository.
+//! 2026-11-18 holographic audit against the H4 implementation, and the
+//! O5/O6/O10 selector and seed probes against the H5 phase selectors and
+//! the versioned v1 seed protocol. Historical `optical.out` is retained as
+//! the pre-migration evidence (NaN soft selector, query-insensitive
+//! attractor step, native-Hash seed); this source is not that evidence and
+//! its output is written outside the repository.
 use amari_holographic::optical::*;
 use std::f64::consts::TAU;
 use OpticalRotorField as F;
@@ -102,32 +105,30 @@ fn main() {
         "RAW invalid rotor rejected={}",
         raw.expect_err("raw nonunit rotor is invalid")
     );
-    let t = TropicalOpticalAlgebra::new((1, 1)).expect("checked 1x1 tropical");
+    let s = PhaseSelector::new((1, 1)).expect("checked 1x1 selector");
     let (a, b, c) = (f(1., 1.), f(2., 1.), f(-2., 1.));
     println!(
         "LAWS tie_ab={} tie_ba={} lhs={} rhs={}",
-        ph(&t.tropical_add(&a, &f(-1., 1.)).expect("checked shape")),
-        ph(&t.tropical_add(&f(-1., 1.), &a).expect("checked shape")),
-        ph(&t
-            .tropical_mul(&c, &t.tropical_add(&a, &b).expect("checked shape"))
-            .expect("checked shape")),
-        ph(&t
-            .tropical_add(
-                &t.tropical_mul(&c, &a).expect("checked shape"),
-                &t.tropical_mul(&c, &b).expect("checked shape"),
-            )
+        ph(&s.min_abs_phase(&[a.clone(), f(-1., 1.)]).expect("checked shape")),
+        ph(&s.min_abs_phase(&[f(-1., 1.), a.clone()]).expect("checked shape")),
+        ph(&alg
+            .bind(&c, &s.min_abs_phase(&[a.clone(), b.clone()]).expect("checked shape"))
+            .expect("checked bind")),
+        ph(&s
+            .min_abs_phase(&[
+                alg.bind(&c, &a).expect("checked bind"),
+                alg.bind(&c, &b).expect("checked bind"),
+            ])
             .expect("checked shape"))
     );
     println!(
         "SOFT {:?}",
-        t.soft_tropical_add(&a, &b, 200.)
+        s.soft_min_pair(&a, &b, 200.)
             .map(|field| field.rotor_at(0, 0).expect("checked 1x1 index"))
     );
     println!(
         "ATTR exact 2 -> {:?}",
-        t.attractor_step(&b, &[a.clone(), b.clone()])
-            .expect("checked attractors")
-            .map(|field| ph(&field))
+        s.nearest_codeword(&b, &[a.clone(), b.clone()])
     );
     let grid =
         F::new(vec![0., 1., 2., 3.], vec![0., 1., 2., 3.], (2, 2)).expect("checked 2x2 field");
@@ -143,7 +144,7 @@ fn main() {
     println!(
         "SHAPE zero_axis={:?} empty_dist={:?} reverse_ham={:?}",
         F::identity((0, 1)).err(),
-        t.normalized_phase_distance(&F::identity((1, 1)).expect("checked 1x1 field"), &grid,)
+        s.mean_phase_distance(&F::identity((1, 1)).expect("checked 1x1 field"), &grid)
             .err(),
         BinaryHologram::ones((2, 2))
             .expect("checked mask")
@@ -164,9 +165,9 @@ fn main() {
     let mut cb = OpticalCodebook::new(CodebookConfig::new((2, 2), seed).expect("checked config"))
         .expect("checked codebook");
     let id = SymbolId::new("X");
-    cb.register(id.clone());
+    cb.register(id.clone()).expect("v1 derivation");
     println!(
-        "SEED native={:x} LE={:x} BE={:x}",
+        "SEED v1={:x} LE={:x} BE={:x}",
         cb.get_seed(&id).expect("registered seed"),
         fnv(seed.to_le_bytes()),
         fnv(seed.to_be_bytes())
