@@ -68,6 +68,7 @@
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use z3::ast::{Ast, Dynamic};
 use z3::{FuncDecl, SatResult, Solver, Sort, Tactic};
@@ -273,19 +274,21 @@ pub enum ConstraintVerdict {
 /// is [`Z3RelationValidator::check_constraints`], which meters the set
 /// before this digest is computed.
 ///
-/// The residual vector is expected in the canonical order core produces
-/// (normalization sorts by canonical digest and deduplicates). This function
-/// does not sort, deduplicate, or normalize: doing so would make an unbounded
-/// pure helper perform unbounded work. The identity therefore binds the
-/// canonical set plus the declared holes and nothing about insertion order or
-/// caller variable spelling.
+/// The residual vector is expected in canonical form. Per-constraint digests
+/// are computed with declared holes seeded first, then sorted and deduplicated
+/// by digest, so insertion order and alpha-renaming cannot change the set's
+/// identity while hole occurrence remains significant.
 pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) -> Sha256Digest {
-    let mut canonical = ConstraintSet::new();
-    for residual in residuals {
-        canonical.insert(residual.clone());
-    }
+    let mut digests: Vec<Sha256Digest> = residuals
+        .iter()
+        .map(|residual| constraint_digest_with_holes(residual, existentials))
+        .collect::<Vec<Sha256Digest>>();
+    digests.sort();
     let mut payload = Vec::new();
-    payload.extend_from_slice(canonical.canonical_digest().as_bytes());
+    payload.extend_from_slice(&(digests.len() as u32).to_le_bytes());
+    for digest in digests {
+        payload.extend_from_slice(digest.as_bytes());
+    }
     let count = u32::try_from(existentials.len()).unwrap_or(u32::MAX);
     payload.extend_from_slice(&count.to_le_bytes());
     for existential in existentials {
@@ -293,6 +296,56 @@ pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) ->
         payload.extend_from_slice(&existential.index().to_le_bytes());
     }
     Sha256Digest::framed(RELATION_FRAME, &payload)
+}
+
+fn canonical_residuals(residuals: &[TermConstraint]) -> Vec<TermConstraint> {
+    let mut digested: Vec<(Sha256Digest, TermConstraint)> = residuals
+        .iter()
+        .map(|residual| {
+            (
+                constraint_digest_with_holes(residual, &[]),
+                residual.clone(),
+            )
+        })
+        .collect();
+    digested.sort_by_key(|left| left.0);
+    let mut seen: Vec<TermConstraint> = Vec::new();
+    digested
+        .into_iter()
+        .filter_map(|(_, residual)| {
+            if seen.contains(&residual) {
+                None
+            } else {
+                seen.push(residual.clone());
+                Some(residual)
+            }
+        })
+        .collect()
+}
+
+/// Digest one residual with declared holes seeded before every other variable.
+fn constraint_digest_with_holes(
+    residual: &TermConstraint,
+    existentials: &[LogicVar],
+) -> Sha256Digest {
+    let mut variables: Vec<String> = existentials
+        .iter()
+        .map(|existential| existential.to_string())
+        .collect();
+    let mut encoding = Vec::new();
+    match residual {
+        TermConstraint::Equal(left, right) => {
+            encoding.push(0x10);
+            crate::relation::digest::encode_term(left, &mut variables, &mut encoding);
+            crate::relation::digest::encode_term(right, &mut variables, &mut encoding);
+        }
+        TermConstraint::NotEqual(left, right) => {
+            encoding.push(0x11);
+            crate::relation::digest::encode_term(left, &mut variables, &mut encoding);
+            crate::relation::digest::encode_term(right, &mut variables, &mut encoding);
+        }
+    }
+    Sha256Digest::framed("amari.relation.constraint/v1", &encoding)
 }
 
 // ---- encoding IR (shared namespace) ------------------------------------
@@ -327,6 +380,21 @@ pub struct EncodedConstraintSide {
 }
 
 impl EncodedConstraintSide {
+    /// Variable identities, one entry per preorder occurrence.
+    pub fn variable_indices(&self) -> Vec<usize> {
+        self.nodes()
+            .filter_map(|node| match node {
+                ConstraintNode::Var { index } => Some(*index),
+                ConstraintNode::App { .. } => None,
+            })
+            .collect()
+    }
+
+    /// The root followed by every descendant, in preorder.
+    fn nodes(&self) -> impl Iterator<Item = &ConstraintNode> {
+        core::iter::once(&self.root).chain(self.descendants.iter())
+    }
+
     /// Application nodes plus variable occurrences.
     pub fn node_count(&self) -> usize {
         self.descendants.len().saturating_add(1)
@@ -344,13 +412,34 @@ impl EncodedConstraintSide {
 /// This is the property two independent query encodings cannot express: a
 /// variable occurring in two residuals is the same free constant of the
 /// obligation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct EncodedConstraints {
     pairs: Vec<(EncodedConstraintSide, EncodedConstraintSide)>,
     disequalities: Vec<bool>,
     variables: Vec<String>,
     existentials: Vec<LogicVar>,
 }
+
+impl fmt::Debug for EncodedConstraints {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EncodedConstraints")
+            .field("pairs", &self.pairs)
+            .field("disequalities", &self.disequalities)
+            .field("existentials", &self.existentials)
+            .finish()
+    }
+}
+
+impl PartialEq for EncodedConstraints {
+    fn eq(&self, other: &Self) -> bool {
+        self.pairs == other.pairs
+            && self.disequalities == other.disequalities
+            && self.existentials == other.existentials
+    }
+}
+
+impl Eq for EncodedConstraints {}
 
 impl EncodedConstraints {
     /// Number of residual constraints.
@@ -392,6 +481,11 @@ impl EncodedConstraints {
     /// The (left, right) sides, in residual order.
     pub fn sides(&self) -> &[(EncodedConstraintSide, EncodedConstraintSide)] {
         &self.pairs
+    }
+
+    /// Whether a pair is a disequality (`true`) or equality (`false`).
+    pub fn polarity(&self, index: usize) -> Option<bool> {
+        self.disequalities.get(index).copied()
     }
 
     /// Whether each pair is asserted as a disequality (`true`) or as an
@@ -1024,6 +1118,10 @@ impl RoundTripCertificate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Z3RelationValidator {
     solver: Z3RewriteSolver,
+    signature_hash: Sha256Digest,
+    system_hash: Sha256Digest,
+    config_hash: Sha256Digest,
+    profile_hash: Sha256Digest,
 }
 
 impl Z3RelationValidator {
@@ -1034,7 +1132,18 @@ impl Z3RelationValidator {
         system: TermSystem,
         config: SmtConfig,
     ) -> Result<Self, SmtError> {
-        Z3RewriteSolver::new(signature, system, config).map(|solver| Self { solver })
+        let signature_hash = signature.digest();
+        let system_hash = system_hash(&signature, &system);
+        let config_hash = config.digest();
+        let profile_hash = SolverProfile::digest(config.timeout_ms());
+        let solver = Z3RewriteSolver::new(signature, system, config)?;
+        Ok(Self {
+            solver,
+            signature_hash,
+            system_hash,
+            config_hash,
+            profile_hash,
+        })
     }
 
     /// The composed, admitted rewrite solver.
@@ -1086,6 +1195,14 @@ impl Z3RelationValidator {
     ) -> Result<ConstraintCertificate, RelationError> {
         let config = self.solver.config();
 
+        // Cheap count admission precedes every borrowed walk.
+        if existentials.len() > config.max_variables() {
+            return Err(RelationError::Smt(SmtError::LimitExceeded {
+                resource: "smt variables",
+                limit: config.max_variables(),
+            }));
+        }
+
         // 1. Borrowed term admission: no allocation, no hash, no support.
         let mut admission = RelationResources::new(limits);
         admission.record_constraints(constraints.len())?;
@@ -1106,12 +1223,6 @@ impl Z3RelationValidator {
         admission.record_operations(total_nodes.saturating_add(constraints.len()))?;
 
         // 2. Existential admission.
-        if existentials.len() > config.max_variables() {
-            return Err(RelationError::Smt(SmtError::LimitExceeded {
-                resource: "smt variables",
-                limit: config.max_variables(),
-            }));
-        }
         for (ordinal, existential) in existentials.iter().enumerate() {
             let spelling = existential.to_string();
             if spelling.len() > Signature::MAX_IDENTIFIER_BYTES {
@@ -1153,15 +1264,14 @@ impl Z3RelationValidator {
     /// slot is the zero sentinel: core normalization decided the set before
     /// any constrained relation existed.
     fn core_certificate(&self, verdict: ConstraintVerdict) -> ConstraintCertificate {
-        let config = self.solver.config();
         ConstraintCertificate::issue(
             verdict,
             None,
             ConstraintBindings {
-                signature: self.solver.signature().digest(),
-                system: system_hash(self.solver.signature(), self.solver.system()),
-                config: config.digest(),
-                profile: SolverProfile::digest(config.timeout_ms()),
+                signature: self.signature_hash,
+                system: self.system_hash,
+                config: self.config_hash,
+                profile: self.profile_hash,
                 // No obligation existed, so no constrained relation was
                 // decided: the relation slot is the zero sentinel.
                 relation: Sha256Digest::from_bytes([0u8; 32]),
@@ -1208,13 +1318,7 @@ impl Z3RelationValidator {
     ) -> Result<RoundTripCertificate, RelationError> {
         let config = self.solver.config();
 
-        // 1. Borrowed target admission.
-        let mut admission = RelationResources::new(limits);
-        let (nodes, depth) = shape(target, &mut admission)?;
-        admission.record_term(nodes, depth)?;
-
-        // 2. Residual structural admission: cheap integers first, then the
-        //    binding terms, then the schema (before any rule identity hash).
+        // Cheap residual structure precedes borrowed target admission.
         let position_depth = residual.position.as_slice().len();
         if position_depth > RelationLimits::MAX_TERM_DEPTH {
             return Err(RelationError::PositionTooDeep {
@@ -1229,6 +1333,14 @@ impl Z3RelationValidator {
                 limit: config.max_variables(),
             });
         }
+
+        // 1. Borrowed target admission.
+        let mut admission = RelationResources::new(limits);
+        let (nodes, depth) = shape(target, &mut admission)?;
+        admission.record_term(nodes, depth)?;
+
+        // 2. Residual structural admission: cheap integers first, then the
+        //    binding terms, then the schema (before any rule identity hash).
         for (_, bound) in &residual.erased_bindings {
             let (nodes, depth) = shape(bound, &mut admission)?;
             admission.record_term(nodes, depth)?;
@@ -1261,10 +1373,10 @@ impl Z3RelationValidator {
 
         // 5. Identity digests; the residual identity is core's own digest.
         let bindings = RoundTripBindings {
-            signature: self.solver.signature().digest(),
-            system: system_hash(self.solver.signature(), self.solver.system()),
-            config: config.digest(),
-            profile: SolverProfile::digest(config.timeout_ms()),
+            signature: self.signature_hash,
+            system: self.system_hash,
+            config: self.config_hash,
+            profile: self.profile_hash,
             residual: residual.digest(),
         };
 
@@ -1328,6 +1440,7 @@ impl Z3RelationValidator {
         residuals: &[TermConstraint],
         existentials: &[LogicVar],
     ) -> Result<ConstraintCertificate, RelationError> {
+        let residuals = canonical_residuals(residuals);
         let config = self.solver.config();
         let rules = self.solver.system().rules().len();
         let assertions = rules.saturating_add(residuals.len());
@@ -1341,17 +1454,17 @@ impl Z3RelationValidator {
         let mut resources = SmtResources::new(config);
         let encoded = encode_constraints(
             self.solver.signature(),
-            residuals,
+            &residuals,
             existentials,
             &mut resources,
         )?;
 
         let bindings = ConstraintBindings {
-            signature: self.solver.signature().digest(),
-            system: system_hash(self.solver.signature(), self.solver.system()),
-            config: config.digest(),
-            profile: SolverProfile::digest(config.timeout_ms()),
-            relation: relation_hash(residuals, existentials),
+            signature: self.signature_hash,
+            system: self.system_hash,
+            config: self.config_hash,
+            profile: self.profile_hash,
+            relation: relation_hash(&residuals, existentials),
         };
 
         enforce_process_global_boundary()?;
@@ -1390,11 +1503,17 @@ impl Z3RelationValidator {
                 pairs.push((left_value, right_value));
             }
 
+            let free_values: Vec<Dynamic> = (0..encoded.variable_count())
+                .map(|index| term_constant(index, &sort))
+                .collect();
             // Exhaustive: no wildcard arm.
             let evidence = match solver.check() {
-                SatResult::Sat => {
-                    ConstraintEvidence::Satisfiable(summarize_witness(&solver, &encoded, &pairs)?)
-                }
+                SatResult::Sat => ConstraintEvidence::Satisfiable(summarize_witness(
+                    &solver,
+                    &encoded,
+                    &pairs,
+                    &free_values,
+                )?),
                 SatResult::Unsat => ConstraintEvidence::Refuted,
                 SatResult::Unknown => ConstraintEvidence::Unknown(classify_unknown_reason(
                     solver.get_reason_unknown().as_deref(),
@@ -1432,16 +1551,47 @@ fn mismatch(message: &str) -> RelationError {
 /// Charges one operation per visited node and enforces the per-term node and
 /// depth ceilings as it goes, so an oversized term is abandoned at the
 /// ceiling instead of being walked (or queued) to the end first.
-fn shape(term: &Term, resources: &mut RelationResources) -> Result<(usize, usize), RewriteError> {
+fn shape(term: &Term, resources: &mut RelationResources) -> Result<(usize, usize), RelationError> {
     let mut nodes = 0usize;
     let mut max_depth = 1usize;
     let mut worklist: Vec<(&Term, usize)> = Vec::from([(term, 1)]);
     while let Some((current, depth)) = worklist.pop() {
-        resources.record_operations(1)?;
+        let name = match current {
+            Term::Var(name) => name.as_str(),
+            Term::Sym(name, _) => name.as_str(),
+        };
+        if name.len() > Signature::MAX_IDENTIFIER_BYTES {
+            return Err(RelationError::Smt(SmtError::IdentifierTooLong {
+                node: nodes,
+                value: name.len(),
+                limit: Signature::MAX_IDENTIFIER_BYTES,
+            }));
+        }
+        resources
+            .record_operations(1)
+            .map_err(RelationError::Core)?;
         nodes = nodes.saturating_add(1);
         max_depth = max_depth.max(depth);
-        resources.record_term(nodes, max_depth)?;
+        resources
+            .record_term(nodes, max_depth)
+            .map_err(RelationError::Core)?;
         if let Term::Sym(_, args) = current {
+            let pending = nodes
+                .saturating_add(worklist.len())
+                .saturating_add(args.len());
+            if pending > resources.max_term_nodes() {
+                return Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                    resource: "term nodes",
+                    limit: resources.max_term_nodes(),
+                }));
+            }
+            let queued = worklist.len().saturating_add(args.len());
+            if queued > resources.remaining_operations() {
+                return Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                    resource: "operations",
+                    limit: resources.max_operations(),
+                }));
+            }
             for argument in args.iter().rev() {
                 worklist.push((argument, depth.saturating_add(1)));
             }
@@ -1520,14 +1670,15 @@ fn apply(
 
 /// Reduce one admitted model to counts.
 ///
-/// Every residual is checked against the completing model first, then the
-/// free constants and both sides of every residual are classified by
-/// first-occurrence equality. The scan is O(n^2) model evaluations with `n`
-/// bounded by the validated ceilings. No Z3 text leaves this function.
+/// Every residual is checked against the completing model first, then only
+/// free-variable values are classified by first-occurrence equality. The scan
+/// is O(n^2) model evaluations with `n` bounded by the validated variable
+/// ceiling. No Z3 text leaves this function.
 fn summarize_witness(
     solver: &Solver,
     encoded: &EncodedConstraints,
     pairs: &[(Dynamic, Dynamic)],
+    free_values: &[Dynamic],
 ) -> Result<SatisfiabilitySummary, SmtError> {
     let unavailable = SmtError::Backend {
         kind: BackendFailureKind::ModelUnavailable,
@@ -1549,24 +1700,22 @@ fn summarize_witness(
         }
     }
     let mut representatives: Vec<Dynamic> = Vec::new();
-    for (left, right) in pairs {
-        for side in [left, right] {
-            let Some(value) = model.eval(side, true) else {
-                return Err(unavailable);
-            };
-            let mut seen = false;
-            for representative in &representatives {
-                let comparison = model
-                    .eval(&representative.eq(value.clone()), true)
-                    .and_then(|equality| equality.as_bool());
-                if matches!(comparison, Some(true)) {
-                    seen = true;
-                    break;
-                }
+    for value in free_values {
+        let Some(value) = model.eval(value, true) else {
+            return Err(unavailable);
+        };
+        let mut seen = false;
+        for representative in &representatives {
+            let comparison = model
+                .eval(&representative.eq(value.clone()), true)
+                .and_then(|equality| equality.as_bool());
+            if matches!(comparison, Some(true)) {
+                seen = true;
+                break;
             }
-            if !seen {
-                representatives.push(value);
-            }
+        }
+        if !seen {
+            representatives.push(value);
         }
     }
     Ok(SatisfiabilitySummary::new(
@@ -1607,6 +1756,7 @@ mod tests {
                 .expect("valid validator");
 
         // A core-contradictory set is decided WITHOUT consulting globals …
+        z3::set_global_param("sat.euf", "true");
         let core = validator
             .check_constraints_locked(
                 &set(Vec::from([
@@ -1622,7 +1772,6 @@ mod tests {
 
         // … while a live obligation with a drifted profile is a typed
         // rejection, and the drift is restored before anything is asserted.
-        z3::set_global_param("sat.euf", "true");
         let drifted = validator.check_constraints_locked(
             &set(Vec::from([TermConstraint::NotEqual(
                 Term::var("X"),

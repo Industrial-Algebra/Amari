@@ -6,6 +6,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::error::{RewriteError, RewriteResult};
+use crate::inverse::{
+    apply_matcher_checked, measure_borrowed, measure_matcher, shape_after_replacement,
+};
 use crate::relation::digest::encode_term;
 use crate::relation::{
     BackwardClause, LogicVar, RelationLimits, RelationResources, RuleId, Sha256Digest,
@@ -79,7 +82,9 @@ impl RewriteResidual {
         let mut resources = RelationResources::new(limits);
         resources.record_operations(1)?;
 
-        // Target authority.
+        // Target authority: admit the borrowed target before hashing it.
+        let target_shape = measure_borrowed(target, &mut resources)?;
+        resources.record_term(target_shape.nodes, target_shape.depth)?;
         let target_hash = Sha256Digest::canonical_term("amari.relation.term/v1", target);
         if target_hash != self.target_hash {
             return Err(mismatch("target hash does not match"));
@@ -107,12 +112,14 @@ impl RewriteResidual {
             if *key != LogicVar::new(0, index as u32) {
                 return Err(mismatch("binding schema key mismatch"));
             }
-            resources.record_term(term_nodes(bound), term_depth(bound))?;
+            let shape = measure_borrowed(bound, &mut resources)?;
+            resources.record_term(shape.nodes, shape.depth)?;
         }
 
         // Recover RHS variables by matching the target subterm.
         let recovered = match_pattern(rule.rhs(), subterm)
             .ok_or_else(|| mismatch("rule RHS does not match target subterm"))?;
+        let subterm_shape = measure_borrowed(subterm, &mut resources)?;
 
         // Reconstruct privately: recovered RHS bindings ∪ erased.
         let mut full = Substitution::new();
@@ -122,7 +129,17 @@ impl RewriteResidual {
         for ((_, bound), name) in self.erased_bindings.iter().zip(erased.iter()) {
             full.insert(Variable::new(name.clone()), bound.clone());
         }
-        let source_subterm = full.apply_matcher(rule.lhs());
+        let replacement_shape = measure_matcher(&full, rule.lhs(), &mut resources)?;
+        let source_shape = shape_after_replacement(
+            target,
+            self.position.as_slice(),
+            target_shape,
+            subterm_shape,
+            replacement_shape,
+            &mut resources,
+        )?;
+        resources.record_term(source_shape.nodes, source_shape.depth)?;
+        let source_subterm = apply_matcher_checked(&full, rule.lhs(), &mut resources)?;
         let reconstructed = target
             .replace_at(&self.position, source_subterm)
             .map_err(|_| mismatch("position replacement failed"))?;
@@ -133,19 +150,5 @@ impl RewriteResidual {
             return Err(mismatch("reconstructed source hash mismatch"));
         }
         Ok(reconstructed)
-    }
-}
-
-fn term_nodes(term: &Term) -> usize {
-    match term {
-        Term::Var(_) => 1,
-        Term::Sym(_, args) => 1 + args.iter().map(term_nodes).sum::<usize>(),
-    }
-}
-
-fn term_depth(term: &Term) -> usize {
-    match term {
-        Term::Var(_) => 1,
-        Term::Sym(_, args) => 1 + args.iter().map(term_depth).max().unwrap_or(0),
     }
 }

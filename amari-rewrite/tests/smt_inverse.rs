@@ -530,7 +530,7 @@ fn satisfiable_residuals_admit_one_model() {
         );
     };
     assert_eq!(summary.free_variables(), 1);
-    assert_eq!(summary.distinct_classes(), 2);
+    assert_eq!(summary.distinct_classes(), 1);
     assert_eq!(summary.existentials(), 0);
     assert_eq!(
         certificate.evidence(),
@@ -969,7 +969,7 @@ fn arithmetic_spelled_symbols_stay_uninterpreted() {
         );
     };
     assert_eq!(summary.free_variables(), 1);
-    assert_eq!(summary.distinct_classes(), 2);
+    assert_eq!(summary.distinct_classes(), 1);
 }
 
 // ---- U4: the residual round-trip obligation ----------------------------
@@ -1336,6 +1336,287 @@ fn deep_system_rejection_is_stack_safe_through_the_relation_validator() {
         }
         other => panic!("expected a typed stack-safe rejection, got {other:?}"),
     }
+}
+
+// ---- review round 1: substitution, replay, identity, and evidence ----
+
+#[test]
+fn substitution_expansion_is_rejected_before_materialization() {
+    let validator = validator(&[("pair", 2), ("a", 0)], Vec::new(), SmtConfig::default());
+    let mut constraints = Vec::new();
+    for index in 0..30 {
+        constraints.push(TermConstraint::Equal(
+            var(&format!("X{index}")),
+            sym(
+                "pair",
+                &[
+                    var(&format!("X{}", index + 1)),
+                    var(&format!("X{}", index + 1)),
+                ],
+            ),
+        ));
+    }
+    constraints.push(TermConstraint::NotEqual(var("X0"), var("Y")));
+    let error = validator
+        .check_constraints(&set(constraints), &[], &RelationLimits::default())
+        .expect_err("the substituted shape must be metered before allocation");
+    assert!(matches!(
+        error,
+        RelationError::Core(RewriteError::RelationLimitExceeded {
+            resource: "term nodes",
+            limit: 4_096,
+        })
+    ));
+}
+
+#[test]
+fn declared_holes_seed_relation_identity() {
+    let hole = hole(0, 3);
+    let first = TermConstraint::NotEqual(var(&hole.to_string()), sym("f", &[var("X")]));
+    let second = TermConstraint::NotEqual(var("X"), sym("f", &[var(&hole.to_string())]));
+    assert_ne!(
+        relation_hash(&[first], &[hole]),
+        relation_hash(&[second], &[hole]),
+        "the same hole constrains different values in these relations"
+    );
+}
+
+#[test]
+fn replay_reconstruction_is_admitted_before_source_allocation() {
+    let rule = checked_rule(sym("f", &[sym("a", &[])]), sym("a", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &sym("f", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(1, 64, 16, 1_024).expect("one-node budget");
+    let validator = validator(
+        &[("f", 1), ("a", 0)],
+        vec![rule.clone()],
+        SmtConfig::default(),
+    );
+    let error = validator
+        .check_round_trip(&step.residual, &step.target, &limits)
+        .expect_err("the reconstructed two-node source must be rejected");
+    assert!(matches!(
+        error,
+        RelationError::Core(RewriteError::RelationLimitExceeded {
+            resource: "term nodes",
+            limit: 1,
+        })
+    ));
+}
+
+#[test]
+fn duplicate_residuals_canonicalize_and_deduplicate_jointly() {
+    let first = set(vec![
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+        TermConstraint::NotEqual(var("Y"), sym("a", &[])),
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+    ]);
+    let second = set(vec![
+        TermConstraint::NotEqual(var("Y"), sym("a", &[])),
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+    ]);
+    let validator = validator(
+        &[("a", 0)],
+        Vec::new(),
+        SmtConfig::default()
+            .with_assertions(2)
+            .expect("two assertions"),
+    );
+    let one = validator
+        .check_constraints(&first, &[], &RelationLimits::default())
+        .expect("the canonical set has two assertions");
+    let other = validator
+        .check_constraints(&second, &[], &RelationLimits::default())
+        .expect("the canonical set has two assertions");
+    assert_eq!(one.resources().residuals, 2);
+    assert_eq!(other.resources().residuals, 2);
+    assert_eq!(one.relation_hash(), other.relation_hash());
+}
+
+#[test]
+fn equality_elimination_checks_identifier_bytes_before_cloning() {
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let error = validator
+        .check_constraints(
+            &set(vec![TermConstraint::Equal(
+                var("x"),
+                Term::constant("N".repeat(257)),
+            )]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect_err("the 257-byte identifier is rejected before substitution");
+    assert!(matches!(
+        error,
+        RelationError::Smt(SmtError::IdentifierTooLong {
+            value: 257,
+            limit: 256,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn pending_width_is_rejected_before_queue_allocation() {
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let wide = Term::sym("wide", vec![Term::constant("a"); 1_000_000]);
+    let error = validator
+        .check_constraints(
+            &set(vec![TermConstraint::NotEqual(wide, sym("a", &[]))]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect_err("a million-child root is rejected before enqueueing");
+    assert!(matches!(
+        error,
+        RelationError::Core(RewriteError::RelationLimitExceeded {
+            resource: "term nodes",
+            limit: 4_096,
+        })
+    ));
+}
+
+#[test]
+fn cheap_residual_structure_precedes_borrowed_target_walks() {
+    let rule = checked_rule(sym("f", &[sym("a", &[])]), sym("a", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &sym("f", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let mut residual = step.residual.clone();
+    residual.position = (0..65).fold(Path::root(), |path, _| path.child(0));
+    let limits = RelationLimits::new(1, 64, 16, 1_024).expect("one-node target");
+    let validator = validator(
+        &[("f", 1), ("a", 0)],
+        vec![rule.clone()],
+        SmtConfig::default(),
+    );
+    let error = validator
+        .check_round_trip(&residual, &sym("f", &[sym("a", &[])]), &limits)
+        .expect_err("position admission precedes the oversized target");
+    assert_eq!(
+        error,
+        RelationError::PositionTooDeep {
+            value: 65,
+            limit: 64,
+        }
+    );
+}
+
+#[test]
+fn encoded_ir_hides_raw_names_and_compares_alpha_canonically() {
+    let signature = signature(&[("f", 1), ("a", 0)]);
+    let path_name = "/tmp/a-private-name";
+    let first = encode_constraints(
+        &signature,
+        &[TermConstraint::NotEqual(var(path_name), sym("a", &[]))],
+        &[],
+        &mut SmtResources::new(&SmtConfig::default()),
+    )
+    .expect("encoded");
+    let second = encode_constraints(
+        &signature,
+        &[TermConstraint::NotEqual(var("renamed"), sym("a", &[]))],
+        &[],
+        &mut SmtResources::new(&SmtConfig::default()),
+    )
+    .expect("encoded");
+    assert!(!format!("{first:?}").contains(path_name));
+    assert_eq!(first, second, "alpha-renaming preserves encoded identity");
+}
+
+#[test]
+fn witness_classes_count_free_variable_values_only() {
+    let one_variable_validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let certificate = one_variable_validator
+        .check_constraints(
+            &set(vec![TermConstraint::NotEqual(var("X"), sym("a", &[]))]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect("one free variable is realizable");
+    let Some(ConstraintEvidence::Satisfiable(summary)) = certificate.evidence() else {
+        panic!("expected satisfiable evidence")
+    };
+    assert_eq!(summary.free_variables(), 1);
+    assert_eq!(summary.distinct_classes(), 1);
+
+    let arithmetic_validator =
+        validator(&[("zero", 0), ("+", 2)], Vec::new(), SmtConfig::default());
+    let certificate = arithmetic_validator
+        .check_constraints(
+            &set(vec![TermConstraint::NotEqual(
+                sym("+", &[sym("zero", &[]), var("X")]),
+                var("X"),
+            )]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect("uninterpreted arithmetic spelling");
+    let Some(ConstraintEvidence::Satisfiable(summary)) = certificate.evidence() else {
+        panic!("expected satisfiable evidence")
+    };
+    assert_eq!(summary.free_variables(), 1);
+    assert_eq!(summary.distinct_classes(), 1);
+}
+
+#[test]
+fn polarity_is_compared_without_changing_side_order() {
+    let left = TermConstraint::NotEqual(sym("a", &[]), sym("b", &[]));
+    let right = TermConstraint::Equal(sym("a", &[]), sym("b", &[]));
+    assert_ne!(
+        relation_hash(std::slice::from_ref(&left), &[]),
+        relation_hash(std::slice::from_ref(&right), &[])
+    );
+    let signature = signature(&[("a", 0), ("b", 0)]);
+    let encoded = encode_constraints(
+        &signature,
+        &[left, right],
+        &[],
+        &mut SmtResources::new(&SmtConfig::default()),
+    )
+    .expect("both polarities encode");
+    assert_eq!(encoded.polarity(0), Some(true));
+    assert_eq!(encoded.polarity(1), Some(false));
+}
+
+#[test]
+fn existential_indices_are_hole_first_and_reused() {
+    let hole = hole(0, 3);
+    let signature = signature(&[("f", 1), ("a", 0)]);
+    let encoded = encode_constraints(
+        &signature,
+        &[
+            TermConstraint::NotEqual(var(&hole.to_string()), sym("f", &[var("X")])),
+            TermConstraint::NotEqual(var(&hole.to_string()), sym("a", &[])),
+        ],
+        &[hole],
+        &mut SmtResources::new(&SmtConfig::default()),
+    )
+    .expect("hole-first encoding");
+    let indices: Vec<usize> = encoded
+        .sides()
+        .iter()
+        .flat_map(|(left, right)| {
+            [left.variable_indices(), right.variable_indices()]
+                .into_iter()
+                .flatten()
+        })
+        .collect();
+    assert_eq!(indices, vec![0, 1, 0], "hole, X, then the same hole");
 }
 
 // ---- U5: source hygiene ------------------------------------------------

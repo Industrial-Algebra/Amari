@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 
 use crate::analysis::unify_with;
 use crate::error::{RewriteError, RewriteResult};
+use crate::inverse::apply_checked;
 use crate::relation::{RelationLimits, RelationResources, Sha256Digest};
 use crate::trs::{Substitution, Term};
 
@@ -182,8 +183,8 @@ impl ConstraintSet {
 
         let mut residuals: Vec<TermConstraint> = Vec::new();
         for (left, right) in disequalities {
-            let left = substitution.apply(&left);
-            let right = substitution.apply(&right);
+            let left = apply_checked(&substitution, &left, &mut resources)?;
+            let right = apply_checked(&substitution, &right, &mut resources)?;
             if left == right {
                 return Ok(ConstraintOutcome::Unsatisfiable);
             }

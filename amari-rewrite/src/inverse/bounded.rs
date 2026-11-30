@@ -331,6 +331,19 @@ fn measure_apply(
     Ok(TermShape { nodes, depth })
 }
 
+/// Apply a MATCHER substitution under the relation budget. The result shape
+/// is measured verbatim from matcher ranges and charged before any fragment
+/// is materialized.
+pub(crate) fn apply_matcher_checked(
+    substitution: &Substitution,
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<Term> {
+    let shape = measure_matcher(substitution, term, resources)?;
+    resources.record_term(shape.nodes, shape.depth)?;
+    Ok(substitution.apply_matcher(term))
+}
+
 /// Apply a substitution to a term under the relation budget.
 ///
 /// See the module documentation for the preflight-then-charge-then-materialize
