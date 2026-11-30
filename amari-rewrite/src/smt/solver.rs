@@ -330,7 +330,7 @@ fn enforce_process_global_boundary() -> Result<(), SmtError> {
     }
     for (name, expected) in SolverProfile::GLOBAL_PROFILE {
         let actual = z3::get_global_param(name);
-        if actual.is_some_and(|value| value != expected) {
+        if actual.as_deref() != Some(expected) {
             return Err(SmtError::Backend {
                 kind: BackendFailureKind::AmbientConfiguration,
             });
@@ -425,21 +425,38 @@ mod tests {
     use super::*;
     use crate::relation::RankedSymbol;
 
-    fn enter_temp(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    struct TempDir {
+        original: std::path::PathBuf,
+        directory: std::path::PathBuf,
+    }
+
+    impl TempDir {
+        fn path(&self) -> &std::path::Path {
+            &self.directory
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.original);
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    fn enter_temp(name: &str) -> TempDir {
         let original = std::env::current_dir().expect("current directory");
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
         let directory = std::env::temp_dir().join(format!("amari-smt-{name}-{unique}"));
-        std::fs::create_dir_all(&directory).expect("owned temporary directory");
+        // Exclusive creation: an existing directory is an error, never input.
+        std::fs::create_dir(&directory).expect("exclusive temporary directory");
         std::env::set_current_dir(&directory).expect("enter owned temporary directory");
-        (original, directory)
-    }
-
-    fn leave_temp(original: std::path::PathBuf, directory: std::path::PathBuf) {
-        std::env::set_current_dir(original).expect("restore current directory");
-        std::fs::remove_dir_all(directory).expect("remove owned temporary directory");
+        TempDir {
+            original,
+            directory,
+        }
     }
 
     #[test]
@@ -510,6 +527,11 @@ mod tests {
             ("smt.phase_selection", "99"),
             ("rlimit", "1"),
             ("sat.euf", "true"),
+            ("sat.smt", "true"),
+            ("sat.ddfw_search", "true"),
+            ("sat.prob_search", "true"),
+            ("sat.local_search", "true"),
+            ("smt.sls.enable", "true"),
             ("verbose", "21"),
         ] {
             z3::set_global_param(name, rejected);
@@ -542,7 +564,7 @@ mod tests {
     fn explicit_default_log_filename_is_rejected() {
         Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
-        let (original, directory) = enter_temp("default-log");
+        let directory = enter_temp("default-log");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
             .expect("valid solver");
@@ -553,11 +575,13 @@ mod tests {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
         }));
-        assert!(
-            !directory.join("default").exists(),
-            "no default transcript is created"
+        assert_eq!(
+            std::fs::read_dir(directory.path())
+                .expect("read scratch directory")
+                .count(),
+            0,
+            "no default transcript or thread-suffixed output is created"
         );
-        leave_temp(original, directory);
         match old_log {
             Some(value) => z3::set_global_param("solver.smtlib2_log", &value),
             None => z3::set_global_param("solver.smtlib2_log", ""),
@@ -581,7 +605,7 @@ mod tests {
     fn ambient_trace_and_phase_selection_are_rejected() {
         Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
-        let (original, directory) = enter_temp("trace-log");
+        let directory = enter_temp("trace-log");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
             .expect("valid solver");
@@ -592,11 +616,13 @@ mod tests {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
         }));
-        assert!(
-            !directory.join("z3.log").exists(),
-            "no trace transcript is created"
+        assert_eq!(
+            std::fs::read_dir(directory.path())
+                .expect("read scratch directory")
+                .count(),
+            0,
+            "no trace transcript or other output is created"
         );
-        leave_temp(original, directory);
         match old_trace {
             Some(value) => z3::set_global_param("trace", &value),
             None => z3::set_global_param("trace", "false"),
