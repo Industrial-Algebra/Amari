@@ -542,6 +542,10 @@ mod tests {
             ("memory_high_watermark_mb", "1"),
             ("memory_max_size", "1"),
             ("smt.qi.profile_freq", "0"),
+            ("smt.restart_strategy", "5"),
+            ("memory_max_alloc_count", "1"),
+            ("smt.mbqi.max_iterations", "0"),
+            ("smt.mbqi.trace", "true"),
             ("verbose", "21"),
         ] {
             z3::set_global_param(name, rejected);
