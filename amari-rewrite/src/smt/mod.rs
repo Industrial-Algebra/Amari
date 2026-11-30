@@ -47,9 +47,33 @@
 //! bound into both the configuration digest and the profile digest, so a
 //! certificate cannot be replayed against a different timeout without
 //! changing identity.
+//!
+//! # Relation and residual obligations (0.25, Task 51)
+//!
+//! [`Z3RelationValidator`] adds two solver-backed obligations over the
+//! existing core authority. Neither one redefines a core verdict:
+//!
+//! | core `normalize` | verdict | `solver()` |
+//! | --- | --- | --- |
+//! | `Unsatisfiable` | `CoreUnsatisfiable` | `None` |
+//! | `UnsupportedTheory` | `CoreUnsupportedTheory` | `None` |
+//! | `Satisfiable` + `sat` | `Solver(Satisfiable(..))` | `Some` |
+//! | `Satisfiable` + `unsat` | `Solver(Refuted)` | `Some` |
+//! | `Satisfiable` + `unknown` | `Solver(Unknown(..))` | `Some` |
+//!
+//! A core verdict is reported as a core verdict with no solver identity:
+//! no Z3 object is constructed and no caller term is hashed. A solver
+//! refutation of the residual obligation is a separate value
+//! ([`ConstraintEvidence::Refuted`]) and never becomes
+//! `ConstraintOutcome::Unsatisfiable`; core normalization stays
+//! authoritative for "this set is contradictory". `unknown` never proves,
+//! is never satisfiable, and is never refuted. The round-trip obligation
+//! reuses core replay as its exact authority and only decides whether the
+//! reconstructed source is theory-equal to the step target.
 
 mod certificate;
 mod config;
+mod relation;
 mod signature;
 mod solver;
 mod translate;
@@ -60,6 +84,11 @@ pub use certificate::{
     ResourceObservation, SolverIdentity, UnknownReason,
 };
 pub use config::{SmtConfig, SmtResources, SolverProfile};
+pub use relation::{
+    classify_constraint_outcome, relation_hash, ConstraintCertificate, ConstraintClass,
+    ConstraintEvidence, ConstraintObservation, ConstraintVerdict, RelationError,
+    RoundTripCertificate, RoundTripEvidence, RoundTripObservation, SatisfiabilitySummary,
+};
 pub use signature::Signature;
 #[cfg(test)]
 pub(crate) use solver::Z3_BOUNDARY;
