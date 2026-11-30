@@ -534,6 +534,9 @@ mod tests {
             ("smt.sls.enable", "true"),
             ("smt.threads", "2"),
             ("smt.qi.cost", ")"),
+            ("parallel.enable", "true"),
+            ("smt.case_split", "3"),
+            ("smt.relevancy", "0"),
             ("verbose", "21"),
         ] {
             z3::set_global_param(name, rejected);
