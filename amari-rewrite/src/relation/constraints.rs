@@ -8,6 +8,7 @@
 //! residuals. Canonical order and side order use the alpha-canonical
 //! encoding, so results are insertion-order- and name-independent.
 
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::analysis::unify_with;
@@ -17,7 +18,7 @@ use crate::relation::{RelationLimits, RelationResources, Sha256Digest};
 use crate::trs::{Substitution, Term};
 
 /// A first-order term constraint.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
 pub enum TermConstraint {
     /// Two terms must be equal.
@@ -199,7 +200,8 @@ impl ConstraintSet {
             residuals.push(TermConstraint::NotEqual(left, right).canonical_side_order());
         }
         residuals.sort_by_key(TermConstraint::canonical_digest);
-        residuals.dedup();
+        let mut seen = BTreeSet::new();
+        residuals.retain(|residual| seen.insert(residual.clone()));
         Ok(ConstraintOutcome::Satisfiable {
             substitution,
             residuals,

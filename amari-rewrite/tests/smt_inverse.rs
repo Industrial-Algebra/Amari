@@ -1619,6 +1619,70 @@ fn existential_indices_are_hole_first_and_reused() {
     assert_eq!(indices, vec![0, 1, 0], "hole, X, then the same hole");
 }
 
+#[test]
+fn conjunction_identity_preserves_variable_sharing() {
+    let shared = TermConstraint::NotEqual(var("X"), sym("a", &[]));
+    let repeated = TermConstraint::NotEqual(var("X"), sym("b", &[]));
+    let other = TermConstraint::NotEqual(var("Y"), sym("c", &[]));
+    assert_ne!(
+        relation_hash(&[shared.clone(), repeated.clone(), other.clone()], &[]),
+        relation_hash(
+            &[
+                TermConstraint::NotEqual(var("X"), sym("a", &[])),
+                TermConstraint::NotEqual(var("Y"), sym("b", &[])),
+                TermConstraint::NotEqual(var("Y"), sym("c", &[])),
+            ],
+            &[],
+        ),
+        "X twice and Y twice are not the same relation as X once and Y once"
+    );
+}
+
+#[test]
+fn exact_dedup_uses_borrowed_keys_within_a_small_operation_budget() {
+    let residuals: Vec<TermConstraint> = (0..512)
+        .map(|index| TermConstraint::NotEqual(var(&format!("X{index}")), sym("a", &[])))
+        .chain(core::iter::once(TermConstraint::NotEqual(
+            var("X0"),
+            sym("a", &[]),
+        )))
+        .collect();
+    let validator = validator(
+        &[("a", 0)],
+        Vec::new(),
+        SmtConfig::default()
+            .with_term_nodes(2_560)
+            .expect("2,560-node budget"),
+    );
+    let certificate = validator
+        .check_constraints(&set(residuals), &[], &RelationLimits::default())
+        .expect("borrowed exact-key dedup fits the operation budget");
+    assert_eq!(certificate.resources().residuals, 512);
+}
+
+#[test]
+fn identifier_error_reports_the_cumulative_input_node() {
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let error = validator
+        .check_constraints(
+            &set(vec![TermConstraint::Equal(
+                var("x"),
+                Term::constant("N".repeat(257)),
+            )]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect_err("the second input node is oversized");
+    assert_eq!(
+        error,
+        RelationError::Smt(SmtError::IdentifierTooLong {
+            node: 1,
+            value: 257,
+            limit: 256,
+        })
+    );
+}
+
 // ---- U5: source hygiene ------------------------------------------------
 
 #[test]

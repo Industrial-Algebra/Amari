@@ -65,7 +65,7 @@
 //! [`SmtConfig`], and both meters charge before the work they bound. Only
 //! tighten-only ceilings are used; no new ceiling type is introduced.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
@@ -279,16 +279,28 @@ pub enum ConstraintVerdict {
 /// by digest, so insertion order and alpha-renaming cannot change the set's
 /// identity while hole occurrence remains significant.
 pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) -> Sha256Digest {
-    let mut digests: Vec<Sha256Digest> = residuals
+    let residuals = canonical_residuals(residuals);
+    let mut variables: Vec<String> = existentials
         .iter()
-        .map(|residual| constraint_digest_with_holes(residual, existentials))
-        .collect::<Vec<Sha256Digest>>();
-    digests.sort();
-    let mut payload = Vec::new();
-    payload.extend_from_slice(&(digests.len() as u32).to_le_bytes());
-    for digest in digests {
-        payload.extend_from_slice(digest.as_bytes());
+        .map(|existential| existential.to_string())
+        .collect();
+    let mut encoding = Vec::new();
+    encoding.extend_from_slice(&(residuals.len() as u32).to_le_bytes());
+    for residual in &residuals {
+        match residual {
+            TermConstraint::Equal(left, right) => {
+                encoding.push(0x10);
+                crate::relation::digest::encode_term(left, &mut variables, &mut encoding);
+                crate::relation::digest::encode_term(right, &mut variables, &mut encoding);
+            }
+            TermConstraint::NotEqual(left, right) => {
+                encoding.push(0x11);
+                crate::relation::digest::encode_term(left, &mut variables, &mut encoding);
+                crate::relation::digest::encode_term(right, &mut variables, &mut encoding);
+            }
+        }
     }
+    let mut payload = encoding;
     let count = u32::try_from(existentials.len()).unwrap_or(u32::MAX);
     payload.extend_from_slice(&count.to_le_bytes());
     for existential in existentials {
@@ -299,27 +311,15 @@ pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) ->
 }
 
 fn canonical_residuals(residuals: &[TermConstraint]) -> Vec<TermConstraint> {
-    let mut digested: Vec<(Sha256Digest, TermConstraint)> = residuals
+    let mut digested: Vec<(Sha256Digest, &TermConstraint)> = residuals
         .iter()
-        .map(|residual| {
-            (
-                constraint_digest_with_holes(residual, &[]),
-                residual.clone(),
-            )
-        })
+        .map(|residual| (constraint_digest_with_holes(residual, &[]), residual))
         .collect();
     digested.sort_by_key(|left| left.0);
-    let mut seen: Vec<TermConstraint> = Vec::new();
+    let mut seen = BTreeSet::new();
     digested
         .into_iter()
-        .filter_map(|(_, residual)| {
-            if seen.contains(&residual) {
-                None
-            } else {
-                seen.push(residual.clone());
-                Some(residual)
-            }
-        })
+        .filter_map(|(_, residual)| seen.insert(residual).then_some(residual.clone()))
         .collect()
 }
 
@@ -1132,11 +1132,11 @@ impl Z3RelationValidator {
         system: TermSystem,
         config: SmtConfig,
     ) -> Result<Self, SmtError> {
-        let signature_hash = signature.digest();
-        let system_hash = system_hash(&signature, &system);
+        let solver = Z3RewriteSolver::new(signature, system, config)?;
+        let signature_hash = solver.signature().digest();
+        let system_hash = system_hash(solver.signature(), solver.system());
         let config_hash = config.digest();
         let profile_hash = SolverProfile::digest(config.timeout_ms());
-        let solver = Z3RewriteSolver::new(signature, system, config)?;
         Ok(Self {
             solver,
             signature_hash,
@@ -1207,6 +1207,7 @@ impl Z3RelationValidator {
         let mut admission = RelationResources::new(limits);
         admission.record_constraints(constraints.len())?;
         let mut total_nodes = 0usize;
+        let mut offset = 0usize;
         for constraint in constraints.constraints() {
             let (left, right) = match constraint {
                 TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
@@ -1214,9 +1215,10 @@ impl Z3RelationValidator {
                 }
             };
             for side in [left, right] {
-                let (nodes, depth) = shape(side, &mut admission)?;
+                let (nodes, depth) = shape(side, &mut admission, offset)?;
                 admission.record_term(nodes, depth)?;
                 total_nodes = total_nodes.saturating_add(nodes);
+                offset = offset.saturating_add(nodes);
             }
         }
         // Charge the canonicalization pass BEFORE any digest is computed.
@@ -1336,14 +1338,16 @@ impl Z3RelationValidator {
 
         // 1. Borrowed target admission.
         let mut admission = RelationResources::new(limits);
-        let (nodes, depth) = shape(target, &mut admission)?;
+        let (nodes, depth) = shape(target, &mut admission, 0)?;
         admission.record_term(nodes, depth)?;
 
         // 2. Residual structural admission: cheap integers first, then the
         //    binding terms, then the schema (before any rule identity hash).
+        let mut offset = 0usize;
         for (_, bound) in &residual.erased_bindings {
-            let (nodes, depth) = shape(bound, &mut admission)?;
+            let (nodes, depth) = shape(bound, &mut admission, offset)?;
             admission.record_term(nodes, depth)?;
+            offset = offset.saturating_add(nodes);
         }
 
         // Binding schema, reported with core's own message vocabulary.
@@ -1440,6 +1444,7 @@ impl Z3RelationValidator {
         residuals: &[TermConstraint],
         existentials: &[LogicVar],
     ) -> Result<ConstraintCertificate, RelationError> {
+        let admission_count = residuals.len();
         let residuals = canonical_residuals(residuals);
         let config = self.solver.config();
         let rules = self.solver.system().rules().len();
@@ -1452,6 +1457,11 @@ impl Z3RelationValidator {
         }
 
         let mut resources = SmtResources::new(config);
+        // Exact-key dedup is O(n log n) with borrowed keys; charge each
+        // insertion attempt before encoding or hashing anything else.
+        for _ in 0..admission_count {
+            resources.record_term_node()?;
+        }
         let encoded = encode_constraints(
             self.solver.signature(),
             &residuals,
@@ -1551,7 +1561,11 @@ fn mismatch(message: &str) -> RelationError {
 /// Charges one operation per visited node and enforces the per-term node and
 /// depth ceilings as it goes, so an oversized term is abandoned at the
 /// ceiling instead of being walked (or queued) to the end first.
-fn shape(term: &Term, resources: &mut RelationResources) -> Result<(usize, usize), RelationError> {
+fn shape(
+    term: &Term,
+    resources: &mut RelationResources,
+    offset: usize,
+) -> Result<(usize, usize), RelationError> {
     let mut nodes = 0usize;
     let mut max_depth = 1usize;
     let mut worklist: Vec<(&Term, usize)> = Vec::from([(term, 1)]);
@@ -1562,7 +1576,7 @@ fn shape(term: &Term, resources: &mut RelationResources) -> Result<(usize, usize
         };
         if name.len() > Signature::MAX_IDENTIFIER_BYTES {
             return Err(RelationError::Smt(SmtError::IdentifierTooLong {
-                node: nodes,
+                node: offset.saturating_add(nodes),
                 value: name.len(),
                 limit: Signature::MAX_IDENTIFIER_BYTES,
             }));
@@ -1738,6 +1752,14 @@ mod tests {
         set
     }
 
+    struct RestoreEuf;
+
+    impl Drop for RestoreEuf {
+        fn drop(&mut self) {
+            z3::set_global_param("sat.euf", "false");
+        }
+    }
+
     #[test]
     fn core_verdicts_never_reach_the_process_global_boundary() {
         // Crate-internal: Z3_BOUNDARY and the solver globals are reachable
@@ -1746,6 +1768,7 @@ mod tests {
         // locked entry point.
         Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let _restore = RestoreEuf;
         let signature = Signature::new(Vec::from([
             RankedSymbol::new("a", 0),
             RankedSymbol::new("b", 0),

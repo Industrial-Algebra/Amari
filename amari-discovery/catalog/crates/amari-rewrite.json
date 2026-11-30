@@ -47602,6 +47602,24 @@
     },
     {
       "trait_path": "Ord",
+      "impl_type_path": "amari_rewrite::relation::TermConstraint",
+      "source_path": "amari-rewrite/src/relation/constraints.rs",
+      "source_ordinal": 0,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "Ord"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_rewrite::relation::constraints",
+        "ident": "TermConstraint"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "Ord",
       "impl_type_path": "amari_rewrite::rewritable::Path",
       "source_path": "amari-rewrite/src/rewritable.rs",
       "source_ordinal": 0,
@@ -51916,6 +51934,24 @@
         "kind": "local",
         "module": "amari_rewrite::relation::digest",
         "ident": "Sha256Digest"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "PartialOrd",
+      "impl_type_path": "amari_rewrite::relation::TermConstraint",
+      "source_path": "amari-rewrite/src/relation/constraints.rs",
+      "source_ordinal": 0,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "PartialOrd"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_rewrite::relation::constraints",
+        "ident": "TermConstraint"
       },
       "unsafe_trait": false,
       "negative": false,
