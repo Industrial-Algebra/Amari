@@ -537,6 +537,11 @@ mod tests {
             ("parallel.enable", "true"),
             ("smt.case_split", "3"),
             ("smt.relevancy", "0"),
+            ("smt.string_solver", "bogus"),
+            ("memory_high_watermark", "1"),
+            ("memory_high_watermark_mb", "1"),
+            ("memory_max_size", "1"),
+            ("smt.qi.profile_freq", "0"),
             ("verbose", "21"),
         ] {
             z3::set_global_param(name, rejected);

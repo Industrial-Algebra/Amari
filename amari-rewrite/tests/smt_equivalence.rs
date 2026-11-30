@@ -243,7 +243,7 @@ fn resource_meter_charges_work_and_reports_typed_exhaustion() {
 
 #[test]
 fn solver_profile_is_fixed_and_versioned() {
-    assert_eq!(SolverProfile::ID, "amari.smt.profile/v7");
+    assert_eq!(SolverProfile::ID, "amari.smt.profile/v8");
     assert_eq!(SolverProfile::TACTIC, "smt");
     assert_eq!(SolverProfile::RANDOM_SEED, 0);
     assert_eq!(
