@@ -280,7 +280,7 @@ pub struct SolverProfile;
 
 impl SolverProfile {
     /// Profile version tag, bound into every certificate.
-    pub const ID: &'static str = "amari.smt.profile/v5";
+    pub const ID: &'static str = "amari.smt.profile/v6";
     /// The one tactic this module ever instantiates.
     pub const TACTIC: &'static str = "smt";
     /// Automatic parameter derivation is disabled: the vector is fixed.
@@ -294,7 +294,7 @@ impl SolverProfile {
     /// Process-global values pinned by the caller's explicit initialization.
     /// Amari takes exclusive ownership of these settings until the process
     /// exits; later differences are typed setup rejections, not new profiles.
-    pub const GLOBAL_PROFILE: [(&'static str, &'static str); 21] = [
+    pub const GLOBAL_PROFILE: [(&'static str, &'static str); 23] = [
         ("solver.smtlib2_log", ""),
         ("solver.cancel_backup_file", ""),
         ("solver.proof.log", ""),
@@ -310,6 +310,8 @@ impl SolverProfile {
         ("sat.prob_search", "false"),
         ("sat.local_search", "false"),
         ("smt.sls.enable", "false"),
+        ("smt.threads", "1"),
+        ("smt.qi.cost", "(+ weight generation)"),
         ("verbose", "0"),
         ("auto_config", "false"),
         ("smt.mbqi", "true"),

@@ -27616,14 +27616,14 @@
     {
       "path": "amari_rewrite::smt::SolverProfile::GLOBAL_PROFILE",
       "kind": "const",
-      "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 21]",
+      "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 23]",
       "source_path": "amari-rewrite/src/smt/config.rs",
       "is_reexport": true,
       "source_module": "amari_rewrite::smt::config",
       "variants": [
         {
           "kind": "const",
-          "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 21]",
+          "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 23]",
           "source_path": "amari-rewrite/src/smt/config.rs",
           "source_module": "amari_rewrite::smt::config",
           "is_reexport": true,

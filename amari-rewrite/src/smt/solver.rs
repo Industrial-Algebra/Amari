@@ -532,6 +532,8 @@ mod tests {
             ("sat.prob_search", "true"),
             ("sat.local_search", "true"),
             ("smt.sls.enable", "true"),
+            ("smt.threads", "2"),
+            ("smt.qi.cost", ")"),
             ("verbose", "21"),
         ] {
             z3::set_global_param(name, rejected);
@@ -575,13 +577,6 @@ mod tests {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
         }));
-        assert_eq!(
-            std::fs::read_dir(directory.path())
-                .expect("read scratch directory")
-                .count(),
-            0,
-            "no default transcript or thread-suffixed output is created"
-        );
         match old_log {
             Some(value) => z3::set_global_param("solver.smtlib2_log", &value),
             None => z3::set_global_param("solver.smtlib2_log", ""),
@@ -590,6 +585,13 @@ mod tests {
             Some(value) => z3::set_global_param("rlimit", &value),
             None => z3::set_global_param("rlimit", "0"),
         }
+        assert_eq!(
+            std::fs::read_dir(directory.path())
+                .expect("read scratch directory")
+                .count(),
+            0,
+            "no default transcript or thread-suffixed output is created"
+        );
         let error = outcome
             .expect("an explicit default filename must not panic")
             .expect_err("an explicit default filename is not the unset sentinel");
@@ -616,13 +618,6 @@ mod tests {
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
         }));
-        assert_eq!(
-            std::fs::read_dir(directory.path())
-                .expect("read scratch directory")
-                .count(),
-            0,
-            "no trace transcript or other output is created"
-        );
         match old_trace {
             Some(value) => z3::set_global_param("trace", &value),
             None => z3::set_global_param("trace", "false"),
@@ -631,6 +626,13 @@ mod tests {
             Some(value) => z3::set_global_param("smt.phase_selection", &value),
             None => z3::set_global_param("smt.phase_selection", "0"),
         }
+        assert_eq!(
+            std::fs::read_dir(directory.path())
+                .expect("read scratch directory")
+                .count(),
+            0,
+            "no trace transcript or other output is created"
+        );
         let error = outcome
             .expect("ambient trace and phase settings must not panic")
             .expect_err("ambient trace and phase settings are a typed rejection");
