@@ -23,6 +23,13 @@ impl TermSystem {
         &self.rules
     }
 
+    /// Consume the system without cloning its rules. Crate-internal bounded
+    /// rejection cleanup uses this to dismantle deep terms iteratively.
+    #[cfg(feature = "smt")]
+    pub(crate) fn into_rules(self) -> Vec<Rule> {
+        self.rules
+    }
+
     /// Enumerate one-step successors for every rule at every position.
     pub fn successors(&self, term: &Term) -> RewriteResult<Vec<Term>> {
         let mut out = Vec::new();
