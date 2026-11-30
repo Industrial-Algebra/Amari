@@ -84,8 +84,8 @@ use super::certificate::{system_hash, RefutationSummary, SolverIdentity, Unknown
 use super::config::{count_u64, push_text, SmtConfig, SmtResources, SolverProfile};
 use super::signature::Signature;
 use super::solver::{
-    classify_unknown_reason, enforce_process_global_boundary, summarize, Z3_BOUNDARY,
-    Z3RewriteSolver,
+    classify_unknown_reason, enforce_process_global_boundary, summarize, Z3RewriteSolver,
+    Z3_BOUNDARY,
 };
 use super::translate::{
     build_axiom, build_query, encode_query, encode_rule, free_variable_name, function_name,
@@ -215,11 +215,7 @@ pub struct SatisfiabilitySummary {
 
 impl SatisfiabilitySummary {
     /// Count the witness.
-    pub(crate) fn new(
-        free_variables: usize,
-        distinct_classes: usize,
-        existentials: usize,
-    ) -> Self {
+    pub(crate) fn new(free_variables: usize, distinct_classes: usize, existentials: usize) -> Self {
         Self {
             free_variables,
             distinct_classes,
@@ -273,9 +269,9 @@ pub enum ConstraintVerdict {
 /// existential holes.
 ///
 /// **Unbounded pure helper:** it clones and hashes the supplied residuals.
-/// Raw caller constraint sets are not admitted here; the bounded authority is
-/// [`Z3RelationValidator::check_constraints`](crate::smt::Z3RelationValidator::check_constraints),
-/// which meters the set before this digest is computed.
+/// Raw caller constraint sets are not admitted here; the bounded authority
+/// is [`Z3RelationValidator::check_constraints`], which meters the set
+/// before this digest is computed.
 ///
 /// The residual vector is expected in the canonical order core produces
 /// (normalization sorts by canonical digest and deduplicates). This function
@@ -339,11 +335,6 @@ impl EncodedConstraintSide {
     /// Structural depth: a variable or constant is depth 1.
     pub fn depth(&self) -> usize {
         self.depth
-    }
-
-    /// The root followed by every descendant, in preorder.
-    fn nodes(&self) -> impl Iterator<Item = &ConstraintNode> {
-        core::iter::once(&self.root).chain(self.descendants.iter())
     }
 }
 
@@ -550,8 +541,9 @@ fn encode_side(
         }
         max_depth = max_depth.max(depth);
         let node_index = offset.saturating_add(descendants.len()).saturating_add(1);
-        let (node, children) =
-            inspect(signature, current, variables, occurred, resources, node_index)?;
+        let (node, children) = inspect(
+            signature, current, variables, occurred, resources, node_index,
+        )?;
         resources.ensure_term_nodes(
             worklist
                 .len()
@@ -667,7 +659,7 @@ pub struct ConstraintObservation {
 
 /// The five identity digests a constraint certificate binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ConstraintBindings {
+pub(crate) struct ConstraintBindings {
     /// The caller's signature identity.
     signature: Sha256Digest,
     /// The rule-system identity.
@@ -749,17 +741,15 @@ impl ConstraintCertificate {
     /// a digest commits to (Task 50's A5, applied here).
     pub fn digest(&self) -> Sha256Digest {
         let (verdict, evidence, reason) = match self.verdict {
-            ConstraintVerdict::CoreUnsatisfiable => (
-                VERDICT_CORE_UNSATISFIABLE,
-                EVIDENCE_NONE,
-                REASON_NONE,
-            ),
-            ConstraintVerdict::CoreUnsupportedTheory => (
-                VERDICT_CORE_UNSUPPORTED_THEORY,
-                EVIDENCE_NONE,
-                REASON_NONE,
-            ),
-            ConstraintVerdict::Solver(evidence) => (VERDICT_SOLVER, evidence_tag(evidence), reason_tag(evidence)),
+            ConstraintVerdict::CoreUnsatisfiable => {
+                (VERDICT_CORE_UNSATISFIABLE, EVIDENCE_NONE, REASON_NONE)
+            }
+            ConstraintVerdict::CoreUnsupportedTheory => {
+                (VERDICT_CORE_UNSUPPORTED_THEORY, EVIDENCE_NONE, REASON_NONE)
+            }
+            ConstraintVerdict::Solver(evidence) => {
+                (VERDICT_SOLVER, evidence_tag(evidence), reason_tag(evidence))
+            }
         };
         let mut payload = Vec::new();
         payload.push(verdict);
@@ -891,7 +881,7 @@ pub struct RoundTripObservation {
 
 /// The five identity digests a round-trip certificate binds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RoundTripBindings {
+pub(crate) struct RoundTripBindings {
     /// The caller's signature identity.
     signature: Sha256Digest,
     /// The rule-system identity.
@@ -1155,7 +1145,13 @@ impl Z3RelationValidator {
         }
     }
 
-    /// A core verdict carried without a solver, an encoding, or a term hash.
+    /// A core verdict carried without a solver, an encoding, or a caller
+    /// term hash.
+    ///
+    /// Only the validator's already-admitted identities are bound (they are
+    /// bounded by construction, not by this caller's data), and the relation
+    /// slot is the zero sentinel: core normalization decided the set before
+    /// any constrained relation existed.
     fn core_certificate(&self, verdict: ConstraintVerdict) -> ConstraintCertificate {
         let config = self.solver.config();
         ConstraintCertificate::issue(
@@ -1257,7 +1253,7 @@ impl Z3RelationValidator {
         }
 
         // 3. Core replay: the exact round-trip authority.
-        let source = residual.replay(&self.solver.system(), target, limits)?;
+        let source = residual.replay(self.solver.system(), target, limits)?;
 
         // 4. Encoding under one shared free namespace for both sides.
         let mut resources = SmtResources::new(config);
@@ -1343,8 +1339,12 @@ impl Z3RelationValidator {
         }
 
         let mut resources = SmtResources::new(config);
-        let encoded =
-            encode_constraints(self.solver.signature(), residuals, existentials, &mut resources)?;
+        let encoded = encode_constraints(
+            self.solver.signature(),
+            residuals,
+            existentials,
+            &mut resources,
+        )?;
 
         let bindings = ConstraintBindings {
             signature: self.solver.signature().digest(),
@@ -1392,9 +1392,9 @@ impl Z3RelationValidator {
 
             // Exhaustive: no wildcard arm.
             let evidence = match solver.check() {
-                SatResult::Sat => ConstraintEvidence::Satisfiable(summarize_witness(
-                    &solver, &encoded, &pairs,
-                )?),
+                SatResult::Sat => {
+                    ConstraintEvidence::Satisfiable(summarize_witness(&solver, &encoded, &pairs)?)
+                }
                 SatResult::Unsat => ConstraintEvidence::Refuted,
                 SatResult::Unknown => ConstraintEvidence::Unknown(classify_unknown_reason(
                     solver.get_reason_unknown().as_deref(),
@@ -1484,14 +1484,7 @@ fn build_side(
         ConstraintNode::App { ordinal, arity } => {
             let mut arguments = values;
             arguments.reverse();
-            apply(
-                *ordinal,
-                *arity,
-                &arguments,
-                declarations,
-                sort,
-                signature,
-            )
+            apply(*ordinal, *arity, &arguments, declarations, sort, signature)
         }
     }
 }

@@ -62,7 +62,8 @@
 //! | `Satisfiable` + `unknown` | `Solver(Unknown(..))` | `Some` |
 //!
 //! A core verdict is reported as a core verdict with no solver identity:
-//! no Z3 object is constructed and no caller term is hashed. A solver
+//! no Z3 object is constructed and no caller constraint term is hashed,
+//! encoded, or counted. A solver
 //! refutation of the residual obligation is a separate value
 //! ([`ConstraintEvidence::Refuted`]) and never becomes
 //! `ConstraintOutcome::Unsatisfiable`; core normalization stays

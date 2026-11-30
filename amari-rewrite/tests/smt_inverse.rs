@@ -21,7 +21,6 @@ use amari_rewrite::relation::{
 };
 use amari_rewrite::reversible::{ReversibleStep, RewriteResidual};
 use amari_rewrite::rewritable::Path;
-use amari_rewrite::RewriteError;
 use amari_rewrite::smt::{
     classify_constraint_outcome, encode_constraints, encode_query, relation_hash, system_hash,
     ConstraintClass, ConstraintEvidence, ConstraintVerdict, EncodedConstraintSide,
@@ -30,6 +29,7 @@ use amari_rewrite::smt::{
     MAX_TERM_DEPTH,
 };
 use amari_rewrite::trs::{Rule, Substitution, Term, TermSystem};
+use amari_rewrite::RewriteError;
 use std::sync::Once;
 
 // ---- shared fixtures ----------------------------------------------------
@@ -200,7 +200,10 @@ fn relation_hash_is_canonical_over_the_normalized_residual_set() {
         TermConstraint::NotEqual(var("p"), sym("a", &[])),
         TermConstraint::NotEqual(var("p"), sym("b", &[])),
     ]);
-    assert_eq!(relation_hash(&normalized(&renamed), &[]), relation_hash(&first, &[]));
+    assert_eq!(
+        relation_hash(&normalized(&renamed), &[]),
+        relation_hash(&first, &[])
+    );
 
     // One residual differing changes the identity.
     let different = vec![
@@ -479,7 +482,10 @@ fn constraint_encoding_agrees_with_the_query_encoder_on_one_pair() {
     let constant = sym("a", &[]);
     let relation_error = encode(
         &signature,
-        &[TermConstraint::NotEqual(malformed.clone(), constant.clone())],
+        &[TermConstraint::NotEqual(
+            malformed.clone(),
+            constant.clone(),
+        )],
         &[],
         config,
     )
@@ -518,12 +524,18 @@ fn satisfiable_residuals_admit_one_model() {
 
     let ConstraintVerdict::Solver(ConstraintEvidence::Satisfiable(summary)) = certificate.verdict()
     else {
-        panic!("expected a satisfying witness, got {:?}", certificate.verdict());
+        panic!(
+            "expected a satisfying witness, got {:?}",
+            certificate.verdict()
+        );
     };
     assert_eq!(summary.free_variables(), 1);
     assert_eq!(summary.distinct_classes(), 2);
     assert_eq!(summary.existentials(), 0);
-    assert_eq!(certificate.evidence(), Some(certificate.evidence().expect("evidence")));
+    assert_eq!(
+        certificate.evidence(),
+        Some(certificate.evidence().expect("evidence"))
+    );
     assert!(certificate.proves_satisfiable());
     assert!(!certificate.is_core_unsatisfiable());
     assert!(!certificate.is_unknown());
@@ -671,7 +683,10 @@ fn existential_holes_are_admitted_as_free_constants() {
         .expect("certificate");
     let ConstraintVerdict::Solver(ConstraintEvidence::Satisfiable(summary)) = certificate.verdict()
     else {
-        panic!("the hole is an unconstrained constant: {:?}", certificate.verdict());
+        panic!(
+            "the hole is an unconstrained constant: {:?}",
+            certificate.verdict()
+        );
     };
     assert_eq!(summary.existentials(), 1);
     assert_eq!(summary.free_variables(), 1);
@@ -748,7 +763,10 @@ fn constraint_certificate_binds_relation_system_config_and_profile() {
         assert_eq!(first.signature_hash(), other.signature_hash());
     }
     assert_eq!(first.signature_hash(), signature(&entries).digest());
-    assert_eq!(first.system_hash(), system_hash(base.signature(), base.system()));
+    assert_eq!(
+        first.system_hash(),
+        system_hash(base.signature(), base.system())
+    );
     assert_eq!(
         first.profile_hash(),
         SolverProfile::digest(SmtConfig::default().timeout_ms())
@@ -824,10 +842,7 @@ fn constraint_unknown_is_never_satisfiable() {
         let variable = var(&format!("x{index}"));
         let mut body = vec![sym(&format!("c{index}"), &[])];
         body.extend(core::iter::repeat_n(variable, 7));
-        rules.push(checked_rule(
-            sym("g", &[sym("f", &body)]),
-            sym("f", &body),
-        ));
+        rules.push(checked_rule(sym("g", &[sym("f", &body)]), sym("f", &body)));
     }
     let mut level: Vec<Term> = (0..512u32)
         .map(|index| sym(&format!("c{}", index % 250), &[]))
@@ -1084,10 +1099,8 @@ fn unknown_rule_identity_is_a_core_mismatch() {
 
     // A hand-built residual naming a rule no system contains.
     let mut detached = residual(&step);
-    detached.rule_id = RuleId::from_rule(&checked_rule(
-        sym("k", &[var("x")]),
-        sym("k", &[var("x")]),
-    ));
+    detached.rule_id =
+        RuleId::from_rule(&checked_rule(sym("k", &[var("x")]), sym("k", &[var("x")])));
     assert!(matches!(
         base.check_round_trip(&detached, &step.target, &RelationLimits::default()),
         Err(RelationError::Core(RewriteError::ResidualMismatch { .. }))
@@ -1133,10 +1146,7 @@ fn over_deep_position_and_excess_bindings_are_typed_errors() {
             .expect("tightened variable ceiling"),
     );
     let mut excess = residual(&step);
-    excess.erased_bindings = vec![
-        (hole(0, 0), sym("a", &[])),
-        (hole(0, 1), sym("a", &[])),
-    ];
+    excess.erased_bindings = vec![(hole(0, 0), sym("a", &[])), (hole(0, 1), sym("a", &[]))];
     assert_eq!(
         tight
             .check_round_trip(&excess, &step.target, &RelationLimits::default())
@@ -1184,7 +1194,10 @@ fn round_trip_certificate_binds_residual_system_config_and_profile() {
     // One extra rule changes the system identity.
     let wider = validator(
         &entries,
-        vec![rule.clone(), checked_rule(sym("zero", &[]), sym("zero", &[]))],
+        vec![
+            rule.clone(),
+            checked_rule(sym("zero", &[]), sym("zero", &[])),
+        ],
         SmtConfig::default(),
     );
     let third = wider
@@ -1245,17 +1258,11 @@ fn round_trip_unknown_is_never_a_proof() {
         let variable = var(&format!("x{index}"));
         let mut body = vec![sym(&format!("c{index}"), &[])];
         body.extend(core::iter::repeat_n(variable, 7));
-        rules.push(checked_rule(
-            sym("g", &[sym("f", &body)]),
-            sym("f", &body),
-        ));
+        rules.push(checked_rule(sym("g", &[sym("f", &body)]), sym("f", &body)));
     }
     let firing = rules[0].clone();
 
-    let mut table: Vec<(String, usize)> = vec![
-        (String::from("f"), 8),
-        (String::from("g"), 1),
-    ];
+    let mut table: Vec<(String, usize)> = vec![(String::from("f"), 8), (String::from("g"), 1)];
     table.extend((0..250u32).map(|index| (format!("c{index}"), 0)));
     let declarations: Vec<(&str, usize)> = table
         .iter()
@@ -1329,4 +1336,47 @@ fn deep_system_rejection_is_stack_safe_through_the_relation_validator() {
         }
         other => panic!("expected a typed stack-safe rejection, got {other:?}"),
     }
+}
+
+// ---- U5: source hygiene ------------------------------------------------
+
+#[test]
+fn relation_sources_never_spawn_a_process_or_fetch_a_solver() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("smt");
+    let mut inspected = 0usize;
+    let mut saw_relation = false;
+    for entry in std::fs::read_dir(&directory).expect("smt source directory") {
+        let path = entry.expect("directory entry").path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).expect("readable smt source");
+        for forbidden in [
+            "std::process",
+            "Command::new",
+            "reqwest",
+            "curl",
+            "wget",
+            "gh-release",
+            "download",
+            "LIBZ3_PATH",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "{} contains {forbidden}",
+                path.display()
+            );
+        }
+        if path.file_name().and_then(|name| name.to_str()) == Some("relation.rs") {
+            saw_relation = true;
+        }
+        inspected += 1;
+    }
+    assert!(saw_relation, "the relation module is part of the sweep");
+    assert!(
+        inspected >= 7,
+        "expected the seven smt sources, inspected {inspected}"
+    );
 }

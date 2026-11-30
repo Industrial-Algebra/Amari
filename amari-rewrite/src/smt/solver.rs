@@ -382,7 +382,10 @@ pub fn classify_unknown_reason(reason: Option<&str>) -> UnknownReason {
 /// model proves their values equal. The scan is O(n^2) model evaluations
 /// with `n` bounded by the validated variable ceiling. No Z3 text leaves
 /// this function.
-pub(super) fn summarize(solver: &Solver, query: &BuiltQuery) -> Result<RefutationSummary, SmtError> {
+pub(super) fn summarize(
+    solver: &Solver,
+    query: &BuiltQuery,
+) -> Result<RefutationSummary, SmtError> {
     let unavailable = SmtError::Backend {
         kind: BackendFailureKind::ModelUnavailable,
     };
