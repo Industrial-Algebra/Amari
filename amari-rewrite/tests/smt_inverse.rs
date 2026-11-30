@@ -19,11 +19,13 @@ use amari_rewrite::relation::{
     ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, TermConstraint,
 };
 use amari_rewrite::smt::{
-    classify_constraint_outcome, encode_constraints, encode_query, relation_hash, ConstraintClass,
-    ConstraintEvidence, ConstraintVerdict, EncodedConstraintSide, EncodedConstraints, RankedSymbol,
-    RelationError, Signature, SmtConfig, SmtError, SmtResources, UnknownReason, MAX_TERM_DEPTH,
+    classify_constraint_outcome, encode_constraints, encode_query, relation_hash, system_hash,
+    ConstraintClass, ConstraintEvidence, ConstraintVerdict, EncodedConstraintSide,
+    EncodedConstraints, RankedSymbol, RelationError, Signature, SmtConfig, SmtError, SmtResources,
+    SolverProfile, UnknownReason, Z3RelationValidator, Z3RewriteSolver, MAX_TERM_DEPTH,
 };
-use amari_rewrite::trs::{Substitution, Term, TermSystem};
+use amari_rewrite::trs::{Rule, Substitution, Term, TermSystem};
+use std::sync::Once;
 
 // ---- shared fixtures ----------------------------------------------------
 
@@ -82,8 +84,29 @@ fn assert_smt_limit(error: RelationError, resource: &str, limit: usize) {
     }
 }
 
-fn system(rules: Vec<amari_rewrite::trs::Rule>) -> TermSystem {
+fn checked_rule(lhs: Term, rhs: Term) -> Rule {
+    Rule::new(lhs, rhs).expect("checked rule")
+}
+
+fn system(rules: Vec<Rule>) -> TermSystem {
     TermSystem::new(rules)
+}
+
+/// Opt into Amari's exclusive Z3 ownership exactly once per process.
+fn initialized() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        Z3RewriteSolver::initialize().expect("initialize Amari-owned Z3 globals");
+    });
+}
+
+fn validator(
+    entries: &[(&str, usize)],
+    rules: Vec<Rule>,
+    config: SmtConfig,
+) -> Z3RelationValidator {
+    initialized();
+    Z3RelationValidator::new(signature(entries), system(rules), config).expect("valid validator")
 }
 
 /// Core normalization of an admitted set, requiring a satisfiable
@@ -472,4 +495,455 @@ fn constraint_encoding_never_interprets_symbol_spellings() {
     assert_eq!(encoded.node_count(), 4);
     assert_eq!(encoded.variable_count(), 0);
     assert_eq!(encoded.max_depth(), 2);
+}
+
+// ---- U3: validator construction and the constraint obligation ----------
+
+#[test]
+fn satisfiable_residuals_admit_one_model() {
+    let base = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let constraints = set(vec![TermConstraint::NotEqual(var("X"), sym("a", &[]))]);
+    let certificate = base
+        .check_constraints(&constraints, &[], &RelationLimits::default())
+        .expect("certificate");
+
+    let ConstraintVerdict::Solver(ConstraintEvidence::Satisfiable(summary)) = certificate.verdict()
+    else {
+        panic!("expected a satisfying witness, got {:?}", certificate.verdict());
+    };
+    assert_eq!(summary.free_variables(), 1);
+    assert_eq!(summary.distinct_classes(), 2);
+    assert_eq!(summary.existentials(), 0);
+    assert_eq!(certificate.evidence(), Some(certificate.evidence().expect("evidence")));
+    assert!(certificate.proves_satisfiable());
+    assert!(!certificate.is_core_unsatisfiable());
+    assert!(!certificate.is_unknown());
+
+    let identity = certificate.solver().expect("a solver ran");
+    assert_eq!(identity.tactic, SolverProfile::TACTIC);
+    assert_eq!(identity.profile, SolverProfile::ID);
+    assert_eq!(identity.z3_version, SolverProfile::z3_version());
+
+    let resources = certificate.resources();
+    assert_eq!(resources.rules, 0);
+    assert_eq!(resources.residuals, 1);
+    assert_eq!(resources.assertions, 1);
+    assert_eq!(resources.existentials, 0);
+    assert_eq!(resources.variables, 1);
+    assert!(resources.term_nodes >= 2);
+}
+
+#[test]
+fn axioms_can_refute_residuals_that_core_calls_satisfiable() {
+    // The plan's literal fixture (`{ a != b }` under `a -> b`) cannot
+    // express this property: core's `definitely_distinct` filter drops
+    // `a != b` as a syntactic tautology, so normalization leaves ZERO
+    // residuals and the obligation would be `axioms` alone. Asserted here so
+    // the deviation is visible rather than silent.
+    let dropped = normalized(&set(vec![TermConstraint::NotEqual(
+        sym("a", &[]),
+        sym("b", &[]),
+    )]));
+    assert!(
+        dropped.is_empty(),
+        "core keeps no residual for two distinct constants"
+    );
+
+    // The closest faithful fixture keeps a residuable disequality that the
+    // supplied axiom refutes outright: `f(x) -> x` makes `f(X) != X` false.
+    let base = validator(
+        &[("f", 1), ("a", 0)],
+        vec![checked_rule(sym("f", &[var("x")]), var("x"))],
+        SmtConfig::default(),
+    );
+    let constraints = set(vec![TermConstraint::NotEqual(
+        sym("f", &[var("X")]),
+        var("X"),
+    )]);
+    let outcome = constraints
+        .normalize(&RelationLimits::default())
+        .expect("metered normalization");
+    match &outcome {
+        ConstraintOutcome::Satisfiable { residuals, .. } => {
+            assert_eq!(residuals.len(), 1, "core leaves exactly one residual")
+        }
+        other => panic!("core must call this set satisfiable, got {other:?}"),
+    }
+
+    let certificate = base
+        .check_constraints(&constraints, &[], &RelationLimits::default())
+        .expect("certificate");
+    assert_eq!(
+        certificate.verdict(),
+        &ConstraintVerdict::Solver(ConstraintEvidence::Refuted)
+    );
+    assert!(!certificate.is_core_unsatisfiable());
+    assert!(!certificate.proves_satisfiable());
+    assert!(certificate.solver().is_some());
+    assert_eq!(certificate.resources().assertions, 2);
+}
+
+#[test]
+fn distinct_residual_variables_stay_distinct_constants() {
+    let base = validator(&[("a", 0), ("b", 0)], Vec::new(), SmtConfig::default());
+    let constraints = set(vec![
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+        TermConstraint::NotEqual(var("Y"), sym("b", &[])),
+    ]);
+    let certificate = base
+        .check_constraints(&constraints, &[], &RelationLimits::default())
+        .expect("certificate");
+    assert!(
+        matches!(
+            certificate.verdict(),
+            ConstraintVerdict::Solver(ConstraintEvidence::Satisfiable(_))
+        ),
+        "two independent residuals are realizable: {:?}",
+        certificate.verdict()
+    );
+    assert!(certificate.proves_satisfiable());
+    assert_eq!(certificate.resources().residuals, 2);
+    assert_eq!(certificate.resources().variables, 2);
+}
+
+#[test]
+fn core_unsatisfiable_is_not_a_solver_refutation() {
+    let base = validator(&[("a", 0), ("b", 0)], Vec::new(), SmtConfig::default());
+    let constraints = set(vec![
+        TermConstraint::Equal(sym("a", &[]), sym("b", &[])),
+        TermConstraint::NotEqual(sym("a", &[]), sym("b", &[])),
+    ]);
+    let certificate = base
+        .check_constraints(&constraints, &[], &RelationLimits::default())
+        .expect("certificate");
+
+    assert_eq!(certificate.verdict(), &ConstraintVerdict::CoreUnsatisfiable);
+    assert!(certificate.is_core_unsatisfiable());
+    assert_eq!(certificate.solver(), None);
+    assert_eq!(certificate.evidence(), None);
+    assert!(!certificate.proves_satisfiable());
+    assert!(!certificate.is_unknown());
+    assert!(!matches!(
+        certificate.verdict(),
+        ConstraintVerdict::Solver(ConstraintEvidence::Refuted)
+    ));
+}
+
+#[test]
+fn core_unsatisfiable_never_constructs_a_solver() {
+    let base = validator(&[("a", 0), ("b", 0)], Vec::new(), SmtConfig::default());
+    let constraints = set(vec![
+        TermConstraint::Equal(sym("a", &[]), sym("b", &[])),
+        TermConstraint::NotEqual(sym("a", &[]), sym("b", &[])),
+    ]);
+    let certificate = base
+        .check_constraints(&constraints, &[], &RelationLimits::default())
+        .expect("certificate");
+
+    // The structural shape of "no solver ran": no encoding, no assertion,
+    // no variable, no rule. The live ordering proof (a drifted profile is
+    // never consulted) is the in-file unit test
+    // `core_verdicts_never_reach_the_process_global_boundary`.
+    assert_eq!(certificate.solver(), None);
+    assert_eq!(certificate.resources().assertions, 0);
+    assert_eq!(certificate.resources().term_nodes, 0);
+    assert_eq!(certificate.resources().variables, 0);
+    assert_eq!(certificate.resources().existentials, 0);
+    assert_eq!(certificate.resources().rules, 0);
+    assert_eq!(certificate.resources().residuals, 0);
+}
+
+#[test]
+fn existential_holes_are_admitted_as_free_constants() {
+    let base = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let constraints = set(vec![TermConstraint::NotEqual(var("?0.3"), sym("a", &[]))]);
+    let certificate = base
+        .check_constraints(&constraints, &[hole(0, 3)], &RelationLimits::default())
+        .expect("certificate");
+    let ConstraintVerdict::Solver(ConstraintEvidence::Satisfiable(summary)) = certificate.verdict()
+    else {
+        panic!("the hole is an unconstrained constant: {:?}", certificate.verdict());
+    };
+    assert_eq!(summary.existentials(), 1);
+    assert_eq!(summary.free_variables(), 1);
+    assert_eq!(certificate.resources().existentials, 1);
+}
+
+#[test]
+fn undeclared_and_duplicate_existentials_are_typed_errors() {
+    let base = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let constraints = set(vec![TermConstraint::NotEqual(var("?0.3"), sym("a", &[]))]);
+    let limits = RelationLimits::default();
+
+    assert_eq!(
+        base.check_constraints(&constraints, &[hole(1, 3)], &limits)
+            .expect_err("a hole that never occurs says nothing"),
+        RelationError::UndeclaredExistential { ordinal: 0 }
+    );
+    assert_eq!(
+        base.check_constraints(&constraints, &[hole(0, 3), hole(0, 3)], &limits)
+            .expect_err("a duplicate hole is a typed rejection"),
+        RelationError::DuplicateExistential { ordinal: 1 }
+    );
+}
+
+#[test]
+fn constraint_certificate_binds_relation_system_config_and_profile() {
+    let rules = || vec![checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]))];
+    let entries = [("f", 1), ("g", 1), ("a", 0), ("b", 0)];
+    let constraints = || set(vec![TermConstraint::NotEqual(var("X"), sym("a", &[]))]);
+    let limits = RelationLimits::default();
+
+    let base = validator(&entries, rules(), SmtConfig::default());
+    let first = base
+        .check_constraints(&constraints(), &[], &limits)
+        .expect("certificate");
+
+    // (b) one extra rule changes the system identity.
+    let wider = validator(
+        &entries,
+        vec![
+            checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")])),
+            checked_rule(sym("g", &[var("x")]), sym("f", &[var("x")])),
+        ],
+        SmtConfig::default(),
+    );
+    let second = wider
+        .check_constraints(&constraints(), &[], &limits)
+        .expect("certificate");
+    assert_ne!(first.system_hash(), second.system_hash());
+
+    // (c) one extra residual changes the constrained-relation identity.
+    let third = base
+        .check_constraints(
+            &set(vec![
+                TermConstraint::NotEqual(var("X"), sym("a", &[])),
+                TermConstraint::NotEqual(var("Y"), sym("b", &[])),
+            ]),
+            &[],
+            &limits,
+        )
+        .expect("certificate");
+    assert_ne!(first.relation_hash(), third.relation_hash());
+
+    // (d) a different timeout changes the configuration and profile identity.
+    let config = SmtConfig::new(5_000).expect("5 s");
+    let fourth = validator(&entries, rules(), config)
+        .check_constraints(&constraints(), &[], &limits)
+        .expect("certificate");
+    assert_ne!(first.config_hash(), fourth.config_hash());
+    assert_ne!(first.profile_hash(), fourth.profile_hash());
+
+    // The signature identity is shared by all four.
+    for other in [&second, &third, &fourth] {
+        assert_eq!(first.signature_hash(), other.signature_hash());
+    }
+    assert_eq!(first.signature_hash(), signature(&entries).digest());
+    assert_eq!(first.system_hash(), system_hash(base.signature(), base.system()));
+    assert_eq!(
+        first.profile_hash(),
+        SolverProfile::digest(SmtConfig::default().timeout_ms())
+    );
+}
+
+#[test]
+fn constraint_certificate_digest_is_deterministic() {
+    let limits = RelationLimits::default();
+    let constraints = || set(vec![TermConstraint::NotEqual(var("X"), sym("a", &[]))]);
+    let base = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+
+    let first = base
+        .check_constraints(&constraints(), &[], &limits)
+        .expect("certificate");
+    let second = base
+        .check_constraints(&constraints(), &[], &limits)
+        .expect("certificate");
+    assert_eq!(first, second);
+    assert_eq!(first.digest(), second.digest());
+
+    let core = base
+        .check_constraints(
+            &set(vec![
+                TermConstraint::Equal(sym("a", &[]), sym("a", &[])),
+                TermConstraint::NotEqual(var("X"), var("X")),
+            ]),
+            &[],
+            &limits,
+        )
+        .expect("certificate");
+    assert!(core.is_core_unsatisfiable());
+    assert_ne!(first.digest(), core.digest());
+}
+
+#[test]
+fn satisfiable_evidence_carries_no_raw_solver_text() {
+    let base = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let certificate = base
+        .check_constraints(
+            &set(vec![TermConstraint::NotEqual(var("X"), sym("a", &[]))]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect("certificate");
+    assert!(certificate.proves_satisfiable());
+
+    // `assertions` is an enumerated public count of this observation, so
+    // "assert" itself is legitimate text; solver transcript markers are not.
+    let rendered = format!("{certificate:?}");
+    for forbidden in ["define-fun", "declare-fun", "check-sat", "\n", "?"] {
+        assert!(
+            !rendered.contains(forbidden),
+            "certificate debug output leaked {forbidden}: {rendered}"
+        );
+    }
+    let evidence = format!("{:?}", certificate.evidence());
+    for forbidden in ["define-fun", "declare-fun", "check-sat", "\n"] {
+        assert!(
+            !evidence.contains(forbidden),
+            "evidence debug output leaked {forbidden}: {evidence}"
+        );
+    }
+}
+
+#[test]
+fn constraint_unknown_is_never_satisfiable() {
+    // The frozen 1 ms profile cannot decide 250 quantified axioms over a
+    // large residual. The residual term stays inside the relation ceilings
+    // (4096 nodes / 64 depth), which is stricter than the SMT ceiling.
+    let mut rules = Vec::new();
+    for index in 0..250u32 {
+        let variable = var(&format!("x{index}"));
+        let mut body = vec![sym(&format!("c{index}"), &[])];
+        body.extend(core::iter::repeat_n(variable, 7));
+        rules.push(checked_rule(
+            sym("g", &[sym("f", &body)]),
+            sym("f", &body),
+        ));
+    }
+    let mut level: Vec<Term> = (0..512u32)
+        .map(|index| sym(&format!("c{}", index % 250), &[]))
+        .collect();
+    while level.len() > 1 {
+        let mut nodes = level.into_iter();
+        let mut parents = Vec::new();
+        while let Some(first) = nodes.next() {
+            let mut children = vec![first];
+            children.extend(nodes.by_ref().take(7));
+            parents.push(sym("f", &children));
+        }
+        level = parents;
+    }
+    let huge = level.pop().expect("one complete tree");
+
+    let mut table: Vec<(String, usize)> = vec![
+        (String::from("f"), 8),
+        (String::from("g"), 1),
+        (String::from("b"), 0),
+    ];
+    table.extend((0..250u32).map(|index| (format!("c{index}"), 0)));
+    let declarations: Vec<(&str, usize)> = table
+        .iter()
+        .map(|(name, arity)| (name.as_str(), *arity))
+        .collect();
+
+    let config = SmtConfig::new(1)
+        .expect("1 ms")
+        .with_rules(256)
+        .expect("tightened rules");
+    let base = validator(&declarations, rules, config);
+    let certificate = base
+        .check_constraints(
+            &set(vec![TermConstraint::NotEqual(huge, var("Y"))]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect("certificate");
+
+    match certificate.verdict() {
+        ConstraintVerdict::Solver(ConstraintEvidence::Unknown(reason)) => {
+            assert!(!certificate.proves_satisfiable());
+            assert!(!certificate.is_core_unsatisfiable());
+            assert!(certificate.is_unknown());
+            assert!(matches!(reason, UnknownReason::Timeout));
+        }
+        other => panic!("the frozen 1 ms profile decided the obligation: {other:?}"),
+    }
+}
+
+#[test]
+fn unchecked_rule_systems_and_malformed_signatures_are_rejected_at_construction() {
+    let unchecked = Rule::new_unchecked(sym("a", &[]), var("x"));
+    assert_eq!(
+        Z3RelationValidator::new(
+            signature(&[("a", 0)]),
+            system(vec![unchecked]),
+            SmtConfig::default(),
+        )
+        .expect_err("an RHS-only variable is not an axiom"),
+        SmtError::UnboundRuleVariable { ordinal: 0 }
+    );
+
+    assert_eq!(
+        Signature::new(vec![ranked("f", 1), ranked("f", 2)]),
+        Err(SmtError::RankConflict {
+            ordinal: 1,
+            arity: 2,
+            declared: 1,
+        })
+    );
+    assert_eq!(Signature::new(Vec::new()), Err(SmtError::EmptySignature));
+}
+
+#[test]
+fn constraint_assertions_respect_the_configured_ceiling() {
+    let config = SmtConfig::default()
+        .with_assertions(2)
+        .expect("tightened assertion ceiling");
+    let base = validator(
+        &[("f", 1), ("g", 1), ("a", 0), ("b", 0)],
+        vec![checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]))],
+        config,
+    );
+    let error = base
+        .check_constraints(
+            &set(vec![
+                TermConstraint::NotEqual(var("X"), sym("a", &[])),
+                TermConstraint::NotEqual(var("Y"), sym("b", &[])),
+            ]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect_err("one rule plus two residuals exceeds two assertions");
+    assert_smt_limit(error, "smt assertions", 2);
+}
+
+#[test]
+fn arithmetic_spelled_symbols_stay_uninterpreted() {
+    // `+(zero, X) != X` is satisfiable only because `+`, `zero`, and `ite`
+    // are uninterpreted here: attaching integer arithmetic would make
+    // `+(zero, X) = X` and refute the residual.
+    let base = validator(
+        &[("+", 2), ("ite", 3), ("zero", 0)],
+        Vec::new(),
+        SmtConfig::default(),
+    );
+    let certificate = base
+        .check_constraints(
+            &set(vec![TermConstraint::NotEqual(
+                sym("+", &[sym("zero", &[]), var("X")]),
+                var("X"),
+            )]),
+            &[],
+            &RelationLimits::default(),
+        )
+        .expect("certificate");
+    let ConstraintVerdict::Solver(ConstraintEvidence::Satisfiable(summary)) = certificate.verdict()
+    else {
+        panic!(
+            "no arithmetic theory may be attached: {:?}",
+            certificate.verdict()
+        );
+    };
+    assert_eq!(summary.free_variables(), 1);
+    assert_eq!(summary.distinct_classes(), 2);
 }

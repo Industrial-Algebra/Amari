@@ -322,7 +322,7 @@ fn drop_term_stack_safe(root: Term) {
 
 /// Reject host-global settings Z3 would otherwise read before Amari's local
 /// parameters take effect. No value is changed and no diagnostic text is kept.
-fn enforce_process_global_boundary() -> Result<(), SmtError> {
+pub(super) fn enforce_process_global_boundary() -> Result<(), SmtError> {
     if !INITIALIZED.load(Ordering::Acquire) {
         return Err(SmtError::Backend {
             kind: BackendFailureKind::InitializationRequired,
@@ -382,7 +382,7 @@ pub fn classify_unknown_reason(reason: Option<&str>) -> UnknownReason {
 /// model proves their values equal. The scan is O(n^2) model evaluations
 /// with `n` bounded by the validated variable ceiling. No Z3 text leaves
 /// this function.
-fn summarize(solver: &Solver, query: &BuiltQuery) -> Result<RefutationSummary, SmtError> {
+pub(super) fn summarize(solver: &Solver, query: &BuiltQuery) -> Result<RefutationSummary, SmtError> {
     let unavailable = SmtError::Backend {
         kind: BackendFailureKind::ModelUnavailable,
     };

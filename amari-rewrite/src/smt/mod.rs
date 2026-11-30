@@ -88,7 +88,7 @@ pub use relation::{
     classify_constraint_outcome, encode_constraints, relation_hash, ConstraintCertificate,
     ConstraintClass, ConstraintEvidence, ConstraintObservation, ConstraintVerdict,
     EncodedConstraintSide, EncodedConstraints, RelationError, RoundTripCertificate,
-    RoundTripEvidence, RoundTripObservation, SatisfiabilitySummary,
+    RoundTripEvidence, RoundTripObservation, SatisfiabilitySummary, Z3RelationValidator,
 };
 pub use signature::Signature;
 #[cfg(test)]

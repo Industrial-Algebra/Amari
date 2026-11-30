@@ -65,18 +65,31 @@
 //! [`SmtConfig`], and both meters charge before the work they bound. Only
 //! tighten-only ceilings are used; no new ceiling type is introduced.
 
-use alloc::string::String;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::error::RewriteError;
-use crate::relation::{ConstraintOutcome, ConstraintSet, LogicVar, Sha256Digest, TermConstraint};
-use crate::trs::Term;
+use z3::ast::{Ast, Dynamic};
+use z3::{FuncDecl, SatResult, Solver, Sort, Tactic};
 
-use super::certificate::{RefutationSummary, SolverIdentity, UnknownReason};
-use super::config::{count_u64, push_text, SmtResources};
+use crate::error::RewriteError;
+use crate::relation::{
+    ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources, Sha256Digest,
+    TermConstraint,
+};
+use crate::trs::{Term, TermSystem};
+
+use super::certificate::{system_hash, RefutationSummary, SolverIdentity, UnknownReason};
+use super::config::{count_u64, push_text, SmtConfig, SmtResources, SolverProfile};
 use super::signature::Signature;
-use super::translate::MAX_TERM_DEPTH;
-use super::SmtError;
+use super::solver::{
+    classify_unknown_reason, enforce_process_global_boundary, Z3_BOUNDARY, Z3RewriteSolver,
+};
+use super::translate::{
+    build_axiom, encode_query, encode_rule, free_variable_name, function_name, term_sort,
+    MAX_TERM_DEPTH,
+};
+use super::{BackendFailureKind, SmtError};
 
 /// Frame label for the constrained-relation identity.
 const RELATION_FRAME: &str = "amari.smt.relation/v1";
@@ -1004,5 +1017,479 @@ impl RoundTripCertificate {
             bindings,
             resources,
         }
+    }
+}
+
+// ---- the validator ------------------------------------------------------
+
+/// A validated relation/residual obligation set over vendored Z3.
+///
+/// Composes the admitted [`Z3RewriteSolver`]: signature, rule system, and
+/// configuration are admitted exactly once, under Task 50's normative order,
+/// and the frozen profile identity is inherited unchanged (profile v9).
+/// Holds plain data only (`Send + Sync`): every Z3 object is constructed and
+/// dropped inside the check methods on the calling thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Z3RelationValidator {
+    solver: Z3RewriteSolver,
+}
+
+impl Z3RelationValidator {
+    /// Admit the signature/rule system/configuration through
+    /// [`Z3RewriteSolver::new`] (no Z3 object is created).
+    pub fn new(
+        signature: Signature,
+        system: TermSystem,
+        config: SmtConfig,
+    ) -> Result<Self, SmtError> {
+        Z3RewriteSolver::new(signature, system, config).map(|solver| Self { solver })
+    }
+
+    /// The composed, admitted rewrite solver.
+    pub fn solver(&self) -> &Z3RewriteSolver {
+        &self.solver
+    }
+
+    /// The validated signature.
+    pub fn signature(&self) -> &Signature {
+        self.solver.signature()
+    }
+
+    /// The validated rule system.
+    pub fn system(&self) -> &TermSystem {
+        self.solver.system()
+    }
+
+    /// The validated ceilings and timeout.
+    pub fn config(&self) -> &SmtConfig {
+        self.solver.config()
+    }
+
+    /// Decide whether the normalized residual constraints are realizable
+    /// under the rule axioms.
+    ///
+    /// Admission order is normative: borrowed terms are metered under
+    /// `limits`, the existentials are admitted, core normalization decides
+    /// the set, the assertion ceiling is checked, and only then are the
+    /// residuals encoded, hashed, and handed to the frozen profile. A core
+    /// verdict returns before any hash, boundary check, or Z3 object exists.
+    pub fn check_constraints(
+        &self,
+        constraints: &ConstraintSet,
+        existentials: &[LogicVar],
+        limits: &RelationLimits,
+    ) -> Result<ConstraintCertificate, RelationError> {
+        let _guard = Z3_BOUNDARY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.check_constraints_locked(constraints, existentials, limits)
+    }
+
+    /// [`Self::check_constraints`] under an already-held process boundary.
+    fn check_constraints_locked(
+        &self,
+        constraints: &ConstraintSet,
+        existentials: &[LogicVar],
+        limits: &RelationLimits,
+    ) -> Result<ConstraintCertificate, RelationError> {
+        let config = self.solver.config();
+
+        // 1. Borrowed term admission: no allocation, no hash, no support.
+        let mut admission = RelationResources::new(limits);
+        admission.record_constraints(constraints.len())?;
+        let mut total_nodes = 0usize;
+        for constraint in constraints.constraints() {
+            let (left, right) = match constraint {
+                TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
+                    (left, right)
+                }
+            };
+            for side in [left, right] {
+                let (nodes, depth) = shape(side, &mut admission)?;
+                admission.record_term(nodes, depth)?;
+                total_nodes = total_nodes.saturating_add(nodes);
+            }
+        }
+        // Charge the canonicalization pass BEFORE any digest is computed.
+        admission.record_operations(total_nodes.saturating_add(constraints.len()))?;
+
+        // 2. Existential admission.
+        if existentials.len() > config.max_variables() {
+            return Err(RelationError::Smt(SmtError::LimitExceeded {
+                resource: "smt variables",
+                limit: config.max_variables(),
+            }));
+        }
+        for (ordinal, existential) in existentials.iter().enumerate() {
+            let spelling = existential.to_string();
+            if spelling.len() > Signature::MAX_IDENTIFIER_BYTES {
+                return Err(RelationError::Smt(SmtError::IdentifierTooLong {
+                    node: ordinal,
+                    value: spelling.len(),
+                    limit: Signature::MAX_IDENTIFIER_BYTES,
+                }));
+            }
+            if existentials[..ordinal]
+                .iter()
+                .any(|known| known == existential)
+            {
+                return Err(RelationError::DuplicateExistential { ordinal });
+            }
+        }
+
+        // 3. Core normalization decides the set; a core verdict ends here.
+        match constraints.normalize(limits)? {
+            ConstraintOutcome::Unsatisfiable => {
+                Ok(self.core_certificate(ConstraintVerdict::CoreUnsatisfiable))
+            }
+            ConstraintOutcome::UnsupportedTheory => {
+                Ok(self.core_certificate(ConstraintVerdict::CoreUnsupportedTheory))
+            }
+            ConstraintOutcome::Satisfiable { residuals, .. } => {
+                // The substitution has already been applied to the
+                // residuals and solved variables are eliminated.
+                self.constraint_obligation(&residuals, existentials)
+            }
+        }
+    }
+
+    /// A core verdict carried without a solver, an encoding, or a term hash.
+    fn core_certificate(&self, verdict: ConstraintVerdict) -> ConstraintCertificate {
+        let config = self.solver.config();
+        ConstraintCertificate::issue(
+            verdict,
+            None,
+            ConstraintBindings {
+                signature: self.solver.signature().digest(),
+                system: system_hash(self.solver.signature(), self.solver.system()),
+                config: config.digest(),
+                profile: SolverProfile::digest(config.timeout_ms()),
+                // No obligation existed, so no constrained relation was
+                // decided: the relation slot is the zero sentinel.
+                relation: Sha256Digest::from_bytes([0u8; 32]),
+            },
+            ConstraintObservation {
+                term_nodes: 0,
+                variables: 0,
+                existentials: 0,
+                rules: 0,
+                residuals: 0,
+                assertions: 0,
+            },
+        )
+    }
+
+    /// Steps 4-8 of the constraint obligation.
+    fn constraint_obligation(
+        &self,
+        residuals: &[TermConstraint],
+        existentials: &[LogicVar],
+    ) -> Result<ConstraintCertificate, RelationError> {
+        let config = self.solver.config();
+        let rules = self.solver.system().rules().len();
+        let assertions = rules.saturating_add(residuals.len());
+        if assertions > config.max_assertions() {
+            return Err(RelationError::Smt(SmtError::LimitExceeded {
+                resource: "smt assertions",
+                limit: config.max_assertions(),
+            }));
+        }
+
+        let mut resources = SmtResources::new(config);
+        let encoded =
+            encode_constraints(self.solver.signature(), residuals, existentials, &mut resources)?;
+
+        let bindings = ConstraintBindings {
+            signature: self.solver.signature().digest(),
+            system: system_hash(self.solver.signature(), self.solver.system()),
+            config: config.digest(),
+            profile: SolverProfile::digest(config.timeout_ms()),
+            relation: relation_hash(residuals, existentials),
+        };
+
+        enforce_process_global_boundary()?;
+
+        let context = SolverProfile::context();
+        z3::with_z3_config(&context, move || {
+            let signature = self.solver.signature();
+            let sort = term_sort(signature);
+            let mut declarations: BTreeMap<usize, FuncDecl> = BTreeMap::new();
+            let solver = Tactic::new(SolverProfile::TACTIC).solver();
+            solver.set_params(&SolverProfile::parameters(config.timeout_ms()));
+
+            let mut rule_nodes = 0usize;
+            for rule in self.solver.system().rules() {
+                let mut rule_resources = SmtResources::new(config);
+                let encoded_rule = encode_rule(signature, rule, &mut rule_resources)?;
+                solver.assert(build_axiom(
+                    &encoded_rule,
+                    signature,
+                    &sort,
+                    &mut declarations,
+                ));
+                rule_nodes = rule_nodes.saturating_add(rule_resources.term_nodes());
+            }
+
+            let mut pairs: Vec<(Dynamic, Dynamic)> = Vec::new();
+            for (index, (left, right)) in encoded.sides().iter().enumerate() {
+                let left_value = build_side(left, signature, &sort, &mut declarations);
+                let right_value = build_side(right, signature, &sort, &mut declarations);
+                let assertion = if encoded.disequalities()[index] {
+                    left_value.ne(right_value.clone())
+                } else {
+                    left_value.eq(right_value.clone())
+                };
+                solver.assert(assertion);
+                pairs.push((left_value, right_value));
+            }
+
+            // Exhaustive: no wildcard arm.
+            let evidence = match solver.check() {
+                SatResult::Sat => ConstraintEvidence::Satisfiable(summarize_witness(
+                    &solver, &encoded, &pairs,
+                )?),
+                SatResult::Unsat => ConstraintEvidence::Refuted,
+                SatResult::Unknown => ConstraintEvidence::Unknown(classify_unknown_reason(
+                    solver.get_reason_unknown().as_deref(),
+                )),
+            };
+
+            let observation = ConstraintObservation {
+                term_nodes: rule_nodes.saturating_add(encoded.node_count()),
+                variables: encoded.variable_count(),
+                existentials: encoded.existentials().len(),
+                rules,
+                residuals: encoded.len(),
+                assertions,
+            };
+
+            Ok(ConstraintCertificate::issue(
+                ConstraintVerdict::Solver(evidence),
+                Some(SolverIdentity::fixed()),
+                bindings,
+                observation,
+            ))
+        })
+    }
+}
+
+/// Iterative shape walk over one borrowed term.
+///
+/// Charges one operation per visited node and enforces the per-term node and
+/// depth ceilings as it goes, so an oversized term is abandoned at the
+/// ceiling instead of being walked (or queued) to the end first.
+fn shape(term: &Term, resources: &mut RelationResources) -> Result<(usize, usize), RewriteError> {
+    let mut nodes = 0usize;
+    let mut max_depth = 1usize;
+    let mut worklist: Vec<(&Term, usize)> = Vec::from([(term, 1)]);
+    while let Some((current, depth)) = worklist.pop() {
+        resources.record_operations(1)?;
+        nodes = nodes.saturating_add(1);
+        max_depth = max_depth.max(depth);
+        resources.record_term(nodes, max_depth)?;
+        if let Term::Sym(_, args) = current {
+            for argument in args.iter().rev() {
+                worklist.push((argument, depth.saturating_add(1)));
+            }
+        }
+    }
+    Ok((nodes, max_depth))
+}
+
+/// Build one encoded constraint side's Z3 AST.
+///
+/// The encoder admitted every ordinal, arity, and variable index against
+/// this signature, so indexing cannot fail. Descendants are consumed in
+/// reverse preorder, exactly as the query builder does.
+fn build_side(
+    side: &EncodedConstraintSide,
+    signature: &Signature,
+    sort: &Sort,
+    declarations: &mut BTreeMap<usize, FuncDecl>,
+) -> Dynamic {
+    let mut values: Vec<Dynamic> = Vec::new();
+    for node in side.descendants.iter().rev() {
+        match node {
+            ConstraintNode::Var { index } => values.push(term_constant(*index, sort)),
+            ConstraintNode::App { ordinal, arity } => {
+                let mut arguments = values.split_off(values.len().saturating_sub(*arity));
+                arguments.reverse();
+                values.push(apply(
+                    *ordinal,
+                    *arity,
+                    &arguments,
+                    declarations,
+                    sort,
+                    signature,
+                ));
+            }
+        }
+    }
+    match &side.root {
+        ConstraintNode::Var { index } => term_constant(*index, sort),
+        ConstraintNode::App { ordinal, arity } => {
+            let mut arguments = values;
+            arguments.reverse();
+            apply(
+                *ordinal,
+                *arity,
+                &arguments,
+                declarations,
+                sort,
+                signature,
+            )
+        }
+    }
+}
+
+/// One positional constant of the obligation's sort.
+fn term_constant(index: usize, sort: &Sort) -> Dynamic {
+    Dynamic::new_const(free_variable_name(index).as_str(), sort)
+}
+
+/// Apply a function, declaring it once per obligation.
+fn apply(
+    ordinal: usize,
+    arity: usize,
+    arguments: &[Dynamic],
+    declarations: &mut BTreeMap<usize, FuncDecl>,
+    sort: &Sort,
+    signature: &Signature,
+) -> Dynamic {
+    let declaration = declarations.entry(ordinal).or_insert_with(|| {
+        // The encoder admitted this ordinal and arity against this
+        // signature, so indexing cannot fail and the name is hashed only on
+        // the first application.
+        let function = function_name(&signature.symbols()[ordinal]);
+        let domain: Vec<&Sort> = core::iter::repeat_n(sort, arity).collect();
+        FuncDecl::new(function.as_str(), &domain, sort)
+    });
+    let references: Vec<&dyn Ast> = arguments
+        .iter()
+        .map(|argument| argument as &dyn Ast)
+        .collect();
+    declaration.apply(&references)
+}
+
+/// Reduce one admitted model to counts.
+///
+/// Every residual is checked against the completing model first, then the
+/// free constants and both sides of every residual are classified by
+/// first-occurrence equality. The scan is O(n^2) model evaluations with `n`
+/// bounded by the validated ceilings. No Z3 text leaves this function.
+fn summarize_witness(
+    solver: &Solver,
+    encoded: &EncodedConstraints,
+    pairs: &[(Dynamic, Dynamic)],
+) -> Result<SatisfiabilitySummary, SmtError> {
+    let unavailable = SmtError::Backend {
+        kind: BackendFailureKind::ModelUnavailable,
+    };
+    let Some(model) = solver.get_model() else {
+        return Err(unavailable);
+    };
+    for (index, (left, right)) in pairs.iter().enumerate() {
+        let asserted = if encoded.disequalities()[index] {
+            left.ne(right.clone())
+        } else {
+            left.eq(right.clone())
+        };
+        let realized = model
+            .eval(&asserted, true)
+            .and_then(|value| value.as_bool());
+        if !matches!(realized, Some(true)) {
+            return Err(unavailable);
+        }
+    }
+    let mut representatives: Vec<Dynamic> = Vec::new();
+    for (left, right) in pairs {
+        for side in [left, right] {
+            let Some(value) = model.eval(side, true) else {
+                return Err(unavailable);
+            };
+            let mut seen = false;
+            for representative in &representatives {
+                let comparison = model
+                    .eval(&representative.eq(value.clone()), true)
+                    .and_then(|equality| equality.as_bool());
+                if matches!(comparison, Some(true)) {
+                    seen = true;
+                    break;
+                }
+            }
+            if !seen {
+                representatives.push(value);
+            }
+        }
+    }
+    Ok(SatisfiabilitySummary::new(
+        encoded.variable_count(),
+        representatives.len(),
+        encoded.existentials().len(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relation::RankedSymbol;
+
+    fn set(constraints: Vec<TermConstraint>) -> ConstraintSet {
+        let mut set = ConstraintSet::new();
+        for constraint in constraints {
+            set.insert(constraint);
+        }
+        set
+    }
+
+    #[test]
+    fn core_verdicts_never_reach_the_process_global_boundary() {
+        // Crate-internal: Z3_BOUNDARY and the solver globals are reachable
+        // here, which an integration test cannot do. The boundary is held
+        // for the whole test, so the live obligation is driven through the
+        // locked entry point.
+        Z3RewriteSolver::initialize().expect("initialize test globals");
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let signature = Signature::new(Vec::from([
+            RankedSymbol::new("a", 0),
+            RankedSymbol::new("b", 0),
+        ]))
+        .expect("valid signature");
+        let validator =
+            Z3RelationValidator::new(signature, TermSystem::default(), SmtConfig::default())
+                .expect("valid validator");
+
+        // A core-contradictory set is decided WITHOUT consulting globals …
+        let core = validator
+            .check_constraints_locked(
+                &set(Vec::from([
+                    TermConstraint::Equal(Term::constant("a"), Term::constant("b")),
+                    TermConstraint::NotEqual(Term::constant("a"), Term::constant("b")),
+                ])),
+                &[],
+                &RelationLimits::default(),
+            )
+            .expect("core verdict");
+        assert!(core.is_core_unsatisfiable());
+        assert_eq!(core.solver(), None);
+
+        // … while a live obligation with a drifted profile is a typed
+        // rejection, and the drift is restored before anything is asserted.
+        z3::set_global_param("sat.euf", "true");
+        let drifted = validator.check_constraints_locked(
+            &set(Vec::from([TermConstraint::NotEqual(
+                Term::var("X"),
+                Term::constant("a"),
+            )])),
+            &[],
+            &RelationLimits::default(),
+        );
+        z3::set_global_param("sat.euf", "false");
+        assert_eq!(
+            drifted.expect_err("drifted globals are a typed rejection"),
+            RelationError::Smt(SmtError::Backend {
+                kind: BackendFailureKind::AmbientConfiguration,
+            })
+        );
     }
 }
