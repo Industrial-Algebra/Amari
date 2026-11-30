@@ -202,11 +202,14 @@ impl ConstraintSet {
         residuals.sort_by_key(TermConstraint::canonical_digest);
         resources.record_operations(residuals.len())?;
         let mut seen = BTreeSet::new();
-        for residual in &residuals {
+        let mut deduped = Vec::new();
+        for residual in residuals {
             resources.record_operations(1)?;
-            seen.insert(residual.clone());
+            if seen.insert(residual.clone()) {
+                deduped.push(residual);
+            }
         }
-        residuals.retain(|residual| seen.contains(residual));
+        let residuals = deduped;
         Ok(ConstraintOutcome::Satisfiable {
             substitution,
             residuals,

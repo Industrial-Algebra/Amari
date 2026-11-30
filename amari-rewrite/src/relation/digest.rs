@@ -8,6 +8,7 @@
 //! variables by first structural occurrence (preorder), so
 //! alpha-equivalent terms hash identically regardless of caller names.
 
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -127,7 +128,8 @@ fn hex_value(byte: u8) -> Option<u8> {
 /// budget, which can never be exhausted.
 pub(crate) fn encode_term(term: &Term, variables: &mut Vec<String>, out: &mut Vec<u8>) {
     let mut resources = RelationResources::unbounded();
-    let _encoded = encode_term_metered(term, variables, out, &mut resources);
+    let mut indices = BTreeMap::new();
+    let _encoded = encode_term_metered(term, variables, &mut indices, out, &mut resources);
 }
 
 /// Metered canonical encoding.
@@ -142,9 +144,15 @@ pub(crate) fn encode_term(term: &Term, variables: &mut Vec<String>, out: &mut Ve
 pub(crate) fn encode_term_metered(
     term: &Term,
     variables: &mut Vec<String>,
+    indices: &mut BTreeMap<String, usize>,
     out: &mut Vec<u8>,
     resources: &mut RelationResources,
 ) -> RewriteResult<()> {
+    if indices.is_empty() {
+        for (index, name) in variables.iter().enumerate() {
+            indices.entry(name.clone()).or_insert(index);
+        }
+    }
     let mut stack = Vec::from([term]);
     while let Some(node) = stack.pop() {
         resources.record_operations(1)?;
@@ -152,21 +160,14 @@ pub(crate) fn encode_term_metered(
             Term::Var(variable) => {
                 resources.record_operations(1)?;
                 let name = variable.to_string();
-                let mut known = None;
-                for (index, existing) in variables.iter().enumerate() {
+                let index = if let Some(index) = indices.get(&name) {
+                    *index
+                } else {
                     resources.record_operations(1)?;
-                    if *existing == name {
-                        known = Some(index);
-                        break;
-                    }
-                }
-                let index = match known {
-                    Some(index) => index,
-                    None => {
-                        resources.record_operations(1)?;
-                        variables.push(name);
-                        variables.len() - 1
-                    }
+                    let index = variables.len();
+                    variables.push(name.clone());
+                    indices.insert(name, index);
+                    index
                 };
                 out.push(0x00);
                 push_u32(out, index as u32);

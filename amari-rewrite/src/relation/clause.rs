@@ -48,8 +48,21 @@ impl RuleId {
     ) -> RewriteResult<Self> {
         let mut variables = Vec::new();
         let mut encoding = Vec::new();
-        encode_term_metered(rule.lhs(), &mut variables, &mut encoding, resources)?;
-        encode_term_metered(rule.rhs(), &mut variables, &mut encoding, resources)?;
+        let mut indices = alloc::collections::BTreeMap::new();
+        encode_term_metered(
+            rule.lhs(),
+            &mut variables,
+            &mut indices,
+            &mut encoding,
+            resources,
+        )?;
+        encode_term_metered(
+            rule.rhs(),
+            &mut variables,
+            &mut indices,
+            &mut encoding,
+            resources,
+        )?;
         // The digest reads every payload byte and the frame: charge
         // them BEFORE the hash is computed.
         resources.record_operations(encoding.len().saturating_add(1))?;

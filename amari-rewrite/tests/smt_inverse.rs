@@ -54,6 +54,13 @@ fn var(name: &str) -> Term {
     Term::var(name)
 }
 
+fn canonical_hash_for_test(
+    residuals: &[TermConstraint],
+    existentials: &[LogicVar],
+) -> Sha256Digest {
+    amari_rewrite::smt::relation_hash(residuals, existentials)
+}
+
 fn set(constraints: Vec<TermConstraint>) -> ConstraintSet {
     let mut set = ConstraintSet::new();
     for constraint in constraints {
@@ -193,7 +200,10 @@ fn relation_hash_is_canonical_over_the_normalized_residual_set() {
     let first = normalized(&forward);
     let second = normalized(&reverse);
     assert_eq!(first, second, "normalization is order independent");
-    assert_eq!(relation_hash(&first, &[]), relation_hash(&second, &[]));
+    assert_eq!(
+        canonical_hash_for_test(&first, &[]),
+        canonical_hash_for_test(&second, &[])
+    );
 
     // Alpha-renaming is invisible.
     let renamed = set(vec![
@@ -201,8 +211,8 @@ fn relation_hash_is_canonical_over_the_normalized_residual_set() {
         TermConstraint::NotEqual(var("p"), sym("b", &[])),
     ]);
     assert_eq!(
-        relation_hash(&normalized(&renamed), &[]),
-        relation_hash(&first, &[])
+        canonical_hash_for_test(&normalized(&renamed), &[]),
+        canonical_hash_for_test(&first, &[])
     );
 
     // One residual differing changes the identity.
@@ -210,25 +220,34 @@ fn relation_hash_is_canonical_over_the_normalized_residual_set() {
         TermConstraint::NotEqual(var("x"), sym("a", &[])),
         TermConstraint::NotEqual(var("x"), sym("c", &[])),
     ];
-    assert_ne!(relation_hash(&different, &[]), relation_hash(&first, &[]));
+    assert_ne!(
+        canonical_hash_for_test(&different, &[]),
+        canonical_hash_for_test(&first, &[])
+    );
 
     // The residual count is bound.
-    assert_ne!(relation_hash(&first[..1], &[]), relation_hash(&first, &[]));
+    assert_ne!(
+        canonical_hash_for_test(&first[..1], &[]),
+        canonical_hash_for_test(&first, &[])
+    );
 }
 
 #[test]
 fn relation_hash_binds_the_declared_existentials() {
     let residuals = vec![TermConstraint::NotEqual(var("?0.3"), sym("a", &[]))];
-    let base = relation_hash(&residuals, &[hole(0, 3)]);
+    let base = canonical_hash_for_test(&residuals, &[hole(0, 3)]);
 
     // Determinism.
-    assert_eq!(base, relation_hash(&residuals.clone(), &[hole(0, 3)]));
+    assert_eq!(
+        base,
+        canonical_hash_for_test(&residuals.clone(), &[hole(0, 3)])
+    );
 
     // A different scope, a different index, and an absent hole all change
     // the constrained-relation identity.
-    assert_ne!(base, relation_hash(&residuals, &[hole(1, 3)]));
-    assert_ne!(base, relation_hash(&residuals, &[hole(0, 4)]));
-    assert_ne!(base, relation_hash(&residuals, &[]));
+    assert_ne!(base, canonical_hash_for_test(&residuals, &[hole(1, 3)]));
+    assert_ne!(base, canonical_hash_for_test(&residuals, &[hole(0, 4)]));
+    assert_ne!(base, canonical_hash_for_test(&residuals, &[]));
 }
 
 #[test]
@@ -238,15 +257,24 @@ fn relation_hash_separates_distinct_relations() {
         sym("f", &[var("x")]),
         sym("a", &[]),
     )];
-    assert_ne!(relation_hash(&constant, &[]), relation_hash(&applied, &[]));
+    assert_ne!(
+        canonical_hash_for_test(&constant, &[]),
+        canonical_hash_for_test(&applied, &[])
+    );
 
     // Side order is bound: the encoding carries which side is which.
     let reversed = vec![TermConstraint::NotEqual(sym("a", &[]), var("x"))];
-    assert_ne!(relation_hash(&constant, &[]), relation_hash(&reversed, &[]));
+    assert_ne!(
+        canonical_hash_for_test(&constant, &[]),
+        canonical_hash_for_test(&reversed, &[])
+    );
 
     // An equality residual is never the same relation as a disequality.
     let equality = vec![TermConstraint::Equal(sym("a", &[]), var("x"))];
-    assert_ne!(relation_hash(&constant, &[]), relation_hash(&equality, &[]));
+    assert_ne!(
+        canonical_hash_for_test(&constant, &[]),
+        canonical_hash_for_test(&equality, &[])
+    );
 }
 
 #[test]
@@ -366,7 +394,10 @@ fn constraint_encoding_is_alpha_canonical() {
     assert_eq!(encoded.variable_count(), 2);
     assert_eq!(encoded.node_count(), 5);
     assert_eq!(encoded.max_depth(), 2);
-    assert_eq!(relation_hash(&first, &[]), relation_hash(&renamed, &[]));
+    assert_eq!(
+        canonical_hash_for_test(&first, &[]),
+        canonical_hash_for_test(&renamed, &[])
+    );
 }
 
 #[test]
@@ -1375,8 +1406,8 @@ fn declared_holes_seed_relation_identity() {
     let first = TermConstraint::NotEqual(var(&hole.to_string()), sym("f", &[var("X")]));
     let second = TermConstraint::NotEqual(var("X"), sym("f", &[var(&hole.to_string())]));
     assert_ne!(
-        relation_hash(&[first], &[hole]),
-        relation_hash(&[second], &[hole]),
+        canonical_hash_for_test(&[first], &[hole]),
+        canonical_hash_for_test(&[second], &[hole]),
         "the same hole constrains different values in these relations"
     );
 }
@@ -1578,8 +1609,8 @@ fn polarity_is_compared_without_changing_side_order() {
     let left = TermConstraint::NotEqual(sym("a", &[]), sym("b", &[]));
     let right = TermConstraint::Equal(sym("a", &[]), sym("b", &[]));
     assert_ne!(
-        relation_hash(std::slice::from_ref(&left), &[]),
-        relation_hash(std::slice::from_ref(&right), &[])
+        canonical_hash_for_test(std::slice::from_ref(&left), &[]),
+        canonical_hash_for_test(std::slice::from_ref(&right), &[])
     );
     let signature = signature(&[("a", 0), ("b", 0)]);
     let encoded = encode_constraints(
@@ -1625,8 +1656,8 @@ fn conjunction_identity_preserves_variable_sharing() {
     let repeated = TermConstraint::NotEqual(var("X"), sym("b", &[]));
     let other = TermConstraint::NotEqual(var("Y"), sym("c", &[]));
     assert_ne!(
-        relation_hash(&[shared.clone(), repeated.clone(), other.clone()], &[]),
-        relation_hash(
+        canonical_hash_for_test(&[shared.clone(), repeated.clone(), other.clone()], &[]),
+        canonical_hash_for_test(
             &[
                 TermConstraint::NotEqual(var("X"), sym("a", &[])),
                 TermConstraint::NotEqual(var("Y"), sym("b", &[])),
@@ -1692,9 +1723,54 @@ fn tied_hole_permutations_preserve_relation_identity() {
     let reversed = [first[1].clone(), first[0].clone()];
     let holes = [hole(0, 0), hole(0, 1)];
     assert_eq!(
-        relation_hash(&first, &holes),
-        relation_hash(&reversed, &holes)
+        canonical_hash_for_test(&first, &holes),
+        canonical_hash_for_test(&reversed, &holes)
     );
+}
+
+#[test]
+fn multi_constraint_alpha_renaming_is_order_independent() {
+    let forward = Vec::from([
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+        TermConstraint::NotEqual(var("Y"), sym("b", &[])),
+    ]);
+    let renamed = Vec::from([
+        TermConstraint::NotEqual(var("Y"), sym("a", &[])),
+        TermConstraint::NotEqual(var("X"), sym("b", &[])),
+    ]);
+    assert_eq!(relation_hash(&forward, &[]), relation_hash(&renamed, &[]));
+}
+
+#[test]
+fn large_tied_set_is_order_independent() {
+    let residuals: Vec<TermConstraint> = (0..6)
+        .map(|index| TermConstraint::NotEqual(var(&format!("X{index}")), sym("a", &[])))
+        .chain(core::iter::once(TermConstraint::NotEqual(
+            var("X0"),
+            sym("b", &[]),
+        )))
+        .collect();
+    let mut reversed = residuals.clone();
+    reversed.reverse();
+    assert_eq!(
+        relation_hash(&residuals, &[]),
+        relation_hash(&reversed, &[])
+    );
+}
+
+#[test]
+fn core_normalization_deduplicates_exact_constraints() {
+    let set = set(vec![
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+    ]);
+    let outcome = set
+        .normalize(&RelationLimits::default())
+        .expect("normalize");
+    let ConstraintOutcome::Satisfiable { residuals, .. } = outcome else {
+        panic!("expected satisfiable residuals")
+    };
+    assert_eq!(residuals.len(), 1);
 }
 
 // ---- U5: source hygiene ------------------------------------------------

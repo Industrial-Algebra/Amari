@@ -274,10 +274,10 @@ pub enum ConstraintVerdict {
 /// is [`Z3RelationValidator::check_constraints`], which meters the set
 /// before this digest is computed.
 ///
-/// The residual vector is expected in canonical form. Per-constraint digests
-/// are computed with declared holes seeded first, then sorted and deduplicated
-/// by digest, so insertion order and alpha-renaming cannot change the set's
-/// identity while hole occurrence remains significant.
+/// The residual vector is expected in canonical form. Per-constraint local
+/// digests are combined with variable co-occurrence groups, so insertion order
+/// and alpha-renaming cannot change identity while sharing and declared-hole
+/// occurrence remain significant.
 pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) -> Sha256Digest {
     let residuals = canonical_residuals(residuals);
     let encoding = canonical_constraint_set_encoding(&residuals, existentials);
@@ -291,142 +291,66 @@ pub fn relation_hash(residuals: &[TermConstraint], existentials: &[LogicVar]) ->
     Sha256Digest::framed(RELATION_FRAME, &payload)
 }
 
-/// Encode one residual set with one shared variable namespace. Tied
-/// per-constraint keys are enumerated (up to 720 arrangements) and the
-/// lexicographically smallest full encoding wins, so residual order cannot
-/// change identity while variable sharing and declared holes remain bound.
+/// Encode one residual set with one shared variable namespace. Per-constraint
+/// local digests and co-occurrence groups make residual order and consistent
+/// variable renaming irrelevant without a permutation cap.
 fn canonical_constraint_set_encoding(
     residuals: &[TermConstraint],
     existentials: &[LogicVar],
 ) -> Vec<u8> {
-    let mut decorated: Vec<(Sha256Digest, &TermConstraint)> = residuals
-        .iter()
-        .map(|residual| {
-            (
-                constraint_digest_with_holes(residual, existentials),
-                residual,
-            )
-        })
-        .collect();
-    decorated.sort_by_key(|left| left.0);
-
-    let mut runs: Vec<core::ops::Range<usize>> = Vec::new();
-    let mut start = 0usize;
-    for index in 1..=decorated.len() {
-        if index == decorated.len() || decorated[index].0 != decorated[start].0 {
-            runs.push(start..index);
-            start = index;
-        }
-    }
-    let mut arrangements: u64 = 1;
-    for run in &runs {
-        let size = (run.end - run.start) as u64;
-        let mut factorial: u64 = 1;
-        for factor in 2..=size {
-            factorial = factorial.saturating_mul(factor);
-        }
-        arrangements = arrangements.saturating_mul(factorial);
-        if arrangements > 720 {
-            break;
-        }
-    }
-
-    let mut best: Option<Vec<u8>> = None;
-    if arrangements <= 720 && !runs.is_empty() {
-        let run_perms: Vec<Vec<Vec<usize>>> = runs
-            .iter()
-            .map(|run| permutations(run.end - run.start))
-            .collect();
-        let mut odometer = vec![0usize; runs.len()];
-        'arrangements: loop {
-            let mut order: Vec<&TermConstraint> = Vec::with_capacity(residuals.len());
-            for (slot, run) in runs.iter().enumerate() {
-                for &local in &run_perms[slot][odometer[slot]] {
-                    order.push(decorated[run.start + local].1);
-                }
-            }
-            let encoding = encode_constraint_set(&order, existentials);
-            if best.as_ref().is_none_or(|current| encoding < *current) {
-                best = Some(encoding);
-            }
-            let mut slot = runs.len();
-            while slot > 0 {
-                slot -= 1;
-                odometer[slot] += 1;
-                if odometer[slot] < run_perms[slot].len() {
-                    break;
-                }
-                odometer[slot] = 0;
-                if slot == 0 {
-                    break 'arrangements;
-                }
-            }
-        }
-    }
-    if let Some(encoding) = best {
-        return encoding;
-    }
-    encode_constraint_set(
-        &decorated
-            .iter()
-            .map(|(_, residual)| *residual)
-            .collect::<Vec<_>>(),
-        existentials,
-    )
-}
-
-fn encode_constraint_set(residuals: &[&TermConstraint], existentials: &[LogicVar]) -> Vec<u8> {
-    let mut variables: Vec<String> = existentials
-        .iter()
-        .map(|existential| existential.to_string())
-        .collect();
-    let mut encoding = Vec::new();
-    encoding.extend_from_slice(&(residuals.len() as u32).to_le_bytes());
+    // Constraint digests use local indices (declared holes first), then
+    // variables are grouped by their occurrence digests. This preserves sharing
+    // and makes residual order and consistent variable renaming irrelevant.
+    let mut occurrences: BTreeMap<String, Vec<Sha256Digest>> = BTreeMap::new();
     for residual in residuals {
-        match residual {
-            TermConstraint::Equal(left, right) => {
-                encoding.push(0x10);
-                crate::relation::digest::encode_term(left, &mut variables, &mut encoding);
-                crate::relation::digest::encode_term(right, &mut variables, &mut encoding);
-            }
-            TermConstraint::NotEqual(left, right) => {
-                encoding.push(0x11);
-                crate::relation::digest::encode_term(left, &mut variables, &mut encoding);
-                crate::relation::digest::encode_term(right, &mut variables, &mut encoding);
-            }
+        let digest = constraint_digest_with_holes(residual, existentials);
+        for name in constraint_variables(residual) {
+            occurrences.entry(name).or_default().push(digest);
+        }
+    }
+    let mut groups: BTreeMap<Vec<Sha256Digest>, Vec<String>> = BTreeMap::new();
+    for (name, mut digests) in occurrences {
+        digests.sort();
+        groups.entry(digests).or_default().push(name);
+    }
+
+    let mut encoding = Vec::new();
+    let mut residual_digests: Vec<Sha256Digest> = residuals
+        .iter()
+        .map(|residual| constraint_digest_with_holes(residual, existentials))
+        .collect();
+    residual_digests.sort();
+    encoding.extend_from_slice(&(residual_digests.len() as u32).to_le_bytes());
+    for digest in residual_digests {
+        encoding.extend_from_slice(digest.as_bytes());
+    }
+    encoding.extend_from_slice(&(groups.len() as u32).to_le_bytes());
+    for digests in groups.keys() {
+        encoding.extend_from_slice(&(digests.len() as u32).to_le_bytes());
+        for digest in digests {
+            encoding.extend_from_slice(digest.as_bytes());
         }
     }
     encoding
 }
 
-fn permutations(length: usize) -> Vec<Vec<usize>> {
-    let mut result = Vec::new();
-    let mut indices: Vec<usize> = (0..length).collect();
-    loop {
-        result.push(indices.clone());
-        if !next_permutation(&mut indices) {
-            break;
+fn constraint_variables(constraint: &TermConstraint) -> BTreeSet<String> {
+    let mut variables = BTreeSet::new();
+    let mut stack = Vec::new();
+    let (left, right) = match constraint {
+        TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => (left, right),
+    };
+    stack.push(left);
+    stack.push(right);
+    while let Some(term) = stack.pop() {
+        match term {
+            Term::Var(variable) => {
+                variables.insert(variable.to_string());
+            }
+            Term::Sym(_, args) => stack.extend(args.iter()),
         }
     }
-    result
-}
-
-fn next_permutation(indices: &mut [usize]) -> bool {
-    let Some(pivot) = (0..indices.len().saturating_sub(1))
-        .rev()
-        .find(|&index| indices[index] < indices[index + 1])
-    else {
-        return false;
-    };
-    let Some(replacement) = (pivot + 1..indices.len())
-        .rev()
-        .find(|&index| indices[pivot] < indices[index])
-    else {
-        return false;
-    };
-    indices.swap(pivot, replacement);
-    indices[pivot + 1..].reverse();
-    true
+    variables
 }
 
 fn canonical_residuals(residuals: &[TermConstraint]) -> Vec<TermConstraint> {
@@ -1889,8 +1813,6 @@ mod tests {
         // for the whole test, so the live obligation is driven through the
         // locked entry point.
         Z3RewriteSolver::initialize().expect("initialize test globals");
-        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
-        let _restore = RestoreEuf;
         let signature = Signature::new(Vec::from([
             RankedSymbol::new("a", 0),
             RankedSymbol::new("b", 0),
@@ -1903,6 +1825,7 @@ mod tests {
         let (core, drifted) = {
             let _guard = Z3_BOUNDARY.lock().expect("global test lock");
             let _restore = RestoreEuf;
+            z3::set_global_param("sat.euf", "true");
             let core = validator
                 .check_constraints_locked(
                     &set(Vec::from([
@@ -1913,7 +1836,6 @@ mod tests {
                     &RelationLimits::default(),
                 )
                 .expect("core verdict");
-            z3::set_global_param("sat.euf", "true");
             let drifted = validator.check_constraints_locked(
                 &set(Vec::from([TermConstraint::NotEqual(
                     Term::var("X"),
@@ -1928,17 +1850,6 @@ mod tests {
         assert!(core.is_core_unsatisfiable());
         assert_eq!(core.solver(), None);
 
-        // … while a live obligation with a drifted profile is a typed
-        // rejection, and the drift is restored before anything is asserted.
-        let drifted = validator.check_constraints_locked(
-            &set(Vec::from([TermConstraint::NotEqual(
-                Term::var("X"),
-                Term::constant("a"),
-            )])),
-            &[],
-            &RelationLimits::default(),
-        );
-        z3::set_global_param("sat.euf", "false");
         assert_eq!(
             drifted.expect_err("drifted globals are a typed rejection"),
             RelationError::Smt(SmtError::Backend {
