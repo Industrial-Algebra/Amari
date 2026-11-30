@@ -61,6 +61,8 @@ pub use certificate::{
 };
 pub use config::{SmtConfig, SmtResources, SolverProfile};
 pub use signature::Signature;
+#[cfg(test)]
+pub(crate) use solver::Z3_BOUNDARY;
 pub use solver::{classify_unknown_reason, Z3RewriteSolver};
 pub use translate::{
     bound_variable_name, encode_query, encode_rule, free_variable_name, function_name,
@@ -181,15 +183,14 @@ pub enum SmtError {
     },
 }
 
-/// The only observable backend failure.
-///
-/// The Z3 Rust binding panics rather than returning an error when a
-/// tactic, solver, or parameter cannot be constructed, and this module
-/// validates every input itself, so a *returned* backend failure is
-/// possible only for a reported-`sat` result that supplies no usable,
-/// separating model.
+/// Observable backend or setup failure. `InitializationRequired` and
+/// `AmbientConfiguration` are pre-solver setup rejections; `ModelUnavailable`
+/// means a reported-`sat` result supplied no usable separating model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BackendFailureKind {
+    /// Amari has not been explicitly initialized for exclusive Z3 ownership.
+    #[error("Z3RewriteSolver::initialize() is required before solving")]
+    InitializationRequired,
     /// Process-global logging or resource settings cannot be made local.
     #[error("process-global Z3 logging or resource limits are not supported")]
     AmbientConfiguration,

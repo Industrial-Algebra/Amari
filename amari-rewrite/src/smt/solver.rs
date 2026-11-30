@@ -14,7 +14,9 @@
 //! evidence, and `unknown` is never a proof. Model text and unknown-reason
 //! strings never leave this module.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use z3::ast::Dynamic;
@@ -45,7 +47,8 @@ const TIMEOUT_MARKERS: [&str; 5] = [
 /// Process-local serialization boundary for all Amari Z3 construction and
 /// solving. Host globals are never mutated; local reads and context creation
 /// cannot race another Amari solve in this process.
-static Z3_BOUNDARY: Mutex<()> = Mutex::new(());
+pub(crate) static Z3_BOUNDARY: Mutex<()> = Mutex::new(());
+static INITIALIZED: AtomicBool = AtomicBool::new(false);
 
 /// A validated obligation set over vendored Z3.
 ///
@@ -61,6 +64,24 @@ pub struct Z3RewriteSolver {
 }
 
 impl Z3RewriteSolver {
+    /// Opt into Amari's exclusive Z3 process-global ownership. The first call
+    /// pins [`SolverProfile::GLOBAL_PROFILE`]; later calls only verify it.
+    /// Callers must not change any Z3 global parameter afterward. A changed
+    /// value is a typed rejection, never silently reset.
+    pub fn initialize() -> Result<(), SmtError> {
+        let _guard = Z3_BOUNDARY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if INITIALIZED.load(Ordering::Acquire) {
+            return enforce_process_global_boundary();
+        }
+        for (name, value) in SolverProfile::GLOBAL_PROFILE {
+            z3::set_global_param(name, value);
+        }
+        INITIALIZED.store(true, Ordering::Release);
+        enforce_process_global_boundary()
+    }
+
     /// Validate the signature and rule system against the configuration.
     ///
     /// Admission order is normative: assertions, rules, and symbols are
@@ -180,9 +201,9 @@ impl Z3RewriteSolver {
         lhs: &Term,
         rhs: &Term,
     ) -> Result<EquivalenceCertificate, SmtError> {
-        enforce_process_global_boundary()?;
         let mut resources = SmtResources::new(&self.config);
         let encoded = encode_query(&self.signature, lhs, rhs, &mut resources)?;
+        enforce_process_global_boundary()?;
 
         let bindings = CertificateBindings {
             signature: self.signature.digest(),
@@ -195,6 +216,7 @@ impl Z3RewriteSolver {
         let context = SolverProfile::context();
         z3::with_z3_config(&context, move || {
             let sort = term_sort(&self.signature);
+            let mut declarations = BTreeMap::new();
             let solver = Tactic::new(SolverProfile::TACTIC).solver();
             solver.set_params(&SolverProfile::parameters(self.config.timeout_ms()));
 
@@ -202,11 +224,16 @@ impl Z3RewriteSolver {
             for rule in self.system.rules() {
                 let mut rule_resources = SmtResources::new(&self.config);
                 let encoded_rule = encode_rule(&self.signature, rule, &mut rule_resources)?;
-                solver.assert(build_axiom(&encoded_rule, &self.signature, &sort));
+                solver.assert(build_axiom(
+                    &encoded_rule,
+                    &self.signature,
+                    &sort,
+                    &mut declarations,
+                ));
                 recomputed_nodes = recomputed_nodes.saturating_add(rule_resources.term_nodes());
             }
 
-            let built = build_query(&encoded, &self.signature);
+            let built = build_query(&encoded, &self.signature, &mut declarations);
             solver.assert(built.lhs.ne(built.rhs.clone()));
 
             let evidence = match solver.check() {
@@ -288,14 +315,17 @@ fn drop_term_stack_safe(root: Term) {
 /// Reject host-global settings Z3 would otherwise read before Amari's local
 /// parameters take effect. No value is changed and no diagnostic text is kept.
 fn enforce_process_global_boundary() -> Result<(), SmtError> {
-    let logging = z3::get_global_param("solver.smtlib2_log")
-        .is_some_and(|value| !value.is_empty() && value != "default");
-    let limited =
-        z3::get_global_param("rlimit").is_some_and(|value| value != "0" && value != "default");
-    if logging || limited {
+    if !INITIALIZED.load(Ordering::Acquire) {
         return Err(SmtError::Backend {
-            kind: BackendFailureKind::AmbientConfiguration,
+            kind: BackendFailureKind::InitializationRequired,
         });
+    }
+    for (name, expected) in SolverProfile::GLOBAL_PROFILE {
+        if z3::get_global_param(name).as_deref() != Some(expected) {
+            return Err(SmtError::Backend {
+                kind: BackendFailureKind::AmbientConfiguration,
+            });
+        }
     }
     Ok(())
 }
@@ -396,6 +426,7 @@ mod tests {
 
     #[test]
     fn process_global_logging_and_rlimit_cannot_enter_the_solver() {
+        Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
@@ -428,6 +459,7 @@ mod tests {
 
     #[test]
     fn explicit_default_log_filename_is_rejected() {
+        Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
@@ -461,6 +493,7 @@ mod tests {
 
     #[test]
     fn ambient_trace_and_phase_selection_are_rejected() {
+        Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
@@ -494,6 +527,7 @@ mod tests {
 
     #[test]
     fn pure_admission_precedes_global_setup_rejection() {
+        Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
@@ -513,6 +547,7 @@ mod tests {
 
     #[test]
     fn process_global_rlimit_alone_is_rejected() {
+        Z3RewriteSolver::initialize().expect("initialize test globals");
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
         let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())

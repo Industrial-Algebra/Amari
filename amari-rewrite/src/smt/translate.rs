@@ -287,8 +287,8 @@ pub fn encode_query(
     resources: &mut SmtResources,
 ) -> Result<EncodedQuery, SmtError> {
     let mut free_variables = Variables::fresh();
-    let encoded_lhs = encode_term(signature, lhs, &mut free_variables, resources)?;
-    let encoded_rhs = encode_term(signature, rhs, &mut free_variables, resources)?;
+    let encoded_lhs = encode_term(signature, lhs, &mut free_variables, resources, 1)?;
+    let encoded_rhs = encode_term(signature, rhs, &mut free_variables, resources, 0)?;
     Ok(EncodedQuery {
         lhs: encoded_lhs,
         rhs: encoded_rhs,
@@ -303,9 +303,9 @@ pub fn encode_rule(
     resources: &mut SmtResources,
 ) -> Result<EncodedRule, SmtError> {
     let mut bound_variables = Variables::fresh();
-    let encoded_lhs = encode_term(signature, rule.lhs(), &mut bound_variables, resources)?;
+    let encoded_lhs = encode_term(signature, rule.lhs(), &mut bound_variables, resources, 1)?;
     let lhs_variables = bound_variables.len();
-    let encoded_rhs = encode_term(signature, rule.rhs(), &mut bound_variables, resources)?;
+    let encoded_rhs = encode_term(signature, rule.rhs(), &mut bound_variables, resources, 0)?;
     if bound_variables.len() != lhs_variables {
         return Err(SmtError::UnboundRuleVariable {
             ordinal: lhs_variables,
@@ -334,19 +334,22 @@ pub(crate) struct BuiltQuery {
 }
 
 /// Build the query ASTs on the solving thread.
-pub(crate) fn build_query(encoded: &EncodedQuery, signature: &Signature) -> BuiltQuery {
+pub(crate) fn build_query(
+    encoded: &EncodedQuery,
+    signature: &Signature,
+    declarations: &mut BTreeMap<usize, FuncDecl>,
+) -> BuiltQuery {
     let sort = term_sort(signature);
-    let mut declarations = BTreeMap::new();
     let lhs = build_term(
         encoded.lhs(),
-        &mut declarations,
+        &mut *declarations,
         &sort,
         signature,
         Namespace::Free,
     );
     let rhs = build_term(
         encoded.rhs(),
-        &mut declarations,
+        &mut *declarations,
         &sort,
         signature,
         Namespace::Free,
@@ -370,18 +373,22 @@ pub(crate) fn build_query(encoded: &EncodedQuery, signature: &Signature) -> Buil
 /// The obligation's signature and sort are supplied by the caller so every
 /// axiom and the query share one signature and sort. The admitted IR stores
 /// only ordinals, arities, and variable indices; names are constructed here.
-pub(crate) fn build_axiom(encoded: &EncodedRule, signature: &Signature, sort: &Sort) -> Bool {
-    let mut declarations = BTreeMap::new();
+pub(crate) fn build_axiom(
+    encoded: &EncodedRule,
+    signature: &Signature,
+    sort: &Sort,
+    declarations: &mut BTreeMap<usize, FuncDecl>,
+) -> Bool {
     let lhs = build_term(
         encoded.lhs(),
-        &mut declarations,
+        &mut *declarations,
         sort,
         signature,
         Namespace::Bound,
     );
     let rhs = build_term(
         encoded.rhs(),
-        &mut declarations,
+        &mut *declarations,
         sort,
         signature,
         Namespace::Bound,
@@ -425,6 +432,7 @@ fn encode_term(
     term: &Term,
     variables: &mut Variables,
     resources: &mut SmtResources,
+    reserved: usize,
 ) -> Result<EncodedTerm, SmtError> {
     let mut descendants: Vec<Node> = Vec::new();
     let mut worklist: Vec<(&Term, usize)> = Vec::new();
@@ -434,7 +442,7 @@ fn encode_term(
     // before any native name, encoded node, or queue entry is materialized.
     resources.record_term_node()?;
     let (inspected, children) = inspect(signature, term, variables, resources, 0)?;
-    resources.ensure_term_nodes(children.map_or(0, <[Term]>::len))?;
+    resources.ensure_term_nodes(reserved.saturating_add(children.map_or(0, <[Term]>::len)))?;
     let root = inspected;
     schedule(&mut worklist, children, 2);
 
@@ -451,8 +459,8 @@ fn encode_term(
         let node_index = descendants.len().saturating_add(1);
         let (inspected, children) = inspect(signature, current, variables, resources, node_index)?;
         resources.ensure_term_nodes(
-            worklist
-                .len()
+            reserved
+                .saturating_add(worklist.len())
                 .saturating_add(children.map_or(0, <[Term]>::len)),
         )?;
         descendants.push(inspected);
@@ -634,7 +642,7 @@ fn prefixed(prefix: char, digest: &Sha256Digest) -> CanonicalName {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::smt::{SmtConfig, SmtResources, SolverProfile};
+    use crate::smt::{SmtConfig, SmtResources, SolverProfile, Z3RewriteSolver, Z3_BOUNDARY};
 
     #[test]
     fn native_builders_emit_distinct_free_and_bound_names() {
@@ -651,12 +659,28 @@ mod tests {
         let rule = Rule::new(Term::sym("f", [variable]), Term::var("x")).expect("checked rule");
         let mut rule_resources = SmtResources::new(&SmtConfig::default());
         let encoded_rule = encode_rule(&signature, &rule, &mut rule_resources).expect("valid rule");
+        Z3RewriteSolver::initialize().expect("initialize test globals");
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let context = SolverProfile::context();
-        let (free, bound) = z3::with_z3_config(&context, || {
-            let built = build_query(&query, &signature);
-            let axiom = build_axiom(&encoded_rule, &signature, &term_sort(&signature));
-            (built.variables[0].to_string(), axiom.to_string())
+        let (free, bound, declaration_count) = z3::with_z3_config(&context, || {
+            let mut declarations = BTreeMap::new();
+            let built = build_query(&query, &signature, &mut declarations);
+            let axiom = build_axiom(
+                &encoded_rule,
+                &signature,
+                &term_sort(&signature),
+                &mut declarations,
+            );
+            (
+                built.variables[0].to_string(),
+                axiom.to_string(),
+                declarations.len(),
+            )
         });
+        assert_eq!(
+            declaration_count, 1,
+            "query and axiom share one f declaration"
+        );
         assert_eq!(free, "v0");
         assert!(
             bound.contains("b0"),

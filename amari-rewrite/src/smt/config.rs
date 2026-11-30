@@ -280,7 +280,7 @@ pub struct SolverProfile;
 
 impl SolverProfile {
     /// Profile version tag, bound into every certificate.
-    pub const ID: &'static str = "amari.smt.profile/v2";
+    pub const ID: &'static str = "amari.smt.profile/v3";
     /// The one tactic this module ever instantiates.
     pub const TACTIC: &'static str = "smt";
     /// Automatic parameter derivation is disabled: the vector is fixed.
@@ -291,6 +291,25 @@ impl SolverProfile {
     pub const MBQI: bool = true;
     /// E-matching quantifier instantiation, at Z3's default.
     pub const EMATCHING: bool = true;
+    /// Process-global values pinned by the caller's explicit initialization.
+    /// Amari takes exclusive ownership of these settings until the process
+    /// exits; later differences are typed setup rejections, not new profiles.
+    pub const GLOBAL_PROFILE: [(&'static str, &'static str); 14] = [
+        ("solver.smtlib2_log", ""),
+        ("solver.cancel_backup_file", ""),
+        ("solver.proof.log", ""),
+        ("solver.lemmas2console", "false"),
+        ("solver.instantiations2console", "false"),
+        ("solver.axioms2files", "false"),
+        ("rlimit", "0"),
+        ("trace", "false"),
+        ("smt.phase_selection", "0"),
+        ("auto_config", "false"),
+        ("smt.mbqi", "true"),
+        ("smt.ematching", "true"),
+        ("model", "true"),
+        ("proof", "false"),
+    ];
     /// Local context policy, applied before any native solver exists. It
     /// overrides ambient logging and resource defaults without mutating them.
     /// Global logging is rejected rather than redirected; the local resource
@@ -318,6 +337,10 @@ impl SolverProfile {
         push_text(&mut payload, Self::TACTIC);
         push_text(&mut payload, Self::z3_version());
         push_text(&mut payload, Self::CONTEXT_POLICY);
+        for (name, value) in Self::GLOBAL_PROFILE {
+            push_text(&mut payload, name);
+            push_text(&mut payload, value);
+        }
 
         let values: [(u8, u64); Self::PARAMETERS.len()] = [
             (PARAMETER_TAG_BOOL, u64::from(u8::from(Self::AUTO_CONFIG))),
@@ -339,6 +362,7 @@ impl SolverProfile {
     pub(crate) fn context() -> z3::Config {
         let mut context = z3::Config::new();
         context.set_model_generation(true);
+        context.set_proof_generation(false);
         context.set_param_value("rlimit", "0");
         context
     }

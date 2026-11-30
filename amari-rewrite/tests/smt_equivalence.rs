@@ -243,7 +243,7 @@ fn resource_meter_charges_work_and_reports_typed_exhaustion() {
 
 #[test]
 fn solver_profile_is_fixed_and_versioned() {
-    assert_eq!(SolverProfile::ID, "amari.smt.profile/v2");
+    assert_eq!(SolverProfile::ID, "amari.smt.profile/v3");
     assert_eq!(SolverProfile::TACTIC, "smt");
     assert_eq!(SolverProfile::RANDOM_SEED, 0);
     assert_eq!(
@@ -760,7 +760,9 @@ fn node_budget_is_enforced() {
             limit: 8,
         })
     );
-    assert_eq!(resources.term_nodes(), 8);
+    // Nine LHS nodes plus the mandatory RHS root exceed eight. Reserving
+    // that RHS root rejects before the eighth LHS node is inspected.
+    assert_eq!(resources.term_nodes(), 7);
 }
 
 #[test]
@@ -930,6 +932,7 @@ fn query_hash_is_alpha_invariant_and_order_sensitive() {
 // ---- U5: solver, outcome mapping, sanitization, certificate identity ----
 
 fn solver(entries: &[(&str, usize)], rules: Vec<Rule>, config: SmtConfig) -> Z3RewriteSolver {
+    Z3RewriteSolver::initialize().expect("initialize Amari-owned Z3 globals");
     Z3RewriteSolver::new(signature(entries), system(rules), config).expect("valid solver")
 }
 
