@@ -74,20 +74,22 @@ use z3::{FuncDecl, SatResult, Solver, Sort, Tactic};
 
 use crate::error::RewriteError;
 use crate::relation::{
-    ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources, Sha256Digest,
-    TermConstraint,
+    BackwardClause, ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources,
+    RuleId, Sha256Digest, TermConstraint,
 };
+use crate::reversible::RewriteResidual;
 use crate::trs::{Term, TermSystem};
 
 use super::certificate::{system_hash, RefutationSummary, SolverIdentity, UnknownReason};
 use super::config::{count_u64, push_text, SmtConfig, SmtResources, SolverProfile};
 use super::signature::Signature;
 use super::solver::{
-    classify_unknown_reason, enforce_process_global_boundary, Z3_BOUNDARY, Z3RewriteSolver,
+    classify_unknown_reason, enforce_process_global_boundary, summarize, Z3_BOUNDARY,
+    Z3RewriteSolver,
 };
 use super::translate::{
-    build_axiom, encode_query, encode_rule, free_variable_name, function_name, term_sort,
-    MAX_TERM_DEPTH,
+    build_axiom, build_query, encode_query, encode_rule, free_variable_name, function_name,
+    term_sort, MAX_TERM_DEPTH,
 };
 use super::{BackendFailureKind, SmtError};
 
@@ -1179,6 +1181,151 @@ impl Z3RelationValidator {
         )
     }
 
+    /// Replay the residual exactly, then prove its source is theory-equal to
+    /// the step target.
+    ///
+    /// Core replay is the exact authority and runs before any encoding: a
+    /// tampered residual, an unknown rule identity, or a bad binding schema
+    /// is a typed core error and never reaches the solver. The obligation is
+    /// `axioms AND source != target`; `unsat` means the reconstructed source
+    /// is theory-equal to the target — which is theory-consistency under the
+    /// supplied equations, not a claim that the rewrite relation is
+    /// invertible.
+    pub fn check_round_trip(
+        &self,
+        residual: &RewriteResidual,
+        target: &Term,
+        limits: &RelationLimits,
+    ) -> Result<RoundTripCertificate, RelationError> {
+        let _guard = Z3_BOUNDARY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.check_round_trip_locked(residual, target, limits)
+    }
+
+    /// [`Self::check_round_trip`] under an already-held process boundary.
+    fn check_round_trip_locked(
+        &self,
+        residual: &RewriteResidual,
+        target: &Term,
+        limits: &RelationLimits,
+    ) -> Result<RoundTripCertificate, RelationError> {
+        let config = self.solver.config();
+
+        // 1. Borrowed target admission.
+        let mut admission = RelationResources::new(limits);
+        let (nodes, depth) = shape(target, &mut admission)?;
+        admission.record_term(nodes, depth)?;
+
+        // 2. Residual structural admission: cheap integers first, then the
+        //    binding terms, then the schema (before any rule identity hash).
+        let position_depth = residual.position.as_slice().len();
+        if position_depth > RelationLimits::MAX_TERM_DEPTH {
+            return Err(RelationError::PositionTooDeep {
+                value: position_depth,
+                limit: RelationLimits::MAX_TERM_DEPTH,
+            });
+        }
+        let erased_bindings = residual.erased_bindings.len();
+        if erased_bindings > config.max_variables() {
+            return Err(RelationError::BindingTooMany {
+                value: erased_bindings,
+                limit: config.max_variables(),
+            });
+        }
+        for (_, bound) in &residual.erased_bindings {
+            let (nodes, depth) = shape(bound, &mut admission)?;
+            admission.record_term(nodes, depth)?;
+        }
+
+        // Binding schema, reported with core's own message vocabulary.
+        let rule = self
+            .solver
+            .system()
+            .rules()
+            .iter()
+            .find(|rule| RuleId::from_rule(rule) == residual.rule_id)
+            .ok_or_else(|| mismatch("rule identity not present in system"))?;
+        let clause = BackwardClause::compile(rule)?;
+        if erased_bindings != clause.erased_variables().len() {
+            return Err(mismatch("binding schema length mismatch"));
+        }
+        for (index, (key, _)) in residual.erased_bindings.iter().enumerate() {
+            if *key != LogicVar::new(0, index as u32) {
+                return Err(mismatch("binding schema key mismatch"));
+            }
+        }
+
+        // 3. Core replay: the exact round-trip authority.
+        let source = residual.replay(&self.solver.system(), target, limits)?;
+
+        // 4. Encoding under one shared free namespace for both sides.
+        let mut resources = SmtResources::new(config);
+        let encoded = encode_query(self.solver.signature(), &source, target, &mut resources)?;
+
+        // 5. Identity digests; the residual identity is core's own digest.
+        let bindings = RoundTripBindings {
+            signature: self.solver.signature().digest(),
+            system: system_hash(self.solver.signature(), self.solver.system()),
+            config: config.digest(),
+            profile: SolverProfile::digest(config.timeout_ms()),
+            residual: residual.digest(),
+        };
+
+        // 6. Boundary, then solve `axioms AND source != target`.
+        enforce_process_global_boundary()?;
+        let context = SolverProfile::context();
+        z3::with_z3_config(&context, move || {
+            let signature = self.solver.signature();
+            let sort = term_sort(signature);
+            let mut declarations: BTreeMap<usize, FuncDecl> = BTreeMap::new();
+            let solver = Tactic::new(SolverProfile::TACTIC).solver();
+            solver.set_params(&SolverProfile::parameters(config.timeout_ms()));
+
+            let mut rule_nodes = 0usize;
+            for rule in self.solver.system().rules() {
+                let mut rule_resources = SmtResources::new(config);
+                let encoded_rule = encode_rule(signature, rule, &mut rule_resources)?;
+                solver.assert(build_axiom(
+                    &encoded_rule,
+                    signature,
+                    &sort,
+                    &mut declarations,
+                ));
+                rule_nodes = rule_nodes.saturating_add(rule_resources.term_nodes());
+            }
+
+            let built = build_query(&encoded, signature, &mut declarations);
+            solver.assert(built.lhs.ne(built.rhs.clone()));
+
+            // Exhaustive: no wildcard arm.
+            let evidence = match solver.check() {
+                SatResult::Unsat => RoundTripEvidence::Proved,
+                SatResult::Sat => RoundTripEvidence::Refuted(summarize(&solver, &built)?),
+                SatResult::Unknown => RoundTripEvidence::Unknown(classify_unknown_reason(
+                    solver.get_reason_unknown().as_deref(),
+                )),
+            };
+
+            let rules = self.solver.system().rules().len();
+            let observation = RoundTripObservation {
+                term_nodes: rule_nodes.saturating_add(encoded.node_count()),
+                free_variables: encoded.free_variables().len(),
+                rules,
+                assertions: rules.saturating_add(1),
+                erased_bindings,
+                position_depth,
+            };
+
+            Ok(RoundTripCertificate::issue(
+                evidence,
+                SolverIdentity::fixed(),
+                bindings,
+                observation,
+            ))
+        })
+    }
+
     /// Steps 4-8 of the constraint obligation.
     fn constraint_obligation(
         &self,
@@ -1271,6 +1418,13 @@ impl Z3RelationValidator {
             ))
         })
     }
+}
+
+/// A core residual mismatch, using core's own message vocabulary.
+fn mismatch(message: &str) -> RelationError {
+    RelationError::Core(RewriteError::ResidualMismatch {
+        message: String::from(message),
+    })
 }
 
 /// Iterative shape walk over one borrowed term.

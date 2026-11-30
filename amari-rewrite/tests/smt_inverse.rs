@@ -16,13 +16,18 @@
 #![cfg(feature = "smt")]
 
 use amari_rewrite::relation::{
-    ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, TermConstraint,
+    ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RuleId, Sha256Digest,
+    TermConstraint,
 };
+use amari_rewrite::reversible::{ReversibleStep, RewriteResidual};
+use amari_rewrite::rewritable::Path;
+use amari_rewrite::RewriteError;
 use amari_rewrite::smt::{
     classify_constraint_outcome, encode_constraints, encode_query, relation_hash, system_hash,
     ConstraintClass, ConstraintEvidence, ConstraintVerdict, EncodedConstraintSide,
-    EncodedConstraints, RankedSymbol, RelationError, Signature, SmtConfig, SmtError, SmtResources,
-    SolverProfile, UnknownReason, Z3RelationValidator, Z3RewriteSolver, MAX_TERM_DEPTH,
+    EncodedConstraints, RankedSymbol, RelationError, RoundTripEvidence, Signature, SmtConfig,
+    SmtError, SmtResources, SolverProfile, UnknownReason, Z3RelationValidator, Z3RewriteSolver,
+    MAX_TERM_DEPTH,
 };
 use amari_rewrite::trs::{Rule, Substitution, Term, TermSystem};
 use std::sync::Once;
@@ -98,6 +103,10 @@ fn initialized() {
     ONCE.call_once(|| {
         Z3RewriteSolver::initialize().expect("initialize Amari-owned Z3 globals");
     });
+}
+
+fn residual(step: &ReversibleStep) -> RewriteResidual {
+    step.residual.clone()
 }
 
 fn validator(
@@ -946,4 +955,378 @@ fn arithmetic_spelled_symbols_stay_uninterpreted() {
     };
     assert_eq!(summary.free_variables(), 1);
     assert_eq!(summary.distinct_classes(), 2);
+}
+
+// ---- U4: the residual round-trip obligation ----------------------------
+
+#[test]
+fn proved_round_trip_reconstructs_the_source_under_the_axioms() {
+    let entries = [("f", 1), ("g", 1), ("a", 0)];
+    let rule = checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]));
+    let rules = system(vec![rule.clone()]);
+    let base = validator(&entries, vec![rule.clone()], SmtConfig::default());
+    let source = sym("f", &[sym("a", &[])]);
+    let step = ReversibleStep::apply(
+        &rules,
+        &source,
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    assert_eq!(step.target, sym("g", &[sym("a", &[])]));
+
+    let certificate = base
+        .check_round_trip(&residual(&step), &step.target, &RelationLimits::default())
+        .expect("certificate");
+    assert_eq!(certificate.evidence(), &RoundTripEvidence::Proved);
+    assert!(certificate.proves_round_trip());
+    assert_eq!(certificate.residual_hash(), step.residual.digest());
+    assert_eq!(certificate.resources().erased_bindings, 0);
+    assert_eq!(certificate.resources().position_depth, 0);
+    assert_eq!(certificate.resources().rules, 1);
+    assert_eq!(certificate.resources().assertions, 2);
+    // The query `f(a) != g(a)` is ground: no free constants.
+    assert_eq!(certificate.resources().free_variables, 0);
+    assert_eq!(certificate.solver().tactic, SolverProfile::TACTIC);
+    assert_eq!(certificate.solver().profile, SolverProfile::ID);
+    assert_eq!(certificate.solver().z3_version, SolverProfile::z3_version());
+    assert_eq!(certificate.signature_hash(), signature(&entries).digest());
+}
+
+#[test]
+fn erasing_rule_round_trip_records_its_existential_binding() {
+    let entries = [("erase", 1), ("zero", 0), ("a", 0)];
+    let rule = checked_rule(sym("erase", &[var("x")]), sym("zero", &[]));
+    let rules = system(vec![rule.clone()]);
+    let base = validator(&entries, vec![rule.clone()], SmtConfig::default());
+    let step = ReversibleStep::apply(
+        &rules,
+        &sym("erase", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    assert_eq!(step.residual.erased_bindings.len(), 1);
+
+    let certificate = base
+        .check_round_trip(&residual(&step), &step.target, &RelationLimits::default())
+        .expect("certificate");
+    assert!(certificate.proves_round_trip());
+    assert_eq!(certificate.resources().erased_bindings, 1);
+}
+
+#[test]
+fn tampered_residual_is_rejected_before_the_solver_runs() {
+    let entries = [("f", 1), ("g", 1), ("a", 0)];
+    let rule = checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]));
+    let rules = system(vec![rule.clone()]);
+    let base = validator(&entries, vec![rule.clone()], SmtConfig::default());
+    let step = ReversibleStep::apply(
+        &rules,
+        &sym("f", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+
+    let mut tampered = residual(&step);
+    tampered.target_hash = Sha256Digest::from_bytes([0u8; 32]);
+    let error = base
+        .check_round_trip(&tampered, &step.target, &RelationLimits::default())
+        .expect_err("core replay is the exact authority");
+    match error {
+        // Never a `Smt(Backend { .. })`: the SMT path is not entered.
+        RelationError::Core(RewriteError::ResidualMismatch { message }) => {
+            assert!(
+                message.contains("target hash"),
+                "unexpected core message: {message}"
+            );
+        }
+        other => panic!("expected a core residual mismatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn unknown_rule_identity_is_a_core_mismatch() {
+    let entries = [("f", 1), ("g", 1), ("h", 1), ("a", 0), ("k", 1)];
+    let rule = checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]));
+    let rules = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &rules,
+        &sym("f", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+
+    // A validator whose system does not contain the firing rule.
+    let base = validator(
+        &entries,
+        vec![checked_rule(sym("f", &[var("x")]), sym("h", &[var("x")]))],
+        SmtConfig::default(),
+    );
+    match base
+        .check_round_trip(&residual(&step), &step.target, &RelationLimits::default())
+        .expect_err("the rule identity is not in this system")
+    {
+        RelationError::Core(RewriteError::ResidualMismatch { message }) => {
+            assert!(
+                message.contains("rule identity"),
+                "unexpected core message: {message}"
+            );
+        }
+        other => panic!("expected a core residual mismatch, got {other:?}"),
+    }
+
+    // A hand-built residual naming a rule no system contains.
+    let mut detached = residual(&step);
+    detached.rule_id = RuleId::from_rule(&checked_rule(
+        sym("k", &[var("x")]),
+        sym("k", &[var("x")]),
+    ));
+    assert!(matches!(
+        base.check_round_trip(&detached, &step.target, &RelationLimits::default()),
+        Err(RelationError::Core(RewriteError::ResidualMismatch { .. }))
+    ));
+}
+
+#[test]
+fn over_deep_position_and_excess_bindings_are_typed_errors() {
+    let entries = [("f", 1), ("g", 1), ("a", 0)];
+    let rule = checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]));
+    let rules = system(vec![rule.clone()]);
+    let base = validator(&entries, vec![rule.clone()], SmtConfig::default());
+    let step = ReversibleStep::apply(
+        &rules,
+        &sym("f", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+
+    let mut path = Path::root();
+    for _ in 0..=RelationLimits::MAX_TERM_DEPTH {
+        path = path.child(0);
+    }
+    assert_eq!(path.as_slice().len(), 65);
+    let mut deep = residual(&step);
+    deep.position = path;
+    assert_eq!(
+        base.check_round_trip(&deep, &step.target, &RelationLimits::default())
+            .expect_err("a position deeper than the ceiling is rejected"),
+        RelationError::PositionTooDeep {
+            value: 65,
+            limit: RelationLimits::MAX_TERM_DEPTH,
+        }
+    );
+
+    let tight = validator(
+        &entries,
+        vec![rule],
+        SmtConfig::default()
+            .with_variables(1)
+            .expect("tightened variable ceiling"),
+    );
+    let mut excess = residual(&step);
+    excess.erased_bindings = vec![
+        (hole(0, 0), sym("a", &[])),
+        (hole(0, 1), sym("a", &[])),
+    ];
+    assert_eq!(
+        tight
+            .check_round_trip(&excess, &step.target, &RelationLimits::default())
+            .expect_err("more bindings than the frozen ceiling are rejected"),
+        RelationError::BindingTooMany { value: 2, limit: 1 }
+    );
+}
+
+#[test]
+fn round_trip_certificate_binds_residual_system_config_and_profile() {
+    let entries = [("erase", 1), ("zero", 0), ("a", 0), ("b", 0)];
+    let rule = checked_rule(sym("erase", &[var("x")]), sym("zero", &[]));
+    let rules = system(vec![rule.clone()]);
+    let limits = RelationLimits::default();
+    let base = validator(&entries, vec![rule.clone()], SmtConfig::default());
+
+    let first_step = ReversibleStep::apply(
+        &rules,
+        &sym("erase", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &limits,
+    )
+    .expect("forward step");
+    let second_step = ReversibleStep::apply(
+        &rules,
+        &sym("erase", &[sym("b", &[])]),
+        &rule,
+        &Path::root(),
+        &limits,
+    )
+    .expect("forward step");
+    let first = base
+        .check_round_trip(&residual(&first_step), &first_step.target, &limits)
+        .expect("certificate");
+    let second = base
+        .check_round_trip(&residual(&second_step), &second_step.target, &limits)
+        .expect("certificate");
+    assert!(first.proves_round_trip());
+    assert!(second.proves_round_trip());
+    // The alpha-renamed binding term is a different residual identity.
+    assert_ne!(first.residual_hash(), second.residual_hash());
+    assert_eq!(first.signature_hash(), second.signature_hash());
+
+    // One extra rule changes the system identity.
+    let wider = validator(
+        &entries,
+        vec![rule.clone(), checked_rule(sym("zero", &[]), sym("zero", &[]))],
+        SmtConfig::default(),
+    );
+    let third = wider
+        .check_round_trip(&residual(&first_step), &first_step.target, &limits)
+        .expect("certificate");
+    assert_ne!(first.system_hash(), third.system_hash());
+
+    // A different timeout changes the configuration and profile identity.
+    let config = SmtConfig::new(5_000).expect("5 s");
+    let fourth = validator(&entries, vec![rule], config);
+    let fourth = fourth
+        .check_round_trip(&residual(&first_step), &first_step.target, &limits)
+        .expect("certificate");
+    assert_ne!(first.config_hash(), fourth.config_hash());
+    assert_ne!(first.profile_hash(), fourth.profile_hash());
+    assert_eq!(first.signature_hash(), fourth.signature_hash());
+    assert_eq!(
+        first.profile_hash(),
+        SolverProfile::digest(SmtConfig::default().timeout_ms())
+    );
+}
+
+#[test]
+fn round_trip_evidence_carries_no_raw_solver_text() {
+    let entries = [("f", 1), ("g", 1), ("a", 0)];
+    let rule = checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]));
+    let rules = system(vec![rule.clone()]);
+    let base = validator(&entries, vec![rule.clone()], SmtConfig::default());
+    let step = ReversibleStep::apply(
+        &rules,
+        &sym("f", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let certificate = base
+        .check_round_trip(&residual(&step), &step.target, &RelationLimits::default())
+        .expect("certificate");
+
+    let rendered = format!("{certificate:?}");
+    for forbidden in ["define-fun", "declare-fun", "check-sat", "\n"] {
+        assert!(
+            !rendered.contains(forbidden),
+            "certificate debug output leaked {forbidden}: {rendered}"
+        );
+    }
+}
+
+#[test]
+fn round_trip_unknown_is_never_a_proof() {
+    // The frozen 1 ms profile cannot decide 250 quantified axioms over a
+    // large reconstructed source. Every term stays inside the relation
+    // ceilings (4096 nodes / 64 depth), which are stricter than the SMT
+    // ceiling, and the step is a real forward step of the supplied system.
+    let mut rules = Vec::new();
+    for index in 0..250u32 {
+        let variable = var(&format!("x{index}"));
+        let mut body = vec![sym(&format!("c{index}"), &[])];
+        body.extend(core::iter::repeat_n(variable, 7));
+        rules.push(checked_rule(
+            sym("g", &[sym("f", &body)]),
+            sym("f", &body),
+        ));
+    }
+    let firing = rules[0].clone();
+
+    let mut table: Vec<(String, usize)> = vec![
+        (String::from("f"), 8),
+        (String::from("g"), 1),
+    ];
+    table.extend((0..250u32).map(|index| (format!("c{index}"), 0)));
+    let declarations: Vec<(&str, usize)> = table
+        .iter()
+        .map(|(name, arity)| (name.as_str(), *arity))
+        .collect();
+    let config = SmtConfig::new(1)
+        .expect("1 ms")
+        .with_rules(256)
+        .expect("tightened rules");
+    let base = validator(&declarations, rules.clone(), config);
+    let system = system(rules);
+
+    // One full 8-ary tree of 64 leaves (73 nodes), repeated seven times:
+    // the firing rule is non-left-linear (`f(c0, x0 .. x0)`), so every
+    // remaining argument is the same subtree, and the whole source stays
+    // under the 4096-node relation ceiling.
+    let mut level: Vec<Term> = (0..64u32)
+        .map(|leaf| sym(&format!("c{}", leaf % 250), &[]))
+        .collect();
+    while level.len() > 1 {
+        let mut nodes = level.into_iter();
+        let mut parents = Vec::new();
+        while let Some(first) = nodes.next() {
+            let mut children = vec![first];
+            children.extend(nodes.by_ref().take(7));
+            parents.push(sym("f", &children));
+        }
+        level = parents;
+    }
+    let tree = level.pop().expect("one complete tree");
+    let mut subterm = vec![sym("c0", &[])];
+    subterm.extend((0..7).map(|_| tree.clone()));
+    let source = sym("g", &[sym("f", &subterm)]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &firing,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+
+    let certificate = base
+        .check_round_trip(&residual(&step), &step.target, &RelationLimits::default())
+        .expect("certificate");
+    match certificate.evidence() {
+        RoundTripEvidence::Unknown(reason) => {
+            assert!(!certificate.proves_round_trip());
+            assert!(matches!(reason, UnknownReason::Timeout));
+        }
+        other => panic!("the frozen 1 ms profile decided the round trip: {other:?}"),
+    }
+}
+
+#[test]
+fn deep_system_rejection_is_stack_safe_through_the_relation_validator() {
+    // By value, so the fixture never clones a million-deep term.
+    let mut deep = Term::constant("a");
+    for _ in 0..1_000_000 {
+        deep = Term::sym("f", [deep]);
+    }
+    let rule = Rule::new(deep, sym("a", &[])).expect("no RHS variables");
+    match Z3RelationValidator::new(
+        signature(&[("f", 1), ("a", 0)]),
+        system(vec![rule]),
+        SmtConfig::default(),
+    ) {
+        Err(SmtError::LimitExceeded { resource, limit }) => {
+            assert_eq!(resource, "smt term depth");
+            assert_eq!(limit, MAX_TERM_DEPTH);
+        }
+        other => panic!("expected a typed stack-safe rejection, got {other:?}"),
+    }
 }
