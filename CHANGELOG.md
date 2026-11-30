@@ -19,6 +19,14 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 
 `Cl3`/`ProductCliffordAlgebra` binding, including WASM and GPU, now uses the Euclidean product. For example, `e13 * e2` changes from `+e123` to `−e123`. Raw coefficient slots do not move. Rebuild derived bindings, indexes and memory traces from their original inputs in a new cache namespace; old compressed traces alone cannot be converted. WASM rejects singular or nonfinite keys. See the [crate migration notes](amari-holographic/README.md#0250-clifford-migration).
 
+### Holographic optical fields and Lee encoding (breaking)
+
+The Lee encoder separates normalized field amplitude from pulse duty: `encode_amplitude` derives duty `D=asin(A)/π` (narrow arc), while `encode_duty` takes explicit widths. If your legacy pixels were phase-only or width-keyed, choose which one you meant. Power is one signed order over incident power: `ideal_order_power_amplitude`/`ideal_order_power_duty` report the local ideal `sin²(πD)/π²` (or `A²/π²`), not the previous 4×-inflated figure—recompute values rather than relabeling measurements. `conjugate` and `checked_inverse` are separate; unbinding uses the checked reciprocal with typed `SingularEnvelope`/`InverseResidual`, not epsilon cutoffs. Stored rotors are reprojected unit directions. Shapes validate at construction **and** restore: both axes positive, checked area, exact receiver shape, zero padding bits—malformed wire data is rejected, not repaired. All optical constructors are fallible, and writable coefficient views are gone. Migrate by rebuilding masks and power from the original operands into `lee-amplitude-v1`/`lee-duty-v1` namespaces; quarantine any artifact whose operands you no longer hold. See [H4 migration notes](docs/plans/holo-h4-impl-notes.md) and [`amari-holographic/README.md`](amari-holographic/README.md).
+
+### Holographic phase selectors, portable seeds, supported builds (breaking)
+
+`PhaseSelector` replaces the removed `TropicalOpticalAlgebra` (and every `tropical_*`/`attractor_*` name): it offers pixelwise hard selection, a 0/0-free `soft_min_pair`, and a query-relative `nearest_codeword` returning `{index, mean_distance}`—the input-independent attractor loop is deleted. Seed derivation is a versioned byte protocol (`fnv1a64-le-utf8-ff-v1`); saved explicit seeds are authoritative and never rehashed, and implicit registration in explicit-only mode returns a typed `SeedProtocolRequired`. Export explicit seeds before upgrading a book. The `no_std` promise is retired: the crate requires std (JS-hosted wasm32 included) and supplies the JS entropy backend on its own target graph, with the feature×target matrix tested. In JS, `WasmPhaseSelector` replaces `WasmTropicalOpticalAlgebra`; seeds are BigInt and typed errors carry Rust variant names. See [H5 migration notes](docs/plans/holo-h5-impl-notes.md).
+
 ### Added
 
 #### `amari-rewrite` analysis and completion (0.25.0 Cohort 6)

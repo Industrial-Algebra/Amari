@@ -118,3 +118,63 @@ orchestrator after the audit moment returned — clifford (16/64, 142/512,
 serial=Rayon), memory (empty→confidence 1, resonator cosine −1
 "converged"), optical (power .10134153 measured vs .40528470 API), spectral
 positive controls 4/4. Register accepted as evidence baseline.
+
+## Remediation status
+
+All audit findings were assigned to bounded packages H1–H5. The mapping below
+was cross-checked against each contract's own scope statement and its
+implementation notes, not inferred from the package titles.
+
+| Finding | Grade | Package | Fix PR |
+|---|---|---|---|
+| C1–C5 | P1 | H1 · Clifford kernel and geometric operations | #387 |
+| C6–C10 | P1/P2 | H2 · binding domain and numerical policy | #391 |
+| F1–F5 | P1/P2 | H2 · binding domain and numerical policy | #391 |
+| M1–M6 | P1/P2 | H3 · memory and resonator | #389 |
+| O1, O2, O3, O4, O7, O8, O9 | P1/P2 | H4 · optical field and Lee contract | #397 |
+| O5, O6, O10, B1 | P1/P2 | H5 · selectors, seeds and supported builds | #399 |
+
+Contracts: [H1](../plans/2026-11-24-amari-holographic-h1-kernel-contract.md)
+(C1–C5), [H2](../plans/2026-11-25-amari-holographic-h2-binding-domain-contract.md)
+(C6–C10, F1–F5),
+[H3](../plans/2026-11-24-amari-holographic-h3-memory-contract.md) (M1–M6),
+[H4](../plans/2026-11-29-amari-holographic-h4-optical-lee-contract.md)
+(O1–O4, O7–O9) and
+[H5](../plans/2026-11-29-amari-holographic-h5-selectors-portability-contract.md)
+(O5, O6, O10, B1). The H4/H5 contracts themselves rode PR #395 (docs-only).
+Implementation evidence and migrations are recorded in
+`docs/plans/holo-h{1..5}-impl-notes.md`; the H5 notes travel on PR #399.
+
+**Mapping note.** The dispatch brief for this closeout listed H3 as M1–M5.
+That is not what the H3 contract says: its U5 explicitly closes M6, and the
+register's own proposed-package table also assigns M1–M6 to H3. M6 is
+therefore mapped to #389 above. No other discrepancy was found between the
+brief, the register and the contracts. H4's scope excludes O5/O6 (deferred to
+H5) and H5 owns B1; the H1 contract defers C6–C10/F1–F5 to H2.
+
+### Release scope — supersession
+
+Operator decision (2026-11-29): **all five packages' breaking changes ship in
+0.25.0**, as one consolidated breaking release with migrations disclosed
+together. This supersedes item 2 of the 2026-11-24 operator decisions above,
+which placed only H1 and its consumer migrations in 0.25.0. The original
+sequencing note is retained as history, not as current scope. Package order is
+not a release order: H1–H5 all land in the same 0.25.0 train.
+
+### Verification trail
+
+- Each package ran separate contract review and implementation review loops
+  under the programme rule (12 rounds maximum per loop, zero unresolved P1/P2
+  in the approved scope). Contracts were reviewed to 0/0/0 before
+  implementation; implementation loops converged with no open P1/P2.
+- Per-package evidence appendices, RED/GREEN transcripts and replay commands
+  are in `docs/plans/holo-h{1..5}-impl-notes.md`. H1's appendix covers the
+  independent 64-product/512-triple oracle; H2's covers direct DFT/oracle and
+  Rayon parity; H3's covers additive-store, sided-factor and atomicity
+  fixtures; H4's covers direct-DFT power, shape/restore and GPU direction
+  parity; H5's covers selector law/negative controls, seed fixtures and the
+  feature×target matrix.
+- The original audit evidence remains replayable from
+  [`holographic-repro/`](holographic-repro/) (`clifford`, `memory`,
+  `optical` bins and the `spectral` integration test).
+- Operator merges every PR; no agent merged or published in this programme.

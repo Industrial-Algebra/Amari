@@ -8,6 +8,15 @@ Amari has completed all core analytical foundations (v0.15.0 - v0.17.0). This do
 **Target**: v1.0.0 stable release
 **Blockers**: Test coverage gaps, documentation gaps, benchmark coverage
 
+**Phase A audit status (2026-11-30):** the `amari-holographic` Phase A
+remediation is complete — the audit (PR #385) and five packages H1–H5
+(#387/#389/#391/#397/#399), with contracts and evidence in `docs/plans/`
+and `docs/audits/`. The Phase A census continues with `amari-dual`,
+`amari-relativistic` and `amari-tropical`, alongside the `amari-wasm`
+spin-off decision. See
+[`docs/audits/2026-11-18-amari-holographic-audit.md`](../audits/2026-11-18-amari-holographic-audit.md)
+for the finding-to-package mapping.
+
 ---
 
 ## 1. Test Coverage Assessment

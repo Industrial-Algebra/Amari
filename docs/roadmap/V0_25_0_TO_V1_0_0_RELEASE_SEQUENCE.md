@@ -54,6 +54,24 @@ than live WebAssembly rewriting. External registry blockers and aggregate
 release gates remain separate; existence of the examples, documentation,
 and feature-branch evidence is not a release or publication claim.
 
+### Holographic remediation (H1–H5, added 2026-11-29)
+
+Operator inclusion decision (2026-11-29): the five holographic
+remediation packages ship in **0.25.0**, superseding the audit
+register's original H1-only sequencing note. H1 Clifford kernel
+(#387), H2 binding domain (#391), H3 additive memory (#389), H4
+optical/Lee (#397) and H5 selectors/portability (#399) are breaking
+changes and are disclosed together in one consolidated migration
+section of the release notes. The H1 "rebuild derived bindings from
+the original operands into a new namespace" instruction is the
+pattern for all five: recompute from operands, do not relabel
+compressed artifacts. Register, finding-to-package mapping and replay
+evidence: [`docs/audits/2026-11-18-amari-holographic-audit.md`](../audits/2026-11-18-amari-holographic-audit.md)
+and [`docs/audits/holographic-repro/`](../audits/holographic-repro/);
+per-package contracts and implementation evidence are in
+`docs/plans/` (`2026-11-2*-amari-holographic-h*-contract.md`,
+`holo-h*-impl-notes.md`).
+
 ### Post-rewrite discovery cohort (queued)
 
 Queued for the end of the 0.25.0 rewrite cohorts, sourced from

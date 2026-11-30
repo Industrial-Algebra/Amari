@@ -27,6 +27,7 @@ Local branch: `chore/core-audit-foundations`. Worktree: `.worktrees/core-audit`.
 
 - [Batch 1: original amari-core foundations](2026-09-19-core-foundations.md)
 - [Standalone law reproductions](core-foundations-repro/README.md): expected failures are kept outside the production workspace/test matrix, not ignored or converted into tests that enshrine incorrect behavior.
+- [Holographic pass: amari-holographic correctness audit](2026-11-18-amari-holographic-audit.md) — baseline `audit/holographic` at `10f60c19b11cfbda5d42fb37c1483be4ece8c320` (audited develop tree), executed on astra with rustc 1.100.0. Scope: the `amari-holographic` crate plus five remediation packages H1–H5. Register and finding mapping: the audit document above; replay evidence: [`holographic-repro/`](holographic-repro/). Status: **remediated** — H1 kernel #387, H3 memory #389, H2 binding domain #391, H4 optical/Lee #397, H5 selectors/portability #399 (cite the PR, not a merge claim). Discipline: contracts reviewed to 0/0/0 before implementation, separate implementation review loops per package, 12-round cap, zero unresolved P1/P2 at convergence, operator merges. All five packages' breaking changes are in 0.25.0 by the 2026-11-29 operator decision recorded in the register.
 
 ## Crate chronology
 
@@ -45,7 +46,7 @@ Introduction is the oldest addition of the current crate's `Cargo.toml`, from Gi
 | 2025-11-17 | `e539c9b` | amari-flynn-macros, amari-flynn | Pending |
 | 2025-11-21 | `d7655eb` | amari-measure | Pending |
 | 2025-11-24 | `f0b581b` | amari-calculus | Pending |
-| 2025-12-22 | `23482bf` | amari-holographic | Pending |
+| 2025-12-22 | `23482bf` | amari-holographic | Phase A remediated (audit + H1–H5, PRs #387/#389/#391/#397/#399); see the [register](2026-11-18-amari-holographic-audit.md) |
 | 2025-12-22 | `62120e7` | amari-probabilistic | Pending |
 | 2025-12-29 | `ba20afc` | amari-functional | Pending |
 | 2025-12-31 | `b5832bc` | amari-topology | Pending |
