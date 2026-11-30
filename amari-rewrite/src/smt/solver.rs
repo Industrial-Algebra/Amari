@@ -427,6 +427,91 @@ mod tests {
     }
 
     #[test]
+    fn explicit_default_log_filename_is_rejected() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
+        let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
+            .expect("valid solver");
+        let old_log = z3::get_global_param("solver.smtlib2_log");
+        let old_rlimit = z3::get_global_param("rlimit");
+        z3::set_global_param("solver.smtlib2_log", "default");
+        z3::set_global_param("rlimit", "0");
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
+        }));
+        let _ = std::fs::remove_file("default");
+        match old_log {
+            Some(value) => z3::set_global_param("solver.smtlib2_log", &value),
+            None => z3::set_global_param("solver.smtlib2_log", ""),
+        }
+        match old_rlimit {
+            Some(value) => z3::set_global_param("rlimit", &value),
+            None => z3::set_global_param("rlimit", "0"),
+        }
+        let error = outcome
+            .expect("an explicit default filename must not panic")
+            .expect_err("an explicit default filename is not the unset sentinel");
+        assert_eq!(
+            error,
+            SmtError::Backend {
+                kind: BackendFailureKind::AmbientConfiguration,
+            }
+        );
+    }
+
+    #[test]
+    fn ambient_trace_and_phase_selection_are_rejected() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
+        let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
+            .expect("valid solver");
+        let old_trace = z3::get_global_param("trace");
+        let old_phase = z3::get_global_param("smt.phase_selection");
+        z3::set_global_param("trace", "true");
+        z3::set_global_param("smt.phase_selection", "99");
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            solver.check_equivalence_locked(&Term::var("x"), &Term::var("y"))
+        }));
+        let _ = std::fs::remove_file("z3.log");
+        match old_trace {
+            Some(value) => z3::set_global_param("trace", &value),
+            None => z3::set_global_param("trace", "false"),
+        }
+        match old_phase {
+            Some(value) => z3::set_global_param("smt.phase_selection", &value),
+            None => z3::set_global_param("smt.phase_selection", "0"),
+        }
+        let error = outcome
+            .expect("ambient trace and phase settings must not panic")
+            .expect_err("ambient trace and phase settings are a typed rejection");
+        assert_eq!(
+            error,
+            SmtError::Backend {
+                kind: BackendFailureKind::AmbientConfiguration,
+            }
+        );
+    }
+
+    #[test]
+    fn pure_admission_precedes_global_setup_rejection() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");
+        let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
+            .expect("valid solver");
+        let old_rlimit = z3::get_global_param("rlimit");
+        z3::set_global_param("rlimit", "1");
+        let outcome = solver.check_equivalence_locked(&Term::constant("g"), &Term::constant("a"));
+        match old_rlimit {
+            Some(value) => z3::set_global_param("rlimit", &value),
+            None => z3::set_global_param("rlimit", "0"),
+        }
+        assert_eq!(
+            outcome.expect_err("the caller's pure input error wins first"),
+            SmtError::UndeclaredSymbol { node: 0, arity: 0 }
+        );
+    }
+
+    #[test]
     fn process_global_rlimit_alone_is_rejected() {
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         let signature = Signature::new(vec![RankedSymbol::new("a", 0)]).expect("valid signature");

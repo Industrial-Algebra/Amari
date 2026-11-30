@@ -834,6 +834,23 @@ fn count_rejection_cleanup_does_not_duplicate_breadth() {
 }
 
 #[test]
+fn mandatory_rhs_root_is_reserved_before_lhs_scheduling() {
+    let signature = signature(&[("f", 1), ("a", 0)]);
+    let config = SmtConfig::default()
+        .with_term_nodes(2)
+        .expect("two-node budget");
+    let lhs = sym("f", &[sym("g", &[])]);
+    let rhs = sym("a", &[]);
+    let mut resources = SmtResources::new(&config);
+    let (bytes, outcome) = measure_bytes(|| encode_query(&signature, &lhs, &rhs, &mut resources));
+    limit_exceeded(outcome, "smt term nodes", 2);
+    assert!(
+        bytes < 192,
+        "the mandatory RHS root makes g unaffordable before inspection: {bytes} bytes"
+    );
+}
+
+#[test]
 fn variable_ceiling_is_enforced() {
     let sig = signature(&[("f", 3)]);
     let config = SmtConfig::default()
