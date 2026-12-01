@@ -243,7 +243,7 @@ fn resolution_and_occurs_work_is_metered() {
     );
     assert_eq!(
         budget.operations(),
-        16_084,
+        38_008,
         "each reachable binding is inspected once with its identifier bytes admitted"
     );
 }
@@ -409,7 +409,7 @@ fn a_reflexive_equation_over_a_doubling_substitution_does_not_unfold() {
     // including owned equation clones and identifier-byte comparisons.
     assert_eq!(
         budget.operations(),
-        1_666,
+        5_139,
         "the reflexive equation costs admission plus one pop"
     );
 }

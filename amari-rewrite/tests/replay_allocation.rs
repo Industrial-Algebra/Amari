@@ -817,9 +817,8 @@ fn verify_admits_zero_step_endpoints_once() {
     let (allocations, peak, outcome) = measure(|| certificate.verify(&system));
     outcome.expect("the reflexive zero-step witness verifies");
     assert_eq!(
-        allocations, 23,
-        "the six-walk default path allocates 23 times; carrying admission \
-         forward removes four walks, leaving 23 across feature layouts: \
+        allocations, 36,
+        "the six-walk default path allocates 36 times with metered collection access: \
          {allocations} allocations, peak {peak} bytes"
     );
 }

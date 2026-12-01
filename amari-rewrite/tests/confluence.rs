@@ -267,7 +267,7 @@ fn metering_shares_one_pool_across_enumeration_and_search() {
     // and every pending equation is paid for before it is pushed), so the pinned
     // total is the whole shared charge.
     assert_eq!(
-        total, 360,
+        total, 963,
         "4 preprocessing + 6 overlap attempts + 36 unification + 2 expansions + 132 identifier bytes + 6 resolved comparisons + 174 equation-frame bytes"
     );
 

@@ -810,11 +810,13 @@ fn preserve_declared_holes(
         while let Some(name) = representative.as_ref() {
             resources.record_operations(1)?;
             resources.record_operations(name.as_str().len())?;
+            resources
+                .record_operations(name.as_str().len().saturating_mul(visited.len().max(1)))?;
             if !visited.insert(name.clone()) {
                 representative = None;
                 break;
             }
-            let next = match substitution.get_var(name) {
+            let next = match substitution.get_var_metered(name, resources)? {
                 Some(Term::Var(next)) => {
                     resources.record_operations(next.as_str().len())?;
                     Some(next.clone())

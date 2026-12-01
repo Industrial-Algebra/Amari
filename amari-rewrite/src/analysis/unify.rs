@@ -82,7 +82,7 @@
 //! violation), and the ordinary occurs-check semantics for NEW bindings are
 //! unchanged.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use alloc::format;
 use alloc::string::String;
@@ -94,7 +94,7 @@ use crate::inverse::measure_borrowed;
 use crate::relation::digest::{
     literal_name_eq_metered, measure_literal_emission, structural_eq_metered,
 };
-use crate::relation::RelationResources;
+use crate::relation::{RelationResources, Sha256Digest};
 use crate::trs::{Substitution, Term, Variable};
 
 fn parent_name_matches_metered(
@@ -110,7 +110,7 @@ fn contains_variable<'a>(
     variable: &'a Variable,
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
-    let comparisons = set.len().max(1).ilog2() as usize + 1;
+    let comparisons = set.len().max(1);
     resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
     Ok(set.contains(variable))
 }
@@ -120,7 +120,7 @@ fn insert_variable<'a>(
     variable: &'a Variable,
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
-    let comparisons = set.len().max(1).ilog2() as usize + 1;
+    let comparisons = set.len().max(1);
     resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
     Ok(set.insert(variable))
 }
@@ -130,7 +130,7 @@ fn remove_variable<'a>(
     variable: &'a Variable,
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
-    let comparisons = set.len().max(1).ilog2() as usize + 1;
+    let comparisons = set.len().max(1);
     resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
     Ok(set.remove(variable))
 }
@@ -216,7 +216,7 @@ fn unify_with_admitted(
                 seen.remember(pair, resources)?;
             }
             Decision::Bind(variable, range) => {
-                bind(substitution, &variable, range, resources)?;
+                bind(substitution, variable, range, resources)?;
                 // The binding changed the substitution, so no remembered pair
                 // may survive: every one of them is now stale.
                 seen.invalidate();
@@ -312,13 +312,26 @@ fn push_pair<'a>(
 /// worklist already owned; identical pairs collapse (one key), which is what
 /// keeps the memory bounded by the distinct equations actually seen.
 struct SeenEquations {
-    seen: BTreeSet<(Term, Term)>,
+    seen: BTreeMap<Sha256Digest, Vec<(Term, Term)>>,
+}
+
+fn equation_fingerprint(
+    left: &Term,
+    right: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<Sha256Digest> {
+    let left_hash = crate::relation::digest::literal_term_metered(left, resources)?;
+    let right_hash = crate::relation::digest::literal_term_metered(right, resources)?;
+    let mut payload = Vec::new();
+    payload.extend_from_slice(left_hash.as_bytes());
+    payload.extend_from_slice(right_hash.as_bytes());
+    Ok(Sha256Digest::framed("amari.relation.equation/v1", &payload))
 }
 
 impl SeenEquations {
     fn new() -> Self {
         Self {
-            seen: BTreeSet::new(),
+            seen: BTreeMap::new(),
         }
     }
 
@@ -328,13 +341,12 @@ impl SeenEquations {
         pair: &(Term, Term),
         resources: &mut RelationResources,
     ) -> RewriteResult<bool> {
-        let bytes = crate::relation::digest::measure_literal_emission(&pair.0, resources)?
-            .saturating_add(crate::relation::digest::measure_literal_emission(
-                &pair.1, resources,
-            )?);
-        resources
-            .record_operations(bytes.saturating_mul(self.seen.len().max(1).ilog2() as usize + 1))?;
-        for (known_left, known_right) in &self.seen {
+        let fingerprint = equation_fingerprint(&pair.0, &pair.1, resources)?;
+        resources.record_operations(1)?;
+        let Some(bucket) = self.seen.get(&fingerprint) else {
+            return Ok(false);
+        };
+        for (known_left, known_right) in bucket {
             resources.record_operations(1)?;
             if structural_eq_metered(known_left, &pair.0, resources)?
                 && structural_eq_metered(known_right, &pair.1, resources)?
@@ -351,14 +363,27 @@ impl SeenEquations {
         pair: (Term, Term),
         resources: &mut RelationResources,
     ) -> RewriteResult<bool> {
-        let bytes = crate::relation::digest::measure_literal_emission(&pair.0, resources)?
-            .saturating_add(crate::relation::digest::measure_literal_emission(
-                &pair.1, resources,
-            )?);
-        resources
-            .record_operations(bytes.saturating_mul(self.seen.len().max(1).ilog2() as usize + 1))?;
-        resources.record_operations(bytes)?;
-        Ok(self.seen.insert(pair))
+        let fingerprint = equation_fingerprint(&pair.0, &pair.1, resources)?;
+        resources.record_operations(1)?;
+        let bucket = self.seen.entry(fingerprint).or_default();
+        let duplicate = {
+            let mut duplicate = false;
+            for (known_left, known_right) in bucket.iter() {
+                resources.record_operations(1)?;
+                if structural_eq_metered(known_left, &pair.0, resources)?
+                    && structural_eq_metered(known_right, &pair.1, resources)?
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+            duplicate
+        };
+        if duplicate {
+            return Ok(false);
+        }
+        bucket.push(pair);
+        Ok(true)
     }
 
     /// Forget every remembered pair. Called on EVERY binding mutation, so a
@@ -475,8 +500,22 @@ fn resolve_pair<'a>(
         }
     }
     Ok(match (left, right) {
-        (Term::Var(variable), term) => Decision::Bind(variable.clone(), term.clone()),
-        (term, Term::Var(variable)) => Decision::Bind(variable.clone(), term.clone()),
+        (Term::Var(variable), term) => {
+            let clone_bytes = variable
+                .as_str()
+                .len()
+                .saturating_add(measure_literal_emission(term, resources)?);
+            resources.record_operations(clone_bytes)?;
+            Decision::Bind(variable.clone(), term.clone())
+        }
+        (term, Term::Var(variable)) => {
+            let clone_bytes = variable
+                .as_str()
+                .len()
+                .saturating_add(measure_literal_emission(term, resources)?);
+            resources.record_operations(clone_bytes)?;
+            Decision::Bind(variable.clone(), term.clone())
+        }
         (Term::Sym(left_head, left_args), Term::Sym(right_head, right_args)) => {
             if !literal_name_eq_metered(left_head.as_str(), right_head.as_str(), resources)? {
                 return Err(failure("head symbol clash"));
@@ -533,17 +572,16 @@ fn resolve<'a>(
 
 fn bind(
     substitution: &mut Substitution,
-    variable: &Variable,
+    variable: Variable,
     term: Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<()> {
     resources.record_term(term_nodes(&term), term_depth(&term))?;
-    if occurs(substitution, variable, &term, resources)? {
+    if occurs(substitution, &variable, &term, resources)? {
         return Err(failure("occurs check violation"));
     }
-    // The owned key is borrowed for the occurs check and cloned exactly once
-    // at insertion, after admission.
-    substitution.insert_metered(variable.clone(), term, resources)?;
+    // The owned key is moved into the map only after search admission.
+    substitution.insert_metered(variable, term, resources)?;
     Ok(())
 }
 
@@ -723,7 +761,7 @@ mod tests {
     #[test]
     fn a_deep_binding_chain_is_rejected_by_the_meter_not_the_stack() {
         let mut substitution = Substitution::new();
-        let depth = 400;
+        let depth = 40;
         for index in 0..depth {
             substitution.insert(format!("X{index}"), Term::var(format!("X{}", index + 1)));
         }

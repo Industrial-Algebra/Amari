@@ -52,7 +52,7 @@ impl Substitution {
         variable: &Variable,
         resources: &mut crate::relation::RelationResources,
     ) -> crate::error::RewriteResult<Option<&Term>> {
-        let comparisons = self.map.len().max(1).ilog2() as usize + 1;
+        let comparisons = self.map.len().max(1);
         resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
         Ok(self.map.get(variable))
     }
@@ -65,7 +65,7 @@ impl Substitution {
         resources: &mut crate::relation::RelationResources,
     ) -> crate::error::RewriteResult<Option<Term>> {
         let variable = variable.into();
-        let comparisons = self.map.len().max(1).ilog2() as usize + 1;
+        let comparisons = self.map.len().max(1);
         resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
         Ok(self.map.insert(variable, term))
     }

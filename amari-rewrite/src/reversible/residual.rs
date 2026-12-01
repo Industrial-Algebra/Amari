@@ -327,10 +327,10 @@ impl RewriteResidual {
         // Reconstruct privately: recovered RHS bindings ∪ erased.
         let mut full = Substitution::new();
         for (variable, term) in recovered.iter() {
-            full.insert(variable.clone(), term.clone());
+            full.insert_metered(variable.clone(), term.clone(), resources)?;
         }
         for ((_, bound), name) in self.erased_bindings.iter().zip(erased.iter()) {
-            full.insert(Variable::new(name.clone()), bound.clone());
+            full.insert_metered(Variable::new(name.clone()), bound.clone(), resources)?;
         }
         let replacement = measure_matcher_detailed(&full, rule.lhs(), resources)?;
         let source_shape = shape_after_replacement(
