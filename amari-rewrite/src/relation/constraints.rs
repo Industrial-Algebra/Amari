@@ -197,6 +197,9 @@ impl ConstraintSet {
             if definitely_distinct(&left, &right) {
                 continue;
             }
+            // Reserve both canonical side-order keys before either side is
+            // serialized. Exhaustion must prevent the encoding, not follow it.
+            resources.record_operations(2)?;
             residuals.push(TermConstraint::NotEqual(left, right).canonical_side_order());
         }
         // Admit canonicalization before serializing any sort key.

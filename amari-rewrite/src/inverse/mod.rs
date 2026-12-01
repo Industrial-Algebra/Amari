@@ -46,7 +46,7 @@ pub use replay::{
 // round 5), so it is always available crate-internally.
 pub(crate) use bounded::{
     apply_checked, apply_matcher_checked, measure_borrowed, measure_matcher,
-    shape_after_replacement,
+    shape_after_replacement, TermShape,
 };
 #[cfg(feature = "holographic-guidance")]
 pub(crate) use replay::{preflight_and_admit, CertificateRejection};

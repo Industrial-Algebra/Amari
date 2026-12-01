@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::{
-    apply_matcher_checked, measure_borrowed, measure_matcher, shape_after_replacement,
+    apply_matcher_checked, measure_borrowed, measure_matcher, shape_after_replacement, TermShape,
 };
 use crate::relation::digest::encode_term;
 use crate::relation::{
@@ -116,10 +116,34 @@ impl RewriteResidual {
             resources.record_term(shape.nodes, shape.depth)?;
         }
 
+        self.replay_with_admitted_metadata(
+            rule,
+            &clause,
+            target,
+            subterm,
+            target_shape,
+            &mut resources,
+        )
+    }
+
+    /// Reconstruct with metadata and borrowed shapes already admitted by the
+    /// caller. The remaining budget is shared; rule lookup, clause
+    /// compilation, target measurement, and binding measurement are not
+    /// repeated.
+    pub(crate) fn replay_with_admitted_metadata(
+        &self,
+        rule: &crate::trs::Rule,
+        clause: &BackwardClause,
+        target: &Term,
+        subterm: &Term,
+        target_shape: TermShape,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<Term> {
+        let erased = clause.erased_variables();
         // Recover RHS variables by matching the target subterm.
         let recovered = match_pattern(rule.rhs(), subterm)
             .ok_or_else(|| mismatch("rule RHS does not match target subterm"))?;
-        let subterm_shape = measure_borrowed(subterm, &mut resources)?;
+        let subterm_shape = measure_borrowed(subterm, resources)?;
 
         // Reconstruct privately: recovered RHS bindings ∪ erased.
         let mut full = Substitution::new();
@@ -129,17 +153,17 @@ impl RewriteResidual {
         for ((_, bound), name) in self.erased_bindings.iter().zip(erased.iter()) {
             full.insert(Variable::new(name.clone()), bound.clone());
         }
-        let replacement_shape = measure_matcher(&full, rule.lhs(), &mut resources)?;
+        let replacement_shape = measure_matcher(&full, rule.lhs(), resources)?;
         let source_shape = shape_after_replacement(
             target,
             self.position.as_slice(),
             target_shape,
             subterm_shape,
             replacement_shape,
-            &mut resources,
+            resources,
         )?;
         resources.record_term(source_shape.nodes, source_shape.depth)?;
-        let source_subterm = apply_matcher_checked(&full, rule.lhs(), &mut resources)?;
+        let source_subterm = apply_matcher_checked(&full, rule.lhs(), resources)?;
         let reconstructed = target
             .replace_at(&self.position, source_subterm)
             .map_err(|_| mismatch("position replacement failed"))?;

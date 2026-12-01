@@ -1790,6 +1790,50 @@ fn excessive_tied_canonicalization_is_a_typed_error() {
 }
 
 #[test]
+fn successful_tied_search_canonicalizes_fixed_hole_cycle() {
+    let hole_name = hole(0, 0).to_string();
+    let forward = Vec::from([
+        TermConstraint::NotEqual(var(&hole_name), var("X0")),
+        TermConstraint::NotEqual(var("X0"), var("X1")),
+        TermConstraint::NotEqual(var("X1"), var("X2")),
+        TermConstraint::NotEqual(var("X2"), var(&hole_name)),
+    ]);
+    let renamed = Vec::from([
+        TermConstraint::NotEqual(var("X2"), var(&hole_name)),
+        TermConstraint::NotEqual(var("X1"), var("X2")),
+        TermConstraint::NotEqual(var("X0"), var("X1")),
+        TermConstraint::NotEqual(var(&hole_name), var("X0")),
+    ]);
+    assert_eq!(
+        canonical_hash_for_test(&forward, &[hole(0, 0)]),
+        canonical_hash_for_test(&renamed, &[hole(0, 0)])
+    );
+}
+
+#[test]
+fn disjoint_repeated_variables_do_not_require_permutations() {
+    let residuals: Vec<TermConstraint> = (0..5)
+        .map(|index| {
+            let variable = var(&format!("X{index}"));
+            TermConstraint::NotEqual(variable.clone(), sym("f", &[variable]))
+        })
+        .collect();
+    let _ = canonical_hash_for_test(&residuals, &[]);
+}
+
+#[test]
+fn duplicate_declarations_are_rejected_by_public_hash() {
+    let residuals = Vec::from([
+        TermConstraint::NotEqual(var("?0.0"), sym("a", &[])),
+        TermConstraint::NotEqual(var("?0.0"), sym("b", &[])),
+    ]);
+    assert_eq!(
+        relation_hash(&residuals, &[hole(0, 0), hole(0, 0)]),
+        Err(RelationError::DuplicateExistential { ordinal: 1 })
+    );
+}
+
+#[test]
 fn relation_identity_distinguishes_variable_incidence() {
     let hole_name = hole(0, 0).to_string();
     let first = Vec::from([
@@ -1864,6 +1908,86 @@ fn replay_rule_metadata_is_not_built_after_budget_exhaustion() {
     assert!(
         allocations < 100,
         "rule metadata must be metered before serialization: {allocations}"
+    );
+}
+
+#[test]
+fn permutation_search_is_admitted_before_candidate_allocation() {
+    let residuals = Vec::from([
+        TermConstraint::NotEqual(var("X0"), var("X1")),
+        TermConstraint::NotEqual(var("X1"), var("X2")),
+        TermConstraint::NotEqual(var("X2"), var("X3")),
+        TermConstraint::NotEqual(var("X3"), var("X0")),
+    ]);
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 16, 106).expect("106 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| validator.check_constraints(&set(residuals), &[], &limits));
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+    assert!(
+        allocations < 1_000,
+        "576 candidate serializations must be admitted first: {allocations}"
+    );
+}
+
+#[test]
+fn core_side_order_is_admitted_before_key_serialization() {
+    let name = "F".repeat(256);
+    let deep = (0..32).fold(sym("a", &[]), |term, _| sym(&name, &[term]));
+    let constraints = set(Vec::from([TermConstraint::NotEqual(var("X"), deep)]));
+    let limits = RelationLimits::new(4_096, 64, 16, 34).expect("34 operations");
+    let (allocations, outcome) = measure_allocations(|| constraints.normalize(&limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        allocations < 150,
+        "side-order keys must not be serialized after admission fails (RED 194): {allocations}"
+    );
+}
+
+#[test]
+fn replay_does_not_repeat_admitted_rule_metadata() {
+    let rule = checked_rule(sym("a", &[]), sym("b", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        rule.lhs(),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let validator = validator(&[("a", 0), ("b", 0)], vec![rule], SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 16, 55).expect("55 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| validator.check_round_trip(&step.residual, &step.target, &limits));
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+    assert!(
+        allocations < 100,
+        "admitted rule metadata must be passed to replay: {allocations}"
     );
 }
 

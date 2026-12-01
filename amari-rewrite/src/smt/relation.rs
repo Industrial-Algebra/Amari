@@ -74,6 +74,7 @@ use z3::ast::{Ast, Dynamic};
 use z3::{FuncDecl, SatResult, Solver, Sort, Tactic};
 
 use crate::error::RewriteError;
+use crate::inverse::TermShape;
 use crate::relation::{
     BackwardClause, ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources,
     RuleId, Sha256Digest, TermConstraint,
@@ -90,7 +91,7 @@ use super::solver::{
 };
 use super::translate::{
     build_axiom, build_query, encode_query, encode_rule, free_variable_name, function_name,
-    term_sort, MAX_TERM_DEPTH,
+    term_sort, EncodedQuery, MAX_TERM_DEPTH,
 };
 use super::{BackendFailureKind, SmtError};
 
@@ -290,8 +291,25 @@ pub fn relation_hash(
     residuals: &[TermConstraint],
     existentials: &[LogicVar],
 ) -> Result<Sha256Digest, RelationError> {
+    let mut resources = RelationResources::unbounded();
+    relation_hash_metered(residuals, existentials, &mut resources)
+}
+
+fn relation_hash_metered(
+    residuals: &[TermConstraint],
+    existentials: &[LogicVar],
+    resources: &mut RelationResources,
+) -> Result<Sha256Digest, RelationError> {
+    for (ordinal, existential) in existentials.iter().enumerate() {
+        if existentials[..ordinal]
+            .iter()
+            .any(|known| known == existential)
+        {
+            return Err(RelationError::DuplicateExistential { ordinal });
+        }
+    }
     let residuals = canonical_residuals(residuals);
-    let encoding = canonical_constraint_set_encoding(&residuals, existentials)?;
+    let encoding = canonical_constraint_set_encoding(&residuals, existentials, resources)?;
     let mut payload = encoding;
     let count = u32::try_from(existentials.len()).unwrap_or(u32::MAX);
     payload.extend_from_slice(&count.to_le_bytes());
@@ -314,6 +332,7 @@ struct VariableOccurrence {
 fn canonical_constraint_set_encoding(
     residuals: &[TermConstraint],
     existentials: &[LogicVar],
+    resources: &mut RelationResources,
 ) -> Result<Vec<u8>, RelationError> {
     let hole_indices = hole_indices(existentials);
     let mut decorated: Vec<(Sha256Digest, &TermConstraint)> = residuals
@@ -329,16 +348,33 @@ fn canonical_constraint_set_encoding(
     let constraint_runs = digest_runs(&decorated);
 
     let mut occurrences: BTreeMap<String, Vec<VariableOccurrence>> = BTreeMap::new();
-    for (digest, residual) in &decorated {
+    let mut occurrence_sites: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    for (constraint_index, (digest, residual)) in decorated.iter().enumerate() {
         let (left, right) = match residual {
             TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
                 (left, right)
             }
         };
-        record_variable_occurrences(left, *digest, 0, &hole_indices, &mut occurrences);
-        record_variable_occurrences(right, *digest, 1, &hole_indices, &mut occurrences);
+        record_variable_occurrences(
+            left,
+            *digest,
+            0,
+            constraint_index,
+            &hole_indices,
+            &mut occurrences,
+            &mut occurrence_sites,
+        );
+        record_variable_occurrences(
+            right,
+            *digest,
+            1,
+            constraint_index,
+            &hole_indices,
+            &mut occurrences,
+            &mut occurrence_sites,
+        );
     }
-    let no_shared_variables = occurrences.values().all(|entries| entries.len() <= 1);
+    let no_shared_variables = occurrence_sites.values().all(|sites| sites.len() <= 1);
     let mut variable_groups: BTreeMap<Vec<VariableOccurrence>, Vec<String>> = BTreeMap::new();
     for (name, mut entries) in occurrences {
         entries.sort();
@@ -370,6 +406,14 @@ fn canonical_constraint_set_encoding(
             limit: MAX_CANONICAL_ARRANGEMENTS,
         });
     }
+
+    let candidate_nodes = decorated
+        .iter()
+        .map(|(_, residual)| constraint_node_count(residual))
+        .sum::<usize>();
+    let candidate_work =
+        (arrangements as usize).saturating_mul(candidate_nodes.saturating_add(decorated.len()));
+    resources.record_operations(candidate_work)?;
 
     let constraint_permutations: Vec<Vec<Vec<usize>>> = constraint_runs
         .iter()
@@ -493,8 +537,10 @@ fn record_variable_occurrences(
     term: &Term,
     constraint: Sha256Digest,
     side: u32,
+    constraint_index: usize,
     holes: &BTreeMap<String, usize>,
     occurrences: &mut BTreeMap<String, Vec<VariableOccurrence>>,
+    sites: &mut BTreeMap<String, BTreeSet<usize>>,
 ) {
     let mut stack = Vec::from([(term, Vec::from([side]))]);
     while let Some((node, path)) = stack.pop() {
@@ -502,6 +548,10 @@ fn record_variable_occurrences(
             Term::Var(variable) => {
                 let name = variable.to_string();
                 if !holes.contains_key(&name) {
+                    sites
+                        .entry(name.clone())
+                        .or_default()
+                        .insert(constraint_index);
                     occurrences
                         .entry(name)
                         .or_default()
@@ -517,6 +567,26 @@ fn record_variable_occurrences(
             }
         }
     }
+}
+
+fn constraint_node_count(constraint: &TermConstraint) -> usize {
+    let (left, right) = match constraint {
+        TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => (left, right),
+    };
+    [left, right]
+        .into_iter()
+        .map(|term| {
+            let mut nodes = 0usize;
+            let mut stack = Vec::from([term]);
+            while let Some(node) = stack.pop() {
+                nodes = nodes.saturating_add(1);
+                if let Term::Sym(_, args) = node {
+                    stack.extend(args.iter());
+                }
+            }
+            nodes
+        })
+        .sum()
 }
 
 fn encode_constraint_set_fixed(
@@ -1425,6 +1495,13 @@ enum ConstraintPreparation {
     },
 }
 
+struct RoundTripPreparation {
+    encoded: EncodedQuery,
+    bindings: RoundTripBindings,
+    erased_bindings: usize,
+    position_depth: usize,
+}
+
 impl Z3RelationValidator {
     /// Admit the signature/rule system/configuration through
     /// [`Z3RewriteSolver::new`] (no Z3 object is created).
@@ -1630,19 +1707,20 @@ impl Z3RelationValidator {
         target: &Term,
         limits: &RelationLimits,
     ) -> Result<RoundTripCertificate, RelationError> {
+        let preparation = self.prepare_round_trip(residual, target, limits)?;
         let _guard = Z3_BOUNDARY
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.check_round_trip_locked(residual, target, limits)
+        self.solve_round_trip(preparation)
     }
 
-    /// [`Self::check_round_trip`] under an already-held process boundary.
-    fn check_round_trip_locked(
+    /// Admit, replay, encode, and hash without touching the Z3 mutex.
+    fn prepare_round_trip(
         &self,
         residual: &RewriteResidual,
         target: &Term,
         limits: &RelationLimits,
-    ) -> Result<RoundTripCertificate, RelationError> {
+    ) -> Result<RoundTripPreparation, RelationError> {
         let config = self.solver.config();
 
         // Cheap residual structure precedes borrowed target admission.
@@ -1697,8 +1775,22 @@ impl Z3RelationValidator {
             }
         }
 
-        // 3. Core replay: the exact round-trip authority.
-        let source = residual.replay(self.solver.system(), target, limits)?;
+        // 3. Core replay with the admitted metadata and remaining budget.
+        let target_hash = Sha256Digest::canonical_term("amari.relation.term/v1", target);
+        if target_hash != residual.target_hash {
+            return Err(mismatch("target hash does not match"));
+        }
+        let subterm = target
+            .subterm(&residual.position)
+            .ok_or_else(|| mismatch("position is not valid in target"))?;
+        let source = residual.replay_with_admitted_metadata(
+            rule,
+            &clause,
+            target,
+            subterm,
+            TermShape { nodes, depth },
+            &mut admission,
+        )?;
 
         // 4. Encoding under one shared free namespace for both sides.
         let mut resources = SmtResources::new(config);
@@ -1712,9 +1804,30 @@ impl Z3RelationValidator {
             profile: self.profile_hash,
             residual: residual.digest(),
         };
+        Ok(RoundTripPreparation {
+            encoded,
+            bindings,
+            erased_bindings,
+            position_depth,
+        })
+    }
+
+    /// Validate the boundary and solve an already prepared round trip.
+    fn solve_round_trip(
+        &self,
+        preparation: RoundTripPreparation,
+    ) -> Result<RoundTripCertificate, RelationError> {
+        let RoundTripPreparation {
+            encoded,
+            bindings,
+            erased_bindings,
+            position_depth,
+        } = preparation;
+        let config = self.solver.config();
 
         // 6. Boundary, then solve `axioms AND source != target`.
         enforce_process_global_boundary()?;
+
         let context = SolverProfile::context();
         z3::with_z3_config(&context, move || {
             let signature = self.solver.signature();
@@ -1801,7 +1914,7 @@ impl Z3RelationValidator {
             system: self.system_hash,
             config: self.config_hash,
             profile: self.profile_hash,
-            relation: relation_hash(&residuals, existentials)?,
+            relation: relation_hash_metered(&residuals, existentials, admission)?,
         };
 
         enforce_process_global_boundary()?;
@@ -2164,5 +2277,52 @@ mod tests {
             .expect("core verdict");
         assert!(certificate.is_core_unsatisfiable());
         assert_eq!(certificate.solver(), None);
+    }
+
+    #[test]
+    fn round_trip_admission_does_not_wait_for_the_solver_boundary() {
+        Z3RewriteSolver::initialize().expect("initialize test globals");
+        let signature = Signature::new(Vec::from([
+            RankedSymbol::new("a", 0),
+            RankedSymbol::new("b", 0),
+        ]))
+        .expect("valid signature");
+        let rule =
+            crate::trs::Rule::new(Term::constant("a"), Term::constant("b")).expect("checked rule");
+        let validator = Z3RelationValidator::new(
+            signature,
+            TermSystem::new(vec![rule.clone()]),
+            SmtConfig::default(),
+        )
+        .expect("valid validator");
+        let residual = RewriteResidual {
+            rule_id: RuleId::from_rule(&rule),
+            position: (0..65).fold(crate::rewritable::Path::root(), |path, _| path.child(0)),
+            erased_bindings: Vec::new(),
+            source_hash: Sha256Digest::canonical_term("amari.relation.term/v1", rule.lhs()),
+            target_hash: Sha256Digest::canonical_term("amari.relation.term/v1", rule.rhs()),
+        };
+        let guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let result = validator.check_round_trip(
+                &residual,
+                &Term::constant("b"),
+                &RelationLimits::default(),
+            );
+            sender.send(result).expect("send admission result");
+        });
+        let received = receiver.recv_timeout(std::time::Duration::from_millis(200));
+        drop(guard);
+        handle.join().expect("round-trip thread joins");
+        assert_eq!(
+            received
+                .expect("position admission must not wait for the solver mutex")
+                .expect_err("deep position"),
+            RelationError::PositionTooDeep {
+                value: 65,
+                limit: RelationLimits::MAX_TERM_DEPTH,
+            }
+        );
     }
 }
