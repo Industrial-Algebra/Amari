@@ -53170,7 +53170,7 @@
     {
       "path": "amari_rewrite::analysis::unify",
       "source_path": "amari-rewrite/src/analysis/unify.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -53178,7 +53178,7 @@
     {
       "path": "amari_rewrite::analysis::unify_with",
       "source_path": "amari-rewrite/src/analysis/unify.rs",
-      "source_ordinal": 1,
+      "source_ordinal": 3,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"

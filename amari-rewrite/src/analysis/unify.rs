@@ -83,6 +83,7 @@
 //! unchanged.
 
 use alloc::collections::BTreeSet;
+#[cfg(test)]
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -93,6 +94,24 @@ use crate::inverse::measure_borrowed;
 use crate::relation::digest::{literal_name_eq_metered, measure_literal_emission};
 use crate::relation::RelationResources;
 use crate::trs::{Substitution, Term, Variable};
+
+fn contains_variable<'a>(
+    set: &BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    resources.record_operations(variable.as_str().len())?;
+    Ok(set.contains(variable))
+}
+
+fn insert_variable<'a>(
+    set: &mut BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    resources.record_operations(variable.as_str().len())?;
+    Ok(set.insert(variable))
+}
 
 /// Most-general unifier of two terms under a fresh substitution.
 pub fn unify(
@@ -228,11 +247,10 @@ fn failure(reason: &str) -> RewriteError {
     }
 }
 
-fn cyclic(variable: &Variable) -> RewriteError {
+fn cyclic(_variable: &Variable) -> RewriteError {
     RewriteError::InvalidSubstitution {
-        message: format!(
-            "pre-existing binding cycle through `{}` is not an identity, so no unifier exists under fixed-point application",
-            variable.as_str()
+        message: String::from(
+            "pre-existing non-identity binding cycle is not admitted under fixed-point application",
         ),
     }
 }
@@ -355,7 +373,7 @@ fn admit_acyclic(
     let mut active: BTreeSet<&Variable> = BTreeSet::new();
     let mut done: BTreeSet<&Variable> = BTreeSet::new();
     for (start, _) in substitution.iter() {
-        if done.contains(start) {
+        if contains_variable(&done, start, resources)? {
             continue;
         }
         let mut stack: Vec<Frame<'_>> = vec![Frame::Enter(start, None)];
@@ -363,14 +381,14 @@ fn admit_acyclic(
             match frame {
                 Frame::Leave(variable) => {
                     let _ = active.remove(variable);
-                    let _ = done.insert(variable);
+                    let _ = insert_variable(&mut done, variable, resources)?;
                 }
                 Frame::Enter(variable, parent) => {
                     resources.record_operations(1)?;
-                    if done.contains(variable) {
+                    if contains_variable(&done, variable, resources)? {
                         continue;
                     }
-                    if active.contains(variable) {
+                    if contains_variable(&active, variable, resources)? {
                         // A cycle: the only supported one is the identity self
                         // binding `X |-> X`, and it is a self edge by
                         // construction (its only range occurrence is `X`).
@@ -386,7 +404,7 @@ fn admit_acyclic(
                         }
                         return Err(cyclic(variable));
                     }
-                    let _ = active.insert(variable);
+                    let _ = insert_variable(&mut active, variable, resources)?;
                     stack.push(Frame::Leave(variable));
                     let Some(range) = substitution.get_var(variable) else {
                         continue;
@@ -462,7 +480,7 @@ fn resolve<'a>(
         let Term::Var(variable) = current else {
             return Ok(current);
         };
-        if visited.contains(variable) {
+        if contains_variable(&visited, variable, resources)? {
             // Fixed point: only the identity binding is admitted (defence in
             // depth — `admit_acyclic` already rejected every other cycle).
             if !is_identity_binding(substitution, variable, resources)? {
@@ -472,7 +490,7 @@ fn resolve<'a>(
         }
         match substitution.get_var(variable) {
             Some(bound) => {
-                let _ = visited.insert(variable);
+                let _ = insert_variable(&mut visited, variable, resources)?;
                 current = bound;
             }
             None => return Ok(current),
@@ -536,11 +554,11 @@ fn occurs(
                 if literal_name_eq_metered(other.as_str(), variable.as_str(), resources)? {
                     return Ok(true);
                 }
-                if visited.contains(other) {
+                if contains_variable(&visited, other, resources)? {
                     continue;
                 }
                 if let Some(bound) = substitution.get_var(other) {
-                    let _ = visited.insert(other);
+                    let _ = insert_variable(&mut visited, other, resources)?;
                     stack.push(bound);
                 }
             }
