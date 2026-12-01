@@ -374,10 +374,15 @@ fn admit_acyclic(
                         // A cycle: the only supported one is the identity self
                         // binding `X |-> X`, and it is a self edge by
                         // construction (its only range occurrence is `X`).
-                        if parent == Some(variable)
-                            && is_identity_binding(substitution, variable, resources)?
-                        {
-                            continue;
+                        if let Some(parent) = parent {
+                            if literal_name_eq_metered(
+                                parent.as_str(),
+                                variable.as_str(),
+                                resources,
+                            )? && is_identity_binding(substitution, variable, resources)?
+                            {
+                                continue;
+                            }
                         }
                         return Err(cyclic(variable));
                     }
@@ -592,6 +597,25 @@ mod tests {
 
     fn leaf_pair(left: &str, right: &str) -> (Term, Term) {
         (Term::constant(left), Term::constant(right))
+    }
+
+    #[test]
+    fn cycle_parent_comparison_is_byte_metered() {
+        let x = format!("{}0", "x".repeat(65_536));
+        let y = format!("{}1", "x".repeat(65_536));
+        let mut substitution = Substitution::new();
+        substitution.insert(x.clone(), Term::var(y.clone()));
+        substitution.insert(y, Term::var(x));
+        let (left, right) = leaf_pair("a", "a");
+        let limits = RelationLimits::new(4_096, 64, 4_096, 7).expect("seven operations");
+        let mut resources = RelationResources::new(&limits);
+        assert!(matches!(
+            unify_with(&mut substitution, &left, &right, &mut resources),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
     }
 
     /// F25 (P2): a remembered equation is forgotten by EVERY binding mutation.
