@@ -338,6 +338,7 @@ pub(crate) fn dedup_unordered_constraints<'a>(
         };
         let left_hash = literal_term_metered(left, resources)?;
         let right_hash = literal_term_metered(right, resources)?;
+        resources.record_operations(1)?;
         let (first, second) = if unordered && right_hash < left_hash {
             (right_hash, left_hash)
         } else {
@@ -366,6 +367,7 @@ pub(crate) fn dedup_unordered_constraints<'a>(
             }
         }
         if !duplicate {
+            resources.record_operations(1)?;
             bucket.push((index, residual));
         }
     }

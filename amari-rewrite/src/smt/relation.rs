@@ -810,8 +810,12 @@ fn preserve_declared_holes(
         while let Some(name) = representative.as_ref() {
             resources.record_operations(1)?;
             resources.record_operations(name.as_str().len())?;
-            resources
-                .record_operations(name.as_str().len().saturating_mul(visited.len().max(1)))?;
+            resources.record_operations(
+                name.as_str()
+                    .len()
+                    .max(1)
+                    .saturating_mul(visited.len().max(1)),
+            )?;
             if !visited.insert(name.clone()) {
                 representative = None;
                 break;
@@ -830,7 +834,8 @@ fn preserve_declared_holes(
             resources.record_operations(alias.as_str().len())?;
             let alias = alias.to_string();
             resources.record_operations(alias.len())?;
-            resources.record_operations(alias.len().saturating_mul(alias_owners.len().max(1)))?;
+            resources
+                .record_operations(alias.len().max(1).saturating_mul(alias_owners.len().max(1)))?;
             if alias_owners.insert(alias.clone(), ordinal).is_some() {
                 // Two declared holes share one normalized alias class. The
                 // later declaration is rejected deterministically, regardless
@@ -838,7 +843,8 @@ fn preserve_declared_holes(
                 return Err(RelationError::UndeclaredExistential { ordinal });
             }
             if alias != *hole {
-                resources.record_operations(alias.len().saturating_mul(aliases.len().max(1)))?;
+                resources
+                    .record_operations(alias.len().max(1).saturating_mul(aliases.len().max(1)))?;
                 resources.record_operations(hole.len())?;
                 aliases.entry(alias).or_insert(hole.clone());
             }
