@@ -175,7 +175,7 @@ fn unify_with_admitted(
                 seen.remember(pair);
             }
             Decision::Bind(variable, range) => {
-                bind(substitution, &variable, range, resources)?;
+                bind(substitution, variable, range, resources)?;
                 // The binding changed the substitution, so no remembered pair
                 // may survive: every one of them is now stale.
                 seen.invalidate();
@@ -374,7 +374,9 @@ fn admit_acyclic(
                         // A cycle: the only supported one is the identity self
                         // binding `X |-> X`, and it is a self edge by
                         // construction (its only range occurrence is `X`).
-                        if parent == Some(variable) && is_identity_binding(substitution, variable) {
+                        if parent == Some(variable)
+                            && is_identity_binding(substitution, variable, resources)?
+                        {
                             continue;
                         }
                         return Err(cyclic(variable));
@@ -411,12 +413,16 @@ fn resolve_pair<'a>(
 ) -> RewriteResult<Decision<'a>> {
     let left = resolve(substitution, lhs, resources)?;
     let right = resolve(substitution, rhs, resources)?;
+    if let (Term::Var(left), Term::Var(right)) = (left, right) {
+        if literal_name_eq_metered(left.as_str(), right.as_str(), resources)? {
+            return Ok(Decision::Equal);
+        }
+    }
     Ok(match (left, right) {
-        (Term::Var(left), Term::Var(right)) if left == right => Decision::Equal,
         (Term::Var(variable), term) => bind_decision(variable, term, resources)?,
         (term, Term::Var(variable)) => bind_decision(variable, term, resources)?,
         (Term::Sym(left_head, left_args), Term::Sym(right_head, right_args)) => {
-            if left_head != right_head {
+            if !literal_name_eq_metered(left_head.as_str(), right_head.as_str(), resources)? {
                 return Err(failure("head symbol clash"));
             }
             if left_args.len() != right_args.len() {
@@ -454,7 +460,7 @@ fn resolve<'a>(
         if visited.contains(variable) {
             // Fixed point: only the identity binding is admitted (defence in
             // depth — `admit_acyclic` already rejected every other cycle).
-            if !is_identity_binding(substitution, variable) {
+            if !is_identity_binding(substitution, variable, resources)? {
                 return Err(cyclic(variable));
             }
             return Ok(current);
@@ -471,17 +477,17 @@ fn resolve<'a>(
 
 fn bind(
     substitution: &mut Substitution,
-    variable: &Variable,
+    variable: Variable,
     term: Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<()> {
     resources.record_term(term_nodes(&term), term_depth(&term))?;
-    if occurs(substitution, variable, &term, resources)? {
+    if occurs(substitution, &variable, &term, resources)? {
         return Err(failure("occurs check violation"));
     }
-    // `resolve` guarantees the variable is unbound (or identity-bound) here, and
-    // the term is resolved, so insertion preserves idempotence.
-    substitution.insert(variable.clone(), term);
+    // The owned key is borrowed for the occurs check and moved into the
+    // substitution exactly once; no second key clone is made.
+    substitution.insert(variable, term);
     Ok(())
 }
 
@@ -489,11 +495,17 @@ fn bind(
 ///
 /// The one supported cycle: application leaves the variable in place at its own
 /// fixed point, so both occurrences denote the same term (F23).
-fn is_identity_binding(substitution: &Substitution, variable: &Variable) -> bool {
-    matches!(
-        substitution.get_var(variable),
-        Some(Term::Var(bound)) if bound == variable
-    )
+fn is_identity_binding(
+    substitution: &Substitution,
+    variable: &Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    match substitution.get_var(variable) {
+        Some(Term::Var(bound)) => {
+            literal_name_eq_metered(bound.as_str(), variable.as_str(), resources)
+        }
+        _ => Ok(false),
+    }
 }
 
 /// Does `variable` occur in the resolution of `term`?
@@ -516,7 +528,7 @@ fn occurs(
         resources.record_operations(1)?;
         match node {
             Term::Var(other) => {
-                if other == variable {
+                if literal_name_eq_metered(other.as_str(), variable.as_str(), resources)? {
                     return Ok(true);
                 }
                 if visited.contains(other) {

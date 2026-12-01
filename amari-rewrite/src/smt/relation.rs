@@ -961,8 +961,8 @@ fn canonical_row_with_encoder(
     let mut reverse = Vec::with_capacity(row_len);
     reverse.push(tag);
     encode_pair(right, left, &mut reverse, resources)?;
-    let ordering = reverse.cmp(&forward);
     resources.record_operations(row_len)?;
+    let ordering = reverse.cmp(&forward);
     let tied = ordering.is_eq();
     let swap = ordering.is_lt();
     let encoding = if swap { reverse } else { forward };
