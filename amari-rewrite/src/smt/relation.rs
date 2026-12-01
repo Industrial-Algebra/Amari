@@ -530,8 +530,12 @@ fn canonical_constraint_set_encoding(
             unordered,
             resources,
         )?;
-        resources.record_operations(encoding.len())?;
-        if best.as_ref().is_none_or(|current| encoding < *current) {
+        if let Some(current) = &best {
+            resources.record_operations(encoding.len())?;
+            if encoding < *current {
+                best = Some(encoding);
+            }
+        } else {
             best = Some(encoding);
         }
 
@@ -950,7 +954,7 @@ fn canonical_row_with_encoder(
         return Ok((false, false, encoding));
     }
     let row_len = constraint_emission_len(residual, resources)?;
-    resources.record_operations(row_len.saturating_mul(3))?;
+    resources.record_operations(row_len.saturating_mul(2))?;
     let mut forward = Vec::with_capacity(row_len);
     forward.push(tag);
     encode_pair(left, right, &mut forward, resources)?;
@@ -2744,6 +2748,22 @@ mod tests {
         ];
         let refs: Vec<&TermConstraint> = rows.iter().collect();
         assert_eq!(fixed_constraint_emission_len(&refs), 36);
+    }
+
+    #[test]
+    fn fixed_candidate_ledger_counts_writes_and_one_comparison() {
+        let rows = [
+            TermConstraint::NotEqual(Term::var("X"), Term::constant("a")),
+            TermConstraint::NotEqual(Term::var("X"), Term::constant("b")),
+        ];
+        let refs: Vec<&TermConstraint> = rows.iter().collect();
+        let holes = BTreeMap::new();
+        let variables = BTreeMap::from([("X", 0)]);
+        let mut resources = RelationResources::new(&RelationLimits::default());
+        let encoded = encode_constraint_set_fixed(&refs, &holes, &variables, true, &mut resources)
+            .expect("fixed candidate");
+        assert_eq!(encoded.len(), 36);
+        assert_eq!(resources.operations(), 139);
     }
 
     #[test]

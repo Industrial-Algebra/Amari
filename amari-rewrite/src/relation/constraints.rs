@@ -62,7 +62,6 @@ impl TermConstraint {
                 let total = term_emission_len(&left, resources)?
                     .saturating_add(term_emission_len(&right, resources)?);
                 resources.record_operations(total)?;
-                let mut unbounded = RelationResources::unbounded();
                 let mut variables = Vec::new();
                 let mut indices = BTreeMap::new();
                 let mut left_bytes = Vec::with_capacity(total);
@@ -71,7 +70,7 @@ impl TermConstraint {
                     &mut variables,
                     &mut indices,
                     &mut left_bytes,
-                    &mut unbounded,
+                    resources,
                 )?;
                 let mut variables = Vec::new();
                 let mut indices = BTreeMap::new();
@@ -81,7 +80,7 @@ impl TermConstraint {
                     &mut variables,
                     &mut indices,
                     &mut right_bytes,
-                    &mut unbounded,
+                    resources,
                 )?;
                 resources.record_operations(left_bytes.len().saturating_add(right_bytes.len()))?;
                 if right_bytes < left_bytes {
@@ -105,43 +104,30 @@ impl TermConstraint {
                 .saturating_add(term_emission_len(right, resources)?),
         };
         resources.record_operations(total)?;
-        let mut unbounded = RelationResources::unbounded();
         let mut variables = Vec::new();
         let mut indices = BTreeMap::new();
         let mut encoding = Vec::with_capacity(total);
         match self {
             Self::Equal(left, right) => {
                 encoding.push(0x10);
-                encode_term_metered(
-                    left,
-                    &mut variables,
-                    &mut indices,
-                    &mut encoding,
-                    &mut unbounded,
-                )?;
+                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
                 encode_term_metered(
                     right,
                     &mut variables,
                     &mut indices,
                     &mut encoding,
-                    &mut unbounded,
+                    resources,
                 )?;
             }
             Self::NotEqual(left, right) => {
                 encoding.push(0x11);
-                encode_term_metered(
-                    left,
-                    &mut variables,
-                    &mut indices,
-                    &mut encoding,
-                    &mut unbounded,
-                )?;
+                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
                 encode_term_metered(
                     right,
                     &mut variables,
                     &mut indices,
                     &mut encoding,
-                    &mut unbounded,
+                    resources,
                 )?;
             }
         }

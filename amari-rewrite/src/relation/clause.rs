@@ -53,7 +53,6 @@ impl RuleId {
         let total = measure_indexed_emission(rule.lhs(), resources)?
             .saturating_add(measure_indexed_emission(rule.rhs(), resources)?);
         resources.record_operations(total)?;
-        let mut unbounded = RelationResources::unbounded();
         let mut variables = Vec::new();
         let mut encoding = Vec::with_capacity(total);
         let mut indices = alloc::collections::BTreeMap::new();
@@ -62,14 +61,14 @@ impl RuleId {
             &mut variables,
             &mut indices,
             &mut encoding,
-            &mut unbounded,
+            resources,
         )?;
         encode_term_metered(
             rule.rhs(),
             &mut variables,
             &mut indices,
             &mut encoding,
-            &mut unbounded,
+            resources,
         )?;
         debug_assert_eq!(encoding.len(), total);
         // The digest reads every payload byte and the frame: charge

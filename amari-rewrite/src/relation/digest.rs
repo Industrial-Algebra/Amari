@@ -8,8 +8,8 @@
 //! variables by first structural occurrence (preorder), so
 //! alpha-equivalent terms hash identically regardless of caller names.
 
-use alloc::collections::BTreeMap;
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -403,14 +403,13 @@ pub(crate) fn encode_term_metered(
     }
     let mut stack = Vec::from([term]);
     while let Some(node) = stack.pop() {
-        resources.record_operations(1)?;
         match node {
             Term::Var(variable) => {
                 let name = variable.as_str();
                 let index = if let Some(index) = indices.get(name) {
                     *index
                 } else {
-                    resources.record_operations(name.len())?;
+                    resources.record_operations(name.len().saturating_mul(2))?;
                     let index = variables.len();
                     variables.push(name.to_owned());
                     indices.insert(name.to_owned(), index);
@@ -420,8 +419,6 @@ pub(crate) fn encode_term_metered(
                 push_u32(out, index as u32);
             }
             Term::Sym(symbol, args) => {
-                resources
-                    .record_operations(symbol.as_str().len().saturating_mul(2).saturating_add(1))?;
                 out.push(0x01);
                 let name = symbol.as_str();
                 push_u32(out, args.len() as u32);
@@ -465,7 +462,7 @@ pub(crate) fn encode_term_with_base(
                 } else if let Some(index) = indices.get(name) {
                     *index
                 } else {
-                    resources.record_operations(name.len())?;
+                    resources.record_operations(name.len().saturating_mul(2))?;
                     let index = base.len().saturating_add(variables.len());
                     variables.push(name.to_owned());
                     indices.insert(name.to_owned(), index);

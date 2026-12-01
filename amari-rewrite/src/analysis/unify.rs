@@ -90,7 +90,7 @@ use alloc::vec::Vec;
 
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::measure_borrowed;
-use crate::relation::digest::literal_name_eq_metered;
+use crate::relation::digest::{literal_name_eq_metered, measure_literal_emission};
 use crate::relation::RelationResources;
 use crate::trs::{Substitution, Term, Variable};
 
@@ -235,6 +235,19 @@ fn cyclic(variable: &Variable) -> RewriteError {
             variable.as_str()
         ),
     }
+}
+
+fn bind_decision<'a>(
+    variable: &'a Variable,
+    range: &'a Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<Decision<'a>> {
+    let clone_bytes = variable
+        .as_str()
+        .len()
+        .saturating_add(measure_literal_emission(range, resources)?);
+    resources.record_operations(clone_bytes)?;
+    Ok(Decision::Bind(variable.clone(), range.clone()))
 }
 
 /// A worklist of pending equations, charged before it grows.
@@ -400,8 +413,8 @@ fn resolve_pair<'a>(
     let right = resolve(substitution, rhs, resources)?;
     Ok(match (left, right) {
         (Term::Var(left), Term::Var(right)) if left == right => Decision::Equal,
-        (Term::Var(variable), term) => Decision::Bind(variable.clone(), term.clone()),
-        (term, Term::Var(variable)) => Decision::Bind(variable.clone(), term.clone()),
+        (Term::Var(variable), term) => bind_decision(variable, term, resources)?,
+        (term, Term::Var(variable)) => bind_decision(variable, term, resources)?,
         (Term::Sym(left_head, left_args), Term::Sym(right_head, right_args)) => {
             if left_head != right_head {
                 return Err(failure("head symbol clash"));
