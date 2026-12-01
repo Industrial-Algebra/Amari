@@ -565,27 +565,27 @@ fn assert_operation_boundary(
 /// specialized; one clause compiled (metered, including its rule
 /// digest); two forward replays; one residual round trip. A metering
 /// change must re-measure it. Pre-Cohort 7 value: 399.
-const EXACT_MINIMUM: usize = 403;
+const EXACT_MINIMUM: usize = 435;
 
 /// Exact minima for `backward_compilation_is_metered`, measured from
 /// the implementation (8 and 64 distinct variables, lossless).
 /// Pre-Cohort 7 values: 1,427 and 50,903.
-const BACKWARD_COMPILATION_8: usize = 1_365;
-const BACKWARD_COMPILATION_64: usize = 46_809;
+const BACKWARD_COMPILATION_8: usize = 1_433;
+const BACKWARD_COMPILATION_64: usize = 47_541;
 
 /// Exact minima for `residual_schema_selection_is_metered`, measured
 /// from the implementation (8 and 64 distinct variables, erasing).
 /// Pre-Cohort 7 values: 859 and 25,191.
-const RESIDUAL_SELECTION_8: usize = 833;
-const RESIDUAL_SELECTION_64: usize = 23_177;
+const RESIDUAL_SELECTION_8: usize = 873;
+const RESIDUAL_SELECTION_64: usize = 23_549;
 
 /// Exact minima for `residual_traversal_is_metered_per_visited_clause`
 /// (64 erasing clauses, with and without 64 unrelated residuals),
 /// measured from the implementation. Pre-Cohort 7 values: 55,822 and
 /// 66,143; the all-pairs rank charge dominates the 64-residual
 /// canonicalization.
-const TRAVERSAL_WITHOUT_UNRELATED: usize = 66_578;
-const TRAVERSAL_WITH_UNRELATED: usize = 89_713;
+const TRAVERSAL_WITHOUT_UNRELATED: usize = 67_946;
+const TRAVERSAL_WITH_UNRELATED: usize = 91_081;
 
 /// The budget of the reviewer's sort-panic repro (PR #335 round 3 P1).
 const REVIEWER_SORT_BUDGET: usize = 14_375;
@@ -597,13 +597,13 @@ const REVIEWER_SORT_BUDGET: usize = 14_375;
 /// clause visits) and 48,380 with the fallible-sort path for these 64
 /// two-name rules. The Cohort 7 closeout re-measurement (all-pairs rank
 /// canonicalization of the 64 examples) is 55,636.
-const GATE_MINIMUM: usize = 55_508;
+const GATE_MINIMUM: usize = 56_876;
 
 /// Exact minimum for `residual_traversal_is_bypassed_without_erasing_clauses`
 /// (64 lossless clauses plus 64 unrelated residuals), measured from the
 /// implementation. Pre-Cohort 7 value: 20,731; the all-pairs rank charge
 /// for the 128 canonicalized examples accounts for the increase.
-const BYPASS_MINIMUM: usize = 36_960;
+const BYPASS_MINIMUM: usize = 36_980;
 
 fn boundary_limits() -> RelationLimits {
     RelationLimits::new(4_096, 64, 4_096, RelationLimits::MAX_OPERATIONS).unwrap()

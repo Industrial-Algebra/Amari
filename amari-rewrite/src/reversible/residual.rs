@@ -130,12 +130,19 @@ impl RewriteResidual {
             return Err(mismatch("target hash does not match"));
         }
 
-        // Rule identity.
-        let rule = system
-            .rules()
-            .iter()
-            .find(|rule| RuleId::from_rule(rule) == self.rule_id)
-            .ok_or_else(|| mismatch("rule identity not present in system"))?;
+        // Rule identity and clause compilation share the caller's meter and
+        // the matched identity, exactly as the SMT wrapper does.
+        let mut matched_rule = None;
+        for rule in system.rules() {
+            let rule_id = RuleId::from_rule_metered(rule, &mut resources)?;
+            if rule_id == self.rule_id {
+                matched_rule = Some((rule, rule_id));
+                break;
+            }
+        }
+        let (rule, rule_id) =
+            matched_rule.ok_or_else(|| mismatch("rule identity not present in system"))?;
+        let clause = BackwardClause::compile_with_id_metered(rule, rule_id, &mut resources)?;
 
         // Position validity.
         let subterm = target
@@ -143,7 +150,6 @@ impl RewriteResidual {
             .ok_or_else(|| mismatch("position is not valid in target"))?;
 
         // Binding schema: count, key positions, uniqueness.
-        let clause = BackwardClause::compile(rule)?;
         let erased = clause.erased_variables();
         if self.erased_bindings.len() != erased.len() {
             return Err(mismatch("binding schema length mismatch"));
@@ -216,9 +222,14 @@ impl RewriteResidual {
         )?;
         resources.record_term(source_shape.nodes, source_shape.depth)?;
         let source_subterm = apply_matcher_checked(&full, rule.lhs(), resources)?;
-        let reconstructed = target
-            .replace_at(&self.position, source_subterm)
-            .map_err(|_| mismatch("position replacement failed"))?;
+        // Clone the target once, then move the rebuilt child into place.
+        // This avoids replace_at's quadratic ancestor/sibling copying.
+        resources.record_operations(target_shape.nodes)?;
+        let mut reconstructed = target.clone();
+        let destination = reconstructed
+            .subterm_mut(&self.position)
+            .ok_or_else(|| mismatch("position replacement failed"))?;
+        *destination = source_subterm;
 
         // Exact authority comparison before returning anything.
         let source_hash = canonical_term_metered(&reconstructed, resources)?;

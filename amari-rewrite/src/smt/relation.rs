@@ -74,13 +74,13 @@ use z3::ast::{Ast, Dynamic};
 use z3::{FuncDecl, SatResult, Solver, Sort, Tactic};
 
 use crate::error::RewriteError;
-use crate::inverse::TermShape;
+use crate::inverse::{apply_checked, TermShape};
 use crate::relation::{
     BackwardClause, ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources,
     RuleId, Sha256Digest, TermConstraint,
 };
 use crate::reversible::{canonical_term_metered, ReplayShapes, RewriteResidual};
-use crate::trs::{Term, TermSystem};
+use crate::trs::{Substitution, Term, TermSystem};
 
 use super::certificate::{system_hash, RefutationSummary, SolverIdentity, UnknownReason};
 use super::config::{count_u64, push_text, SmtConfig, SmtResources, SolverProfile};
@@ -686,6 +686,65 @@ fn canonical_residual_refs(residuals: &[TermConstraint]) -> Vec<&TermConstraint>
     residuals
         .iter()
         .filter(|residual| seen.insert(*residual))
+        .collect()
+}
+
+/// Restore declared holes after core variable-alias elimination. Core may
+/// choose any representative for an equality class; the SMT boundary must
+/// choose a declared hole whenever that class contains one.
+fn preserve_declared_holes(
+    residuals: Vec<TermConstraint>,
+    substitution: &Substitution,
+    existentials: &[LogicVar],
+    resources: &mut RelationResources,
+) -> Result<Vec<TermConstraint>, RelationError> {
+    let mut aliases = BTreeMap::new();
+    for existential in existentials {
+        let hole = existential.to_string();
+        let mut representative = Some(hole.clone());
+        let mut visited = BTreeSet::new();
+        while let Some(name) = representative.clone() {
+            if !visited.insert(name.clone()) {
+                representative = None;
+                break;
+            }
+            match substitution.get(&name) {
+                Some(Term::Var(next)) => representative = Some(next.to_string()),
+                Some(_) => {
+                    representative = None;
+                    break;
+                }
+                None => break,
+            }
+        }
+        if let Some(alias) = representative {
+            if alias != hole {
+                aliases.entry(alias).or_insert(hole);
+            }
+        }
+    }
+    if aliases.is_empty() {
+        return Ok(residuals);
+    }
+    let mut restoration = Substitution::new();
+    for (alias, hole) in aliases {
+        restoration.insert(alias, Term::var(hole));
+    }
+    residuals
+        .into_iter()
+        .map(|residual| {
+            let (left, right, equal) = match residual {
+                TermConstraint::Equal(left, right) => (left, right, true),
+                TermConstraint::NotEqual(left, right) => (left, right, false),
+            };
+            let left = apply_checked(&restoration, &left, resources)?;
+            let right = apply_checked(&restoration, &right, resources)?;
+            Ok(if equal {
+                TermConstraint::Equal(left, right)
+            } else {
+                TermConstraint::NotEqual(left, right)
+            })
+        })
         .collect()
 }
 
@@ -1759,11 +1818,22 @@ impl Z3RelationValidator {
             ConstraintOutcome::UnsupportedTheory => Ok(ConstraintPreparation::Core(
                 ConstraintVerdict::CoreUnsupportedTheory,
             )),
-            ConstraintOutcome::Satisfiable { residuals, .. } => Ok(ConstraintPreparation::Solver {
+            ConstraintOutcome::Satisfiable {
                 residuals,
-                existential_index,
-                admission,
-            }),
+                substitution,
+            } => {
+                let residuals = preserve_declared_holes(
+                    residuals,
+                    &substitution,
+                    existentials,
+                    &mut admission,
+                )?;
+                Ok(ConstraintPreparation::Solver {
+                    residuals,
+                    existential_index,
+                    admission,
+                })
+            }
         }
     }
 
@@ -2046,13 +2116,6 @@ impl Z3RelationValidator {
             }));
         }
 
-        let relation = relation_hash_with_index(
-            &residuals,
-            existentials,
-            existential_index,
-            normalized_nodes,
-            admission,
-        )?;
         let mut resources = SmtResources::new(config);
         let encoded = encode_constraints_with_index(
             self.solver.signature(),
@@ -2060,6 +2123,13 @@ impl Z3RelationValidator {
             existentials,
             existential_index,
             &mut resources,
+        )?;
+        let relation = relation_hash_with_index(
+            &residuals,
+            existentials,
+            existential_index,
+            normalized_nodes,
+            admission,
         )?;
         let bindings = ConstraintBindings {
             signature: self.signature_hash,

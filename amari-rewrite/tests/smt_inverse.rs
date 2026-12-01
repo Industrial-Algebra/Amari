@@ -36,6 +36,7 @@ use std::sync::Once;
 
 thread_local! {
     static THREAD_ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    static THREAD_ALLOCATED_BYTES: Cell<usize> = const { Cell::new(0) };
 }
 
 struct Counting;
@@ -43,6 +44,7 @@ struct Counting;
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         THREAD_ALLOCATIONS.with(|count| count.set(count.get() + 1));
+        THREAD_ALLOCATED_BYTES.with(|bytes| bytes.set(bytes.get() + layout.size()));
         unsafe { System.alloc(layout) }
     }
 
@@ -58,6 +60,12 @@ fn measure_allocations<T>(body: impl FnOnce() -> T) -> (usize, T) {
     THREAD_ALLOCATIONS.with(|count| count.set(0));
     let value = body();
     (THREAD_ALLOCATIONS.with(Cell::get), value)
+}
+
+fn measure_allocation_bytes<T>(body: impl FnOnce() -> T) -> (usize, T) {
+    THREAD_ALLOCATED_BYTES.with(|bytes| bytes.set(0));
+    let value = body();
+    (THREAD_ALLOCATED_BYTES.with(Cell::get), value)
 }
 
 // ---- shared fixtures ----------------------------------------------------
@@ -2131,7 +2139,7 @@ fn round_trip_source_and_residual_digests_are_metered() {
     let mut residual = step.residual.clone();
     residual.source_hash = Sha256Digest::from_bytes([0u8; 32]);
     let validator = validator(&[("a", 0), ("b", 0)], vec![rule], SmtConfig::default());
-    let mismatch_at = (1..=62)
+    let mismatch_at = (1..=1_024)
         .find(|operations| {
             let limits = RelationLimits::new(4_096, 64, 16, *operations).expect("limits");
             matches!(
@@ -2227,6 +2235,133 @@ fn core_sort_computes_each_digest_key_once() {
     assert!(
         allocations < 100,
         "sort keys must be cached once after admission: {allocations}"
+    );
+}
+
+#[test]
+fn declared_holes_survive_equality_alias_normalization() {
+    let hole_name = hole(0, 0).to_string();
+    let first = set(Vec::from([
+        TermConstraint::Equal(var("X"), var(&hole_name)),
+        TermConstraint::Equal(var("X"), var("Y")),
+        TermConstraint::NotEqual(var(&hole_name), sym("a", &[])),
+    ]));
+    let second = set(Vec::from([
+        TermConstraint::Equal(var("X"), var("Y")),
+        TermConstraint::Equal(var("X"), var(&hole_name)),
+        TermConstraint::NotEqual(var(&hole_name), sym("a", &[])),
+    ]));
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let one = validator
+        .check_constraints(&first, &[hole(0, 0)], &RelationLimits::default())
+        .expect("first equality order preserves the declared hole");
+    let two = validator
+        .check_constraints(&second, &[hole(0, 0)], &RelationLimits::default())
+        .expect("second equality order preserves the declared hole");
+    assert_eq!(one.relation_hash(), two.relation_hash());
+}
+
+#[test]
+fn smt_variable_admission_precedes_canonicalization_limit() {
+    let mut constraints = Vec::new();
+    for index in 0..6 {
+        constraints.push(TermConstraint::NotEqual(
+            var(&format!("X{index}")),
+            sym("a", &[]),
+        ));
+    }
+    constraints.push(TermConstraint::NotEqual(var("X0"), var("?0.0")));
+    let validator = validator(
+        &[("a", 0)],
+        Vec::new(),
+        SmtConfig::default()
+            .with_variables(2)
+            .expect("two variables"),
+    );
+    let error = validator
+        .check_constraints(&set(constraints), &[hole(0, 0)], &RelationLimits::default())
+        .expect_err("seven variables exceed the SMT ceiling before canonicalization");
+    assert_eq!(
+        error,
+        RelationError::Smt(SmtError::LimitExceeded {
+            resource: "smt variables",
+            limit: 2,
+        })
+    );
+}
+
+#[test]
+fn direct_replay_charges_identifier_bytes_before_copying() {
+    let name = "N".repeat(1_048_576);
+    let rule = checked_rule(sym("b", &[]), sym(&name, &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        rule.lhs(),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(4_096, 64, 16, 4).expect("four operations");
+    let (bytes, outcome) =
+        measure_allocation_bytes(|| step.residual.replay(&system, &step.target, &limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        bytes < 1_000_000,
+        "identifier bytes must be charged before copying: {bytes}"
+    );
+}
+
+#[test]
+fn deep_replacement_clones_the_target_once() {
+    let rule = checked_rule(sym("a", &[]), sym("b", &[]));
+    let source = (0..63).fold(sym("a", &[]), |term, _| sym("g", &[term]));
+    let path = (0..63).fold(Path::root(), |path, _| path.child(0));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(&system, &source, &rule, &path, &RelationLimits::default())
+        .expect("deep forward step");
+    let limits = RelationLimits::new(4_096, 64, 16, 931).expect("931 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| step.residual.replay(&system, &step.target, &limits));
+    assert!(outcome.is_err());
+    assert!(
+        allocations < 100,
+        "deep replacement must not rebuild every ancestor: {allocations}"
+    );
+}
+
+#[test]
+fn direct_replay_meters_rule_identity_and_clause_compilation() {
+    let rule = checked_rule(sym("a", &[]), sym("b", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        rule.lhs(),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(4_096, 64, 16, 15).expect("15 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| step.residual.replay(&system, &step.target, &limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        allocations < 20,
+        "direct replay must meter rule lookup and clause compilation: {allocations}"
     );
 }
 

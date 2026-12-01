@@ -158,7 +158,9 @@ pub(crate) fn encode_term_metered(
         resources.record_operations(1)?;
         match node {
             Term::Var(variable) => {
-                resources.record_operations(1)?;
+                resources.record_operations(
+                    variable.as_str().len().saturating_mul(2).saturating_add(1),
+                )?;
                 let name = variable.to_string();
                 let index = if let Some(index) = indices.get(&name) {
                     *index
@@ -173,7 +175,8 @@ pub(crate) fn encode_term_metered(
                 push_u32(out, index as u32);
             }
             Term::Sym(symbol, args) => {
-                resources.record_operations(1)?;
+                resources
+                    .record_operations(symbol.as_str().len().saturating_mul(2).saturating_add(1))?;
                 out.push(0x01);
                 let name = symbol.to_string();
                 push_u32(out, args.len() as u32);

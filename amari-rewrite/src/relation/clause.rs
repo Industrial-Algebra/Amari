@@ -238,7 +238,6 @@ impl BackwardClause {
 
     /// Compile with a rule identity already admitted by the caller. The
     /// schema work is still metered, but the identity is not rehashed.
-    #[cfg(any(feature = "smt", test))]
     pub(crate) fn compile_with_id_metered(
         rule: &Rule,
         rule_id: RuleId,
