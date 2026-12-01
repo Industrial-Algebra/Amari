@@ -85,6 +85,7 @@ impl RewriteResidual {
         // Target authority: admit the borrowed target before hashing it.
         let target_shape = measure_borrowed(target, &mut resources)?;
         resources.record_term(target_shape.nodes, target_shape.depth)?;
+        resources.record_operations(target_shape.nodes.saturating_add(1))?;
         let target_hash = Sha256Digest::canonical_term("amari.relation.term/v1", target);
         if target_hash != self.target_hash {
             return Err(mismatch("target hash does not match"));
@@ -140,10 +141,13 @@ impl RewriteResidual {
         resources: &mut RelationResources,
     ) -> RewriteResult<Term> {
         let erased = clause.erased_variables();
+        let subterm_shape = measure_borrowed(subterm, resources)?;
+        // Reserve RHS matching and its borrowed-binding clones before the
+        // matcher reads or clones the target subterm.
+        resources.record_operations(subterm_shape.nodes.saturating_add(target_shape.nodes))?;
         // Recover RHS variables by matching the target subterm.
         let recovered = match_pattern(rule.rhs(), subterm)
             .ok_or_else(|| mismatch("rule RHS does not match target subterm"))?;
-        let subterm_shape = measure_borrowed(subterm, resources)?;
 
         // Reconstruct privately: recovered RHS bindings ∪ erased.
         let mut full = Substitution::new();

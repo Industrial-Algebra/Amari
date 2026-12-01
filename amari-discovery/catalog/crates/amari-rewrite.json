@@ -36259,7 +36259,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::ConstraintCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 55,
+      "source_ordinal": 57,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -36313,7 +36313,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::ConstraintObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 53,
+      "source_ordinal": 55,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -36349,7 +36349,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraintSide",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 41,
+      "source_ordinal": 42,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -36367,7 +36367,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraints",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 43,
+      "source_ordinal": 44,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -36547,7 +36547,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::RoundTripCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -36565,7 +36565,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::RoundTripEvidence",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -36583,7 +36583,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::RoundTripObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -36763,7 +36763,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::Z3RelationValidator",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -38315,7 +38315,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::ConstraintObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 53,
+      "source_ordinal": 55,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -38405,7 +38405,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::RoundTripEvidence",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -38423,7 +38423,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::RoundTripObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -41908,7 +41908,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::ConstraintCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 55,
+      "source_ordinal": 57,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -41962,7 +41962,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::ConstraintObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 53,
+      "source_ordinal": 55,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -41998,7 +41998,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraintSide",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 41,
+      "source_ordinal": 42,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -42178,7 +42178,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::RoundTripCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -42196,7 +42196,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::RoundTripEvidence",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -42214,7 +42214,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::RoundTripObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -42394,7 +42394,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::Z3RelationValidator",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45635,7 +45635,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::ConstraintCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 55,
+      "source_ordinal": 57,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -45689,7 +45689,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::ConstraintObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 53,
+      "source_ordinal": 55,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -45725,7 +45725,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraintSide",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 41,
+      "source_ordinal": 42,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -45743,7 +45743,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraints",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 46,
+      "source_ordinal": 47,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -45923,7 +45923,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::RoundTripCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -45941,7 +45941,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::RoundTripEvidence",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -45959,7 +45959,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::RoundTripObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -46139,7 +46139,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::Z3RelationValidator",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -50769,7 +50769,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::ConstraintCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 55,
+      "source_ordinal": 57,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -50823,7 +50823,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::ConstraintObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 53,
+      "source_ordinal": 55,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -50859,7 +50859,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraintSide",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 41,
+      "source_ordinal": 42,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -50877,7 +50877,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraints",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 45,
+      "source_ordinal": 46,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -51057,7 +51057,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::RoundTripCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -51075,7 +51075,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::RoundTripEvidence",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -51093,7 +51093,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::RoundTripObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -51273,7 +51273,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::Z3RelationValidator",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -52382,7 +52382,7 @@
       "trait_path": "fmt::Debug",
       "impl_type_path": "amari_rewrite::smt::EncodedConstraints",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 44,
+      "source_ordinal": 45,
       "trait_endpoint": {
         "kind": "external",
         "path": "fmt::Debug"
@@ -60154,7 +60154,7 @@
     {
       "path": "amari_rewrite::smt::ConstraintCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 55,
+      "source_ordinal": 57,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -60282,7 +60282,7 @@
     {
       "path": "amari_rewrite::smt::ConstraintObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 53,
+      "source_ordinal": 55,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -60298,7 +60298,7 @@
     {
       "path": "amari_rewrite::smt::EncodedConstraintSide",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 41,
+      "source_ordinal": 42,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -60330,7 +60330,7 @@
     {
       "path": "amari_rewrite::smt::EncodedConstraints",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 43,
+      "source_ordinal": 44,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -60730,7 +60730,7 @@
     {
       "path": "amari_rewrite::smt::RoundTripCertificate",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -60818,7 +60818,7 @@
     {
       "path": "amari_rewrite::smt::RoundTripEvidence",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -60826,7 +60826,7 @@
     {
       "path": "amari_rewrite::smt::RoundTripObservation",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -61370,7 +61370,7 @@
     {
       "path": "amari_rewrite::smt::Z3RelationValidator",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -61514,7 +61514,7 @@
     {
       "path": "amari_rewrite::smt::encode_constraints",
       "source_path": "amari-rewrite/src/smt/relation.rs",
-      "source_ordinal": 48,
+      "source_ordinal": 49,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"

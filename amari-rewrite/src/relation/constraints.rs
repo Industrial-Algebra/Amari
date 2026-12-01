@@ -162,13 +162,22 @@ impl ConstraintSet {
     pub fn normalize(&self, limits: &RelationLimits) -> RewriteResult<ConstraintOutcome> {
         let mut resources = RelationResources::new(limits);
         resources.record_constraints(self.constraints.len())?;
+        self.normalize_with_resources(&mut resources)
+    }
 
+    /// Normalize with the caller's existing operation meter. Task 51 shares
+    /// one budget from borrowed admission through canonicalization and hash
+    /// preparation instead of restarting the allowance here.
+    pub(crate) fn normalize_with_resources(
+        &self,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<ConstraintOutcome> {
         let mut substitution = Substitution::new();
         let mut disequalities: Vec<(Term, Term)> = Vec::new();
         for constraint in &self.constraints {
             match constraint {
                 TermConstraint::Equal(left, right) => {
-                    match unify_with(&mut substitution, left, right, &mut resources) {
+                    match unify_with(&mut substitution, left, right, resources) {
                         Ok(()) => {}
                         Err(RewriteError::UnificationFailure { .. }) => {
                             return Ok(ConstraintOutcome::Unsatisfiable);
@@ -184,8 +193,8 @@ impl ConstraintSet {
 
         let mut residuals: Vec<TermConstraint> = Vec::new();
         for (left, right) in disequalities {
-            let left = apply_checked(&substitution, &left, &mut resources)?;
-            let right = apply_checked(&substitution, &right, &mut resources)?;
+            let left = apply_checked(&substitution, &left, resources)?;
+            let right = apply_checked(&substitution, &right, resources)?;
             if left == right {
                 return Ok(ConstraintOutcome::Unsatisfiable);
             }

@@ -1795,14 +1795,19 @@ fn successful_tied_search_canonicalizes_fixed_hole_cycle() {
     let forward = Vec::from([
         TermConstraint::NotEqual(var(&hole_name), var("X0")),
         TermConstraint::NotEqual(var("X0"), var("X1")),
-        TermConstraint::NotEqual(var("X1"), var("X2")),
-        TermConstraint::NotEqual(var("X2"), var(&hole_name)),
+        TermConstraint::NotEqual(var("X1"), var("X3")),
+        TermConstraint::NotEqual(var(&hole_name), var("X2")),
+        TermConstraint::NotEqual(var("X2"), var("X4")),
     ]);
+    // X0 and X2 have tied incidence profiles but structurally distinct
+    // neighbors: X1 has a tail while X4 is a leaf. Renaming reverses the
+    // tied pair's lexical order, and residual order is reversed.
     let renamed = Vec::from([
-        TermConstraint::NotEqual(var("X2"), var(&hole_name)),
-        TermConstraint::NotEqual(var("X1"), var("X2")),
-        TermConstraint::NotEqual(var("X0"), var("X1")),
-        TermConstraint::NotEqual(var(&hole_name), var("X0")),
+        TermConstraint::NotEqual(var("X2"), var("V4")),
+        TermConstraint::NotEqual(var(&hole_name), var("X2")),
+        TermConstraint::NotEqual(var("Y1"), var("W3")),
+        TermConstraint::NotEqual(var("Z0"), var("Y1")),
+        TermConstraint::NotEqual(var(&hole_name), var("Z0")),
     ]);
     assert_eq!(
         canonical_hash_for_test(&forward, &[hole(0, 0)]),
@@ -1988,6 +1993,95 @@ fn replay_does_not_repeat_admitted_rule_metadata() {
     assert!(
         allocations < 100,
         "admitted rule metadata must be passed to replay: {allocations}"
+    );
+}
+
+#[test]
+fn canonical_preprocessing_is_admitted_before_hashing_or_incidence() {
+    let names: Vec<String> = (0..4)
+        .map(|index| format!("{}{index}", "X".repeat(255)))
+        .collect();
+    let residuals = Vec::from([
+        TermConstraint::NotEqual(var(&names[0]), var(&names[1])),
+        TermConstraint::NotEqual(var(&names[1]), var(&names[2])),
+        TermConstraint::NotEqual(var(&names[2]), var(&names[3])),
+        TermConstraint::NotEqual(var(&names[3]), var(&names[0])),
+    ]);
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 16, 106).expect("106 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| validator.check_constraints(&set(residuals), &[], &limits));
+    assert!(matches!(
+        outcome,
+        Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        }))
+    ));
+    assert!(
+        allocations < 300,
+        "preprocessing must be admitted before local hashes/incidence (RED 307): {allocations}"
+    );
+}
+
+#[test]
+fn existential_validation_is_charged_once() {
+    let holes: Vec<LogicVar> = (0..512).map(|index| hole(0, index)).collect();
+    let residuals: Vec<TermConstraint> = holes
+        .iter()
+        .map(|existential| TermConstraint::NotEqual(var(&existential.to_string()), sym("a", &[])))
+        .collect();
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 600, 4_096).expect("4,096 operations");
+    let outcome = validator.check_constraints(&set(residuals), &holes, &limits);
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+}
+
+#[test]
+fn replay_hashes_and_matches_only_with_remaining_budget() {
+    let name = "F".repeat(256);
+    let deep = (0..32).fold(sym("a", &[]), |term, _| sym(&name, &[term]));
+    let rule = checked_rule(sym("g", &[var("x")]), var("x"));
+    let source = sym("g", &[deep]);
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let validator = validator(
+        &[("g", 1), (&name, 1), ("a", 0)],
+        vec![rule],
+        SmtConfig::default(),
+    );
+    let limits = RelationLimits::new(4_096, 64, 16, 102).expect("102 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| validator.check_round_trip(&step.residual, &step.target, &limits));
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+    assert!(
+        allocations < 100,
+        "target hashing/RHS matching must follow budget admission: {allocations}"
     );
 }
 

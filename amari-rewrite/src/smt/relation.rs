@@ -91,7 +91,7 @@ use super::solver::{
 };
 use super::translate::{
     build_axiom, build_query, encode_query, encode_rule, free_variable_name, function_name,
-    term_sort, EncodedQuery, MAX_TERM_DEPTH,
+    term_sort, EncodedQuery, EncodedRule, MAX_TERM_DEPTH,
 };
 use super::{BackendFailureKind, SmtError};
 
@@ -292,24 +292,66 @@ pub fn relation_hash(
     existentials: &[LogicVar],
 ) -> Result<Sha256Digest, RelationError> {
     let mut resources = RelationResources::unbounded();
-    relation_hash_metered(residuals, existentials, &mut resources)
+    let index = admit_existentials(existentials, &mut resources)?;
+    let normalized_nodes = residuals.iter().map(constraint_node_count).sum();
+    let residuals = canonical_residual_refs(residuals);
+    relation_hash_with_index(
+        &residuals,
+        existentials,
+        &index,
+        normalized_nodes,
+        &mut resources,
+    )
 }
 
-fn relation_hash_metered(
-    residuals: &[TermConstraint],
+struct ExistentialIndex {
+    variables: Vec<String>,
+    indices: BTreeMap<String, usize>,
+}
+
+/// Validate declarations once with a metered map, then share the index with
+/// lowering and relation hashing. No prefix scans or repeated hole indexing.
+fn admit_existentials(
     existentials: &[LogicVar],
     resources: &mut RelationResources,
-) -> Result<Sha256Digest, RelationError> {
+) -> Result<ExistentialIndex, RelationError> {
+    let mut variables = Vec::new();
+    let mut indices = BTreeMap::new();
     for (ordinal, existential) in existentials.iter().enumerate() {
-        if existentials[..ordinal]
-            .iter()
-            .any(|known| known == existential)
-        {
+        resources.record_operations(1)?;
+        let spelling = existential.to_string();
+        if spelling.len() > Signature::MAX_IDENTIFIER_BYTES {
+            return Err(RelationError::Smt(SmtError::IdentifierTooLong {
+                node: ordinal,
+                value: spelling.len(),
+                limit: Signature::MAX_IDENTIFIER_BYTES,
+            }));
+        }
+        if indices.insert(spelling.clone(), ordinal).is_some() {
             return Err(RelationError::DuplicateExistential { ordinal });
         }
+        variables.push(spelling);
     }
-    let residuals = canonical_residuals(residuals);
-    let encoding = canonical_constraint_set_encoding(&residuals, existentials, resources)?;
+    Ok(ExistentialIndex { variables, indices })
+}
+
+fn relation_hash_with_index(
+    residuals: &[&TermConstraint],
+    existentials: &[LogicVar],
+    index: &ExistentialIndex,
+    normalized_nodes: usize,
+    resources: &mut RelationResources,
+) -> Result<Sha256Digest, RelationError> {
+    // Local digesting and incidence construction each traverse the admitted
+    // normalized nodes. Charge both traversals before either allocates.
+    resources.record_operations(
+        normalized_nodes
+            .saturating_mul(2)
+            .saturating_add(residuals.len().saturating_mul(2))
+            .saturating_add(existentials.len()),
+    )?;
+    let encoding =
+        canonical_constraint_set_encoding(residuals, index, normalized_nodes, resources)?;
     let mut payload = encoding;
     let count = u32::try_from(existentials.len()).unwrap_or(u32::MAX);
     payload.extend_from_slice(&count.to_le_bytes());
@@ -330,17 +372,18 @@ struct VariableOccurrence {
 
 /// Encode one residual set under a canonical shared variable namespace.
 fn canonical_constraint_set_encoding(
-    residuals: &[TermConstraint],
-    existentials: &[LogicVar],
+    residuals: &[&TermConstraint],
+    index: &ExistentialIndex,
+    normalized_nodes: usize,
     resources: &mut RelationResources,
 ) -> Result<Vec<u8>, RelationError> {
-    let hole_indices = hole_indices(existentials);
+    let hole_indices = &index.indices;
     let mut decorated: Vec<(Sha256Digest, &TermConstraint)> = residuals
         .iter()
         .map(|residual| {
             (
-                constraint_digest_with_holes(residual, &hole_indices),
-                residual,
+                constraint_digest_with_holes(residual, hole_indices),
+                *residual,
             )
         })
         .collect();
@@ -360,7 +403,7 @@ fn canonical_constraint_set_encoding(
             *digest,
             0,
             constraint_index,
-            &hole_indices,
+            hole_indices,
             &mut occurrences,
             &mut occurrence_sites,
         );
@@ -369,7 +412,7 @@ fn canonical_constraint_set_encoding(
             *digest,
             1,
             constraint_index,
-            &hole_indices,
+            hole_indices,
             &mut occurrences,
             &mut occurrence_sites,
         );
@@ -407,12 +450,8 @@ fn canonical_constraint_set_encoding(
         });
     }
 
-    let candidate_nodes = decorated
-        .iter()
-        .map(|(_, residual)| constraint_node_count(residual))
-        .sum::<usize>();
     let candidate_work =
-        (arrangements as usize).saturating_mul(candidate_nodes.saturating_add(decorated.len()));
+        (arrangements as usize).saturating_mul(normalized_nodes.saturating_add(decorated.len()));
     resources.record_operations(candidate_work)?;
 
     let constraint_permutations: Vec<Vec<Vec<usize>>> = constraint_runs
@@ -445,7 +484,7 @@ fn canonical_constraint_set_encoding(
                 order.push(decorated[run.start + local].1);
             }
         }
-        let encoding = encode_constraint_set_fixed(&order, &hole_indices, &variable_indices);
+        let encoding = encode_constraint_set_fixed(&order, hole_indices, &variable_indices);
         if best.as_ref().is_none_or(|current| encoding < *current) {
             best = Some(encoding);
         }
@@ -477,14 +516,6 @@ fn canonical_constraint_set_encoding(
             });
         }
     }
-}
-
-fn hole_indices(existentials: &[LogicVar]) -> BTreeMap<String, usize> {
-    existentials
-        .iter()
-        .enumerate()
-        .map(|(index, existential)| (existential.to_string(), index))
-        .collect()
 }
 
 fn factorial(length: usize) -> u64 {
@@ -650,11 +681,11 @@ fn push_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-fn canonical_residuals(residuals: &[TermConstraint]) -> Vec<TermConstraint> {
+fn canonical_residual_refs(residuals: &[TermConstraint]) -> Vec<&TermConstraint> {
     let mut seen = BTreeSet::new();
     residuals
         .iter()
-        .filter_map(|residual| seen.insert(residual).then_some(residual.clone()))
+        .filter(|residual| seen.insert(*residual))
         .collect()
 }
 
@@ -877,12 +908,6 @@ pub fn encode_constraints(
     let mut indices: BTreeMap<String, usize> = BTreeMap::new();
     let mut occurred: Vec<bool> = Vec::new();
     for (ordinal, existential) in existentials.iter().enumerate() {
-        if existentials[..ordinal]
-            .iter()
-            .any(|known| known == existential)
-        {
-            return Err(RelationError::DuplicateExistential { ordinal });
-        }
         let spelling = existential.to_string();
         if spelling.len() > Signature::MAX_IDENTIFIER_BYTES {
             return Err(RelationError::Smt(SmtError::IdentifierTooLong {
@@ -890,6 +915,9 @@ pub fn encode_constraints(
                 value: spelling.len(),
                 limit: Signature::MAX_IDENTIFIER_BYTES,
             }));
+        }
+        if indices.contains_key(&spelling) {
+            return Err(RelationError::DuplicateExistential { ordinal });
         }
         intern(&mut variables, &mut indices, &spelling, resources)?;
         occurred.push(false);
@@ -933,6 +961,61 @@ pub fn encode_constraints(
         }
     }
 
+    Ok(EncodedConstraints {
+        pairs,
+        disequalities,
+        variables,
+        existentials: existentials.to_vec(),
+    })
+}
+
+/// Lower with the declaration index already admitted by the validator.
+fn encode_constraints_with_index(
+    signature: &Signature,
+    residuals: &[&TermConstraint],
+    existentials: &[LogicVar],
+    index: &ExistentialIndex,
+    resources: &mut SmtResources,
+) -> Result<EncodedConstraints, RelationError> {
+    let mut variables = index.variables.clone();
+    let mut indices = index.indices.clone();
+    let mut occurred = vec![false; existentials.len()];
+    let mut pairs = Vec::new();
+    let mut disequalities = Vec::new();
+    let mut offset = 0usize;
+    for residual in residuals {
+        let (left, right, is_disequality) = match *residual {
+            TermConstraint::Equal(left, right) => (left, right, false),
+            TermConstraint::NotEqual(left, right) => (left, right, true),
+        };
+        let (encoded_left, left_nodes) = encode_side(
+            signature,
+            left,
+            &mut variables,
+            &mut indices,
+            &mut occurred,
+            resources,
+            offset,
+        )?;
+        offset = offset.saturating_add(left_nodes);
+        let (encoded_right, right_nodes) = encode_side(
+            signature,
+            right,
+            &mut variables,
+            &mut indices,
+            &mut occurred,
+            resources,
+            offset,
+        )?;
+        offset = offset.saturating_add(right_nodes);
+        pairs.push((encoded_left, encoded_right));
+        disequalities.push(is_disequality);
+    }
+    for (ordinal, seen) in occurred.iter().enumerate() {
+        if !seen {
+            return Err(RelationError::UndeclaredExistential { ordinal });
+        }
+    }
     Ok(EncodedConstraints {
         pairs,
         disequalities,
@@ -1491,15 +1574,27 @@ enum ConstraintPreparation {
     Core(ConstraintVerdict),
     Solver {
         residuals: Vec<TermConstraint>,
+        existential_index: ExistentialIndex,
         admission: RelationResources,
     },
 }
 
 struct RoundTripPreparation {
     encoded: EncodedQuery,
+    encoded_rules: Vec<EncodedRule>,
+    rule_nodes: usize,
     bindings: RoundTripBindings,
     erased_bindings: usize,
     position_depth: usize,
+}
+
+struct ConstraintObligation {
+    encoded: EncodedConstraints,
+    encoded_rules: Vec<EncodedRule>,
+    rule_nodes: usize,
+    bindings: ConstraintBindings,
+    assertions: usize,
+    rules: usize,
 }
 
 impl Z3RelationValidator {
@@ -1562,12 +1657,19 @@ impl Z3RelationValidator {
             ConstraintPreparation::Core(verdict) => Ok(self.core_certificate(verdict)),
             ConstraintPreparation::Solver {
                 residuals,
+                existential_index,
                 mut admission,
             } => {
+                let obligation = self.prepare_constraint_obligation(
+                    &residuals,
+                    existentials,
+                    &existential_index,
+                    &mut admission,
+                )?;
                 let _guard = Z3_BOUNDARY
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
-                self.constraint_obligation(&residuals, existentials, &mut admission)
+                self.solve_constraint_obligation(obligation)
             }
         }
     }
@@ -1584,8 +1686,17 @@ impl Z3RelationValidator {
             ConstraintPreparation::Core(verdict) => Ok(self.core_certificate(verdict)),
             ConstraintPreparation::Solver {
                 residuals,
+                existential_index,
                 mut admission,
-            } => self.constraint_obligation(&residuals, existentials, &mut admission),
+            } => {
+                let obligation = self.prepare_constraint_obligation(
+                    &residuals,
+                    existentials,
+                    &existential_index,
+                    &mut admission,
+                )?;
+                self.solve_constraint_obligation(obligation)
+            }
         }
     }
 
@@ -1627,26 +1738,16 @@ impl Z3RelationValidator {
         // Charge the canonicalization pass BEFORE any digest is computed.
         admission.record_operations(total_nodes.saturating_add(constraints.len()))?;
 
-        // 2. Existential admission.
-        for (ordinal, existential) in existentials.iter().enumerate() {
-            let spelling = existential.to_string();
-            if spelling.len() > Signature::MAX_IDENTIFIER_BYTES {
-                return Err(RelationError::Smt(SmtError::IdentifierTooLong {
-                    node: ordinal,
-                    value: spelling.len(),
-                    limit: Signature::MAX_IDENTIFIER_BYTES,
-                }));
-            }
-            if existentials[..ordinal]
-                .iter()
-                .any(|known| known == existential)
-            {
-                return Err(RelationError::DuplicateExistential { ordinal });
-            }
-        }
+        // 2. Existential admission: one metered index shared by lowering
+        // and relation hashing.
+        let existential_index = admit_existentials(existentials, &mut admission)?;
+
+        // Reserve normalized local hashing and incidence construction before
+        // core normalization can allocate canonical residuals.
+        admission.record_operations(total_nodes.saturating_add(constraints.len()))?;
 
         // 3. Core normalization decides the set; a core verdict ends here.
-        match constraints.normalize(limits)? {
+        match constraints.normalize_with_resources(&mut admission)? {
             ConstraintOutcome::Unsatisfiable => Ok(ConstraintPreparation::Core(
                 ConstraintVerdict::CoreUnsatisfiable,
             )),
@@ -1655,6 +1756,7 @@ impl Z3RelationValidator {
             )),
             ConstraintOutcome::Satisfiable { residuals, .. } => Ok(ConstraintPreparation::Solver {
                 residuals,
+                existential_index,
                 admission,
             }),
         }
@@ -1776,6 +1878,8 @@ impl Z3RelationValidator {
         }
 
         // 3. Core replay with the admitted metadata and remaining budget.
+        // Reserve target hashing before reading the canonical payload.
+        admission.record_operations(nodes.saturating_add(1))?;
         let target_hash = Sha256Digest::canonical_term("amari.relation.term/v1", target);
         if target_hash != residual.target_hash {
             return Err(mismatch("target hash does not match"));
@@ -1796,6 +1900,19 @@ impl Z3RelationValidator {
         let mut resources = SmtResources::new(config);
         let encoded = encode_query(self.solver.signature(), &source, target, &mut resources)?;
 
+        // Rule IR is also prepared outside the process-global boundary.
+        let mut encoded_rules = Vec::new();
+        let mut rule_nodes = 0usize;
+        for rule in self.solver.system().rules() {
+            let mut rule_resources = SmtResources::new(config);
+            encoded_rules.push(encode_rule(
+                self.solver.signature(),
+                rule,
+                &mut rule_resources,
+            )?);
+            rule_nodes = rule_nodes.saturating_add(rule_resources.term_nodes());
+        }
+
         // 5. Identity digests; the residual identity is core's own digest.
         let bindings = RoundTripBindings {
             signature: self.signature_hash,
@@ -1806,6 +1923,8 @@ impl Z3RelationValidator {
         };
         Ok(RoundTripPreparation {
             encoded,
+            encoded_rules,
+            rule_nodes,
             bindings,
             erased_bindings,
             position_depth,
@@ -1819,6 +1938,8 @@ impl Z3RelationValidator {
     ) -> Result<RoundTripCertificate, RelationError> {
         let RoundTripPreparation {
             encoded,
+            encoded_rules,
+            rule_nodes,
             bindings,
             erased_bindings,
             position_depth,
@@ -1836,17 +1957,13 @@ impl Z3RelationValidator {
             let solver = Tactic::new(SolverProfile::TACTIC).solver();
             solver.set_params(&SolverProfile::parameters(config.timeout_ms()));
 
-            let mut rule_nodes = 0usize;
-            for rule in self.solver.system().rules() {
-                let mut rule_resources = SmtResources::new(config);
-                let encoded_rule = encode_rule(signature, rule, &mut rule_resources)?;
+            for encoded_rule in &encoded_rules {
                 solver.assert(build_axiom(
-                    &encoded_rule,
+                    encoded_rule,
                     signature,
                     &sort,
                     &mut declarations,
                 ));
-                rule_nodes = rule_nodes.saturating_add(rule_resources.term_nodes());
             }
 
             let built = build_query(&encoded, signature, &mut declarations);
@@ -1880,17 +1997,38 @@ impl Z3RelationValidator {
         })
     }
 
-    /// Steps 4-8 of the constraint obligation.
-    fn constraint_obligation(
+    /// Admit normalized residuals, lower them, and hash the relation without
+    /// touching the process-global boundary.
+    fn prepare_constraint_obligation(
         &self,
         residuals: &[TermConstraint],
         existentials: &[LogicVar],
+        existential_index: &ExistentialIndex,
         admission: &mut RelationResources,
-    ) -> Result<ConstraintCertificate, RelationError> {
-        let admission_count = residuals.len();
-        admission.record_operations(admission_count)?;
-        let residuals = canonical_residuals(residuals);
-        admission.record_operations(residuals.len().saturating_add(existentials.len()))?;
+    ) -> Result<ConstraintObligation, RelationError> {
+        // Admit the normalized shapes and reserve all preprocessing before
+        // local hashes, incidence construction, or candidate node counts.
+        let mut normalized_nodes = 0usize;
+        let mut offset = 0usize;
+        for residual in residuals {
+            let (left, right) = match residual {
+                TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
+                    (left, right)
+                }
+            };
+            for side in [left, right] {
+                let (nodes, _) = shape(side, admission, offset)?;
+                normalized_nodes = normalized_nodes.saturating_add(nodes);
+                offset = offset.saturating_add(nodes);
+            }
+        }
+        admission.record_operations(
+            normalized_nodes
+                .saturating_add(residuals.len())
+                .saturating_add(existentials.len()),
+        )?;
+
+        let residuals = canonical_residual_refs(residuals);
         let config = self.solver.config();
         let rules = self.solver.system().rules().len();
         let assertions = rules.saturating_add(residuals.len());
@@ -1901,22 +2039,63 @@ impl Z3RelationValidator {
             }));
         }
 
+        let relation = relation_hash_with_index(
+            &residuals,
+            existentials,
+            existential_index,
+            normalized_nodes,
+            admission,
+        )?;
         let mut resources = SmtResources::new(config);
-        let encoded = encode_constraints(
+        let encoded = encode_constraints_with_index(
             self.solver.signature(),
             &residuals,
             existentials,
+            existential_index,
             &mut resources,
         )?;
-
         let bindings = ConstraintBindings {
             signature: self.signature_hash,
             system: self.system_hash,
             config: self.config_hash,
             profile: self.profile_hash,
-            relation: relation_hash_metered(&residuals, existentials, admission)?,
+            relation,
         };
+        let mut encoded_rules = Vec::new();
+        let mut rule_nodes = 0usize;
+        for rule in self.solver.system().rules() {
+            let mut rule_resources = SmtResources::new(config);
+            encoded_rules.push(encode_rule(
+                self.solver.signature(),
+                rule,
+                &mut rule_resources,
+            )?);
+            rule_nodes = rule_nodes.saturating_add(rule_resources.term_nodes());
+        }
+        Ok(ConstraintObligation {
+            encoded,
+            encoded_rules,
+            rule_nodes,
+            bindings,
+            assertions,
+            rules,
+        })
+    }
 
+    /// Validate the boundary and solve an already prepared obligation.
+    fn solve_constraint_obligation(
+        &self,
+        obligation: ConstraintObligation,
+    ) -> Result<ConstraintCertificate, RelationError> {
+        let ConstraintObligation {
+            encoded,
+            encoded_rules,
+            rule_nodes,
+            bindings,
+            assertions,
+            rules,
+        } = obligation;
+        let config = self.solver.config();
         enforce_process_global_boundary()?;
 
         let context = SolverProfile::context();
@@ -1927,17 +2106,13 @@ impl Z3RelationValidator {
             let solver = Tactic::new(SolverProfile::TACTIC).solver();
             solver.set_params(&SolverProfile::parameters(config.timeout_ms()));
 
-            let mut rule_nodes = 0usize;
-            for rule in self.solver.system().rules() {
-                let mut rule_resources = SmtResources::new(config);
-                let encoded_rule = encode_rule(signature, rule, &mut rule_resources)?;
+            for encoded_rule in &encoded_rules {
                 solver.assert(build_axiom(
-                    &encoded_rule,
+                    encoded_rule,
                     signature,
                     &sort,
                     &mut declarations,
                 ));
-                rule_nodes = rule_nodes.saturating_add(rule_resources.term_nodes());
             }
 
             let mut pairs: Vec<(Dynamic, Dynamic)> = Vec::new();
@@ -2324,5 +2499,38 @@ mod tests {
                 limit: RelationLimits::MAX_TERM_DEPTH,
             }
         );
+    }
+
+    #[test]
+    fn constraint_hashing_does_not_wait_for_the_solver_boundary() {
+        Z3RewriteSolver::initialize().expect("initialize test globals");
+        let signature =
+            Signature::new(Vec::from([RankedSymbol::new("a", 0)])).expect("valid signature");
+        let validator =
+            Z3RelationValidator::new(signature, TermSystem::default(), SmtConfig::default())
+                .expect("valid validator");
+        let constraints = set(Vec::from([
+            TermConstraint::NotEqual(Term::var("X0"), Term::var("X1")),
+            TermConstraint::NotEqual(Term::var("X1"), Term::var("X2")),
+            TermConstraint::NotEqual(Term::var("X2"), Term::var("X3")),
+            TermConstraint::NotEqual(Term::var("X3"), Term::var("X0")),
+        ]));
+        let limits = RelationLimits::new(4_096, 64, 16, 106).expect("106 operations");
+        let guard = Z3_BOUNDARY.lock().expect("global test lock");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let result = validator.check_constraints(&constraints, &[], &limits);
+            sender.send(result).expect("send constraint result");
+        });
+        let received = receiver.recv_timeout(std::time::Duration::from_millis(200));
+        drop(guard);
+        handle.join().expect("constraint thread joins");
+        assert!(matches!(
+            received.expect("constraint hashing must not wait for the solver mutex"),
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ));
     }
 }
