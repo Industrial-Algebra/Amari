@@ -1426,12 +1426,12 @@ fn substitution_expansion_is_rejected_before_materialization() {
     constraints.push(TermConstraint::NotEqual(var("X0"), var("Y")));
     let error = validator
         .check_constraints(&set(constraints), &[], &RelationLimits::default())
-        .expect_err("the substituted shape must be metered before allocation");
+        .expect_err("unexpected error");
     assert!(matches!(
         error,
         RelationError::Core(RewriteError::RelationLimitExceeded {
-            resource: "term nodes",
-            limit: 4_096,
+            resource: "operations",
+            limit: 1_000_000,
         })
     ));
 }

@@ -58850,7 +58850,7 @@
     {
       "path": "amari_rewrite::prelude::Substitution::apply",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 9,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -58858,7 +58858,7 @@
     {
       "path": "amari_rewrite::prelude::Substitution::apply_matcher",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -58866,7 +58866,7 @@
     {
       "path": "amari_rewrite::prelude::Substitution::compose",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 14,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -58898,7 +58898,7 @@
     {
       "path": "amari_rewrite::prelude::Substitution::is_empty",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -58914,7 +58914,7 @@
     {
       "path": "amari_rewrite::prelude::Substitution::len",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -62194,7 +62194,7 @@
     {
       "path": "amari_rewrite::trs::Substitution::apply",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 9,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -62202,7 +62202,7 @@
     {
       "path": "amari_rewrite::trs::Substitution::apply_matcher",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -62210,7 +62210,7 @@
     {
       "path": "amari_rewrite::trs::Substitution::compose",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 14,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -62242,7 +62242,7 @@
     {
       "path": "amari_rewrite::trs::Substitution::is_empty",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -62258,7 +62258,7 @@
     {
       "path": "amari_rewrite::trs::Substitution::len",
       "source_path": "amari-rewrite/src/trs/substitution.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -62490,7 +62490,7 @@
     {
       "path": "amari_rewrite::trs::match_pattern",
       "source_path": "amari-rewrite/src/trs/matching.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"

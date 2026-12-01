@@ -18,7 +18,7 @@ use crate::relation::{
     BackwardClause, LogicVar, RelationLimits, RelationResources, RuleId, Sha256Digest,
 };
 use crate::rewritable::Path;
-use crate::trs::{match_pattern, Substitution, Term, TermSystem, Variable};
+use crate::trs::{match_pattern_metered, Substitution, Term, TermSystem, Variable};
 
 /// Authority produced during a concrete forward step, sufficient for
 /// exact backward replay.
@@ -311,7 +311,7 @@ impl RewriteResidual {
         reserve_identifier_bytes(rule.rhs(), resources)?;
         reserve_identifier_bytes(subterm, resources)?;
         // Recover RHS variables by matching the target subterm.
-        let recovered = match_pattern(rule.rhs(), subterm)
+        let recovered = match_pattern_metered(rule.rhs(), subterm, resources)?
             .ok_or_else(|| mismatch("rule RHS does not match target subterm"))?;
 
         // Reserve recovered and erased binding copies before constructing

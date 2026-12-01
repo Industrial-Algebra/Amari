@@ -325,6 +325,12 @@ fn equation_fingerprint(
     let mut payload = Vec::new();
     payload.extend_from_slice(left_hash.as_bytes());
     payload.extend_from_slice(right_hash.as_bytes());
+    resources.record_operations(
+        "amari.relation.equation/v1"
+            .len()
+            .saturating_add(4)
+            .saturating_add(payload.len()),
+    )?;
     Ok(Sha256Digest::framed("amari.relation.equation/v1", &payload))
 }
 
@@ -343,6 +349,8 @@ impl SeenEquations {
     ) -> RewriteResult<bool> {
         let fingerprint = equation_fingerprint(&pair.0, &pair.1, resources)?;
         resources.record_operations(1)?;
+        let comparisons = self.seen.len().max(1);
+        resources.record_operations(comparisons)?;
         let Some(bucket) = self.seen.get(&fingerprint) else {
             return Ok(false);
         };
@@ -365,6 +373,8 @@ impl SeenEquations {
     ) -> RewriteResult<bool> {
         let fingerprint = equation_fingerprint(&pair.0, &pair.1, resources)?;
         resources.record_operations(1)?;
+        let comparisons = self.seen.len().max(1);
+        resources.record_operations(comparisons)?;
         let bucket = self.seen.entry(fingerprint).or_default();
         let duplicate = {
             let mut duplicate = false;

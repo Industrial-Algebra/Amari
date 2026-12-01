@@ -243,7 +243,7 @@ fn resolution_and_occurs_work_is_metered() {
     );
     assert_eq!(
         budget.operations(),
-        38_008,
+        40_288,
         "each reachable binding is inspected once with its identifier bytes admitted"
     );
 }

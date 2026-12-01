@@ -830,6 +830,7 @@ fn preserve_declared_holes(
             resources.record_operations(alias.as_str().len())?;
             let alias = alias.to_string();
             resources.record_operations(alias.len())?;
+            resources.record_operations(alias.len().saturating_mul(alias_owners.len().max(1)))?;
             if alias_owners.insert(alias.clone(), ordinal).is_some() {
                 // Two declared holes share one normalized alias class. The
                 // later declaration is rejected deterministically, regardless
@@ -837,6 +838,7 @@ fn preserve_declared_holes(
                 return Err(RelationError::UndeclaredExistential { ordinal });
             }
             if alias != *hole {
+                resources.record_operations(alias.len().saturating_mul(aliases.len().max(1)))?;
                 resources.record_operations(hole.len())?;
                 aliases.entry(alias).or_insert(hole.clone());
             }
@@ -847,7 +849,7 @@ fn preserve_declared_holes(
     }
     let mut restoration = Substitution::new();
     for (alias, hole) in aliases {
-        restoration.insert(alias, Term::var(hole));
+        restoration.insert_metered(alias, Term::var(hole), resources)?;
     }
     residuals
         .into_iter()

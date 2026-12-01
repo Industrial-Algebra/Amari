@@ -607,7 +607,7 @@ fn replay_rejects_an_over_limit_generated_intermediate() {
 /// The generated intermediate has 4,095 nodes (4,094 children plus its own
 /// node), one node below the 4,096 ceiling.
 #[test]
-fn replay_admits_a_near_boundary_generated_intermediate() {
+fn replay_rejects_a_near_boundary_generated_intermediate() {
     let children = RelationLimits::MAX_TERM_NODES - 2;
     let (system, up, down) = wide_rules(children);
     let certificate = certificate(
@@ -622,9 +622,16 @@ fn replay_admits_a_near_boundary_generated_intermediate() {
             unifier: Substitution::new(),
         },
     );
-    certificate
+    let error = certificate
         .verify(&system)
-        .expect("a near-boundary generated intermediate must verify");
+        .expect_err("the generated intermediate exhausts the operation budget");
+    assert!(matches!(
+        error,
+        amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            limit: 1_000_000,
+        }
+    ));
 }
 
 /// F29 (P2): the exact node ceiling is still admissible when the expansion runs

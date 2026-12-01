@@ -23,7 +23,7 @@ use crate::inverse::{
 };
 use crate::relation::digest::measure_literal_emission;
 use crate::relation::{RelationLimits, RelationResources, RuleId, Sha256Digest};
-use crate::trs::{match_pattern, match_pattern_into, Substitution, Term, TermSystem};
+use crate::trs::{match_pattern_into, match_pattern_metered, Substitution, Term, TermSystem};
 
 /// The query a derivation answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -703,7 +703,7 @@ fn replay_step(
         .subterm(position)
         .ok_or_else(|| mismatch(alloc::format!("replay lost the {side} path")))?;
     let subterm_shape = measure_borrowed(subterm, resources)?;
-    let bindings = match_pattern(rule.lhs(), subterm)
+    let bindings = match_pattern_metered(rule.lhs(), subterm, resources)?
         .ok_or_else(|| mismatch(alloc::format!("replay failed the {side} lhs")))?;
     let replacement = measure_matcher_detailed(&bindings, rule.rhs(), resources)?;
     resources.record_term(replacement.shape.nodes, replacement.shape.depth)?;

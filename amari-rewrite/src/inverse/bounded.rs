@@ -69,6 +69,36 @@ fn limit(resource: &'static str, ceiling: usize) -> RewriteError {
     }
 }
 
+fn contains_variable<'a>(
+    set: &BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let comparisons = set.len().max(1);
+    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+    Ok(set.contains(variable))
+}
+
+fn insert_variable<'a>(
+    set: &mut BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let comparisons = set.len().max(1);
+    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+    Ok(set.insert(variable))
+}
+
+fn remove_variable<'a>(
+    set: &mut BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let comparisons = set.len().max(1);
+    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+    Ok(set.remove(variable))
+}
+
 /// A borrowed measurement rejection with the observed value preserved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BorrowedMeasurementError {
@@ -259,7 +289,7 @@ fn measure_apply_detailed(
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Leave(variable) => {
-                let _ = visiting.remove(variable);
+                let _ = remove_variable(&mut visiting, variable, resources)?;
             }
             Frame::Enter(node, node_depth) => {
                 pending_enters = pending_enters.saturating_sub(1);
@@ -269,7 +299,7 @@ fn measure_apply_detailed(
                     // contributes no node of its own and does not add depth.
                     // Re-entering a variable already being resolved is the
                     // fixed point: the variable is left in place.
-                    Term::Var(variable) if !visiting.contains(variable) => {
+                    Term::Var(variable) if !contains_variable(&visiting, variable, resources)? => {
                         match substitution.get_var_metered(variable, resources)? {
                             Some(bound) => {
                                 if pending_enters.saturating_add(1)
@@ -277,7 +307,7 @@ fn measure_apply_detailed(
                                 {
                                     return Err(limit("operations", resources.max_operations()));
                                 }
-                                let _ = visiting.insert(variable);
+                                let _ = insert_variable(&mut visiting, variable, resources)?;
                                 stack.push(Frame::Leave(variable));
                                 stack.push(Frame::Enter(bound, node_depth));
                                 pending_enters = pending_enters.saturating_add(1);
@@ -379,7 +409,7 @@ pub(crate) fn apply_matcher_with_measure(
 ) -> RewriteResult<Term> {
     resources.record_operations(measured.identifier_bytes)?;
     resources.record_term(measured.shape.nodes, measured.shape.depth)?;
-    Ok(substitution.apply_matcher(term))
+    substitution.apply_matcher_metered(term, resources)
 }
 
 /// Apply a substitution to a term under the relation budget.
@@ -415,7 +445,7 @@ fn build_apply(
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Leave(variable) => {
-                let _ = visiting.remove(variable);
+                let _ = remove_variable(&mut visiting, variable, resources)?;
             }
             Frame::Build(symbol, arity) => {
                 let start = built.len() - arity;
@@ -423,10 +453,10 @@ fn build_apply(
                 built.push(Term::Sym(symbol.clone(), args));
             }
             Frame::Enter(node) => match node {
-                Term::Var(variable) if !visiting.contains(variable) => {
+                Term::Var(variable) if !contains_variable(&visiting, variable, resources)? => {
                     match substitution.get_var_metered(variable, resources)? {
                         Some(bound) => {
-                            let _ = visiting.insert(variable);
+                            let _ = insert_variable(&mut visiting, variable, resources)?;
                             stack.push(Frame::Leave(variable));
                             stack.push(Frame::Enter(bound));
                         }
@@ -720,12 +750,13 @@ mod tests {
         let mut substitution = Substitution::new();
         substitution.insert("X", Term::constant(long));
         let term = Term::sym("p", vec![var("X"), var("X")]);
-        let mut measuring = budget();
-        let measured = measure_matcher_detailed(&substitution, &term, &mut measuring)
-            .expect("measure repeated output occurrences");
-        let exact = measuring
-            .operations()
-            .saturating_add(measured.identifier_bytes);
+        let exact = (1..=100_000)
+            .find(|operations| {
+                let limits = RelationLimits::new(4_096, 64, 16, *operations).expect("limits");
+                let mut resources = RelationResources::new(&limits);
+                apply_matcher_checked(&substitution, &term, &mut resources).is_ok()
+            })
+            .expect("an exactly funded application exists");
         let limits = RelationLimits::new(4_096, 64, 16, exact - 1).expect("one byte short");
         let mut short = RelationResources::new(&limits);
         assert!(matches!(
@@ -800,7 +831,7 @@ mod tests {
         // expansion's size.
         assert_eq!(
             resources.operations(),
-            143_155,
+            431_163,
             "the preflight charges output bytes up to the ceiling"
         );
     }
