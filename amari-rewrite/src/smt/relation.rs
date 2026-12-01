@@ -79,7 +79,9 @@ use crate::relation::{
     BackwardClause, ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources,
     RuleId, Sha256Digest, TermConstraint,
 };
-use crate::reversible::{canonical_term_metered, ReplayShapes, RewriteResidual};
+use crate::reversible::{
+    literal_term_metered, structural_eq_metered, ReplayShapes, RewriteResidual,
+};
 use crate::trs::{Substitution, Term, TermSystem, Variable};
 
 use super::certificate::{system_hash, RefutationSummary, SolverIdentity, UnknownReason};
@@ -465,13 +467,13 @@ fn canonical_constraint_set_encoding(
     let mut best: Option<Vec<u8>> = None;
 
     loop {
-        let mut variable_indices = BTreeMap::new();
+        let mut variable_indices: BTreeMap<&str, usize> = BTreeMap::new();
         let mut next_index = hole_indices.len();
         for (group, names) in variable_groups.values().enumerate() {
             let permutation =
                 &variable_permutations[group][odometer[constraint_group_count + group]];
             for &local in permutation {
-                variable_indices.insert(names[local].clone(), next_index);
+                variable_indices.insert(names[local].as_str(), next_index);
                 next_index = next_index.saturating_add(1);
             }
         }
@@ -622,46 +624,76 @@ fn constraint_node_count(constraint: &TermConstraint) -> usize {
 fn encode_constraint_set_fixed(
     residuals: &[&TermConstraint],
     holes: &BTreeMap<String, usize>,
-    variables: &BTreeMap<String, usize>,
+    variables: &BTreeMap<&str, usize>,
     resources: &mut RelationResources,
 ) -> Result<Vec<u8>, RelationError> {
     resources.record_operations(residuals.len().saturating_add(1))?;
-    let mut encoding = Vec::new();
+    let total = fixed_constraint_emission_len(residuals);
+    resources.record_operations(total)?;
+    let mut encoding = Vec::with_capacity(total);
     encoding.extend_from_slice(&(residuals.len() as u32).to_le_bytes());
     for residual in residuals {
         match residual {
             TermConstraint::Equal(left, right) => {
                 encoding.push(0x10);
-                encode_term_fixed(left, holes, variables, &mut encoding, resources)?;
-                encode_term_fixed(right, holes, variables, &mut encoding, resources)?;
+                encode_term_fixed(left, holes, variables, &mut encoding);
+                encode_term_fixed(right, holes, variables, &mut encoding);
             }
             TermConstraint::NotEqual(left, right) => {
                 encoding.push(0x11);
-                encode_term_fixed(left, holes, variables, &mut encoding, resources)?;
-                encode_term_fixed(right, holes, variables, &mut encoding, resources)?;
+                encode_term_fixed(left, holes, variables, &mut encoding);
+                encode_term_fixed(right, holes, variables, &mut encoding);
             }
         }
     }
-    resources.record_operations(encoding.len())?;
     Ok(encoding)
+}
+
+fn fixed_constraint_emission_len(residuals: &[&TermConstraint]) -> usize {
+    residuals.iter().fold(4usize, |total, residual| {
+        let (left, right) = match residual {
+            TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
+                (left, right)
+            }
+        };
+        total
+            .saturating_add(1)
+            .saturating_add(fixed_term_emission_len(left))
+            .saturating_add(fixed_term_emission_len(right))
+    })
+}
+
+fn fixed_term_emission_len(term: &Term) -> usize {
+    let mut nodes = 0usize;
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        match node {
+            Term::Var(_) => nodes = nodes.saturating_add(5),
+            Term::Sym(symbol, args) => {
+                nodes = nodes
+                    .saturating_add(9)
+                    .saturating_add(symbol.as_str().len());
+                stack.extend(args.iter());
+            }
+        }
+    }
+    nodes
 }
 
 fn encode_term_fixed(
     term: &Term,
     holes: &BTreeMap<String, usize>,
-    variables: &BTreeMap<String, usize>,
+    variables: &BTreeMap<&str, usize>,
     out: &mut Vec<u8>,
-    resources: &mut RelationResources,
-) -> Result<(), RelationError> {
+) {
     let mut stack = Vec::from([term]);
     while let Some(node) = stack.pop() {
         match node {
             Term::Var(variable) => {
-                resources.record_operations(variable.as_str().len())?;
-                let name = variable.to_string();
+                let name = variable.as_str();
                 let index = variables
-                    .get(&name)
-                    .or_else(|| holes.get(&name))
+                    .get(name)
+                    .or_else(|| holes.get(name))
                     .copied()
                     .expect("every variable was assigned during canonicalization");
                 out.push(0x00);
@@ -669,8 +701,7 @@ fn encode_term_fixed(
             }
             Term::Sym(symbol, args) => {
                 out.push(0x01);
-                resources.record_operations(symbol.as_str().len())?;
-                let name = symbol.to_string();
+                let name = symbol.as_str();
                 push_u32(out, args.len() as u32);
                 push_u32(out, name.len() as u32);
                 out.extend_from_slice(name.as_bytes());
@@ -680,7 +711,6 @@ fn encode_term_fixed(
             }
         }
     }
-    Ok(())
 }
 
 fn push_u32(out: &mut Vec<u8>, value: u32) {
@@ -714,20 +744,18 @@ fn preserve_declared_holes(
         let hole = existential.to_string();
         let mut representative = Some(Variable::new(hole.clone()));
         let mut visited = BTreeSet::new();
-        while let Some(name) = representative.clone() {
+        while let Some(name) = representative.as_ref() {
             resources.record_operations(1)?;
             if !visited.insert(name.clone()) {
                 representative = None;
                 break;
             }
-            match substitution.get_var(&name) {
-                Some(Term::Var(next)) => representative = Some(next.clone()),
-                Some(_) => {
-                    representative = None;
-                    break;
-                }
+            let next = match substitution.get_var(name) {
+                Some(Term::Var(next)) => Some(next.clone()),
+                Some(_) => None,
                 None => break,
-            }
+            };
+            representative = next;
         }
         if let Some(alias) = representative {
             let alias = alias.to_string();
@@ -1981,7 +2009,7 @@ impl Z3RelationValidator {
         // 3. Core replay with one shared meter. Every matching-ID candidate
         // must reconstruct the exact source authority; the first alpha-
         // equivalent schema is not privileged.
-        let target_hash = canonical_term_metered(target, &mut admission)?;
+        let target_hash = literal_term_metered(target, &mut admission)?;
         if target_hash != residual.target_hash {
             return Err(mismatch("target hash does not match"));
         }
@@ -1996,14 +2024,22 @@ impl Z3RelationValidator {
         let mut source = None;
         let mut last_error = None;
         for rule in self.solver.system().rules() {
-            if rule.lhs() != &residual.rule_lhs || rule.rhs() != &residual.rule_rhs {
+            if !structural_eq_metered(rule.lhs(), &residual.rule_lhs, &mut admission)?
+                || !structural_eq_metered(rule.rhs(), &residual.rule_rhs, &mut admission)?
+            {
                 continue;
             }
             let rule_id = match RuleId::from_rule_metered(rule, &mut admission) {
                 Ok(rule_id) => rule_id,
                 Err(error) => {
                     let error = RelationError::Core(error);
-                    if admission.remaining_operations() == 0 {
+                    if matches!(
+                        error,
+                        RelationError::Core(RewriteError::RelationLimitExceeded {
+                            resource: "operations",
+                            ..
+                        })
+                    ) {
                         return Err(error);
                     }
                     last_error = Some(error);
@@ -2018,7 +2054,13 @@ impl Z3RelationValidator {
                     Ok(clause) => clause,
                     Err(error) => {
                         let error = RelationError::Core(error);
-                        if admission.remaining_operations() == 0 {
+                        if matches!(
+                            error,
+                            RelationError::Core(RewriteError::RelationLimitExceeded {
+                                resource: "operations",
+                                ..
+                            })
+                        ) {
                             return Err(error);
                         }
                         last_error = Some(error);
@@ -2046,7 +2088,13 @@ impl Z3RelationValidator {
                 }
                 Err(error) => {
                     let error = RelationError::Core(error);
-                    if admission.remaining_operations() == 0 {
+                    if matches!(
+                        error,
+                        RelationError::Core(RewriteError::RelationLimitExceeded {
+                            resource: "operations",
+                            ..
+                        })
+                    ) {
                         return Err(error);
                     }
                     last_error = Some(error);
@@ -2524,6 +2572,7 @@ fn summarize_witness(
 mod tests {
     use super::*;
     use crate::relation::RankedSymbol;
+    use crate::reversible::literal_term_digest;
 
     fn set(constraints: Vec<TermConstraint>) -> ConstraintSet {
         let mut set = ConstraintSet::new();
@@ -2643,8 +2692,8 @@ mod tests {
             rule_rhs: rule.rhs().clone(),
             erased_schema: Vec::new(),
             erased_bindings: Vec::new(),
-            source_hash: Sha256Digest::canonical_term("amari.relation.term/v1", rule.lhs()),
-            target_hash: Sha256Digest::canonical_term("amari.relation.term/v1", rule.rhs()),
+            source_hash: literal_term_digest(rule.lhs()),
+            target_hash: literal_term_digest(rule.rhs()),
         };
         let guard = Z3_BOUNDARY.lock().expect("global test lock");
         let (sender, receiver) = std::sync::mpsc::channel();

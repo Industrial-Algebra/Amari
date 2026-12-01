@@ -2626,6 +2626,186 @@ fn shared_variable_candidate_encoding_is_byte_metered() {
 }
 
 #[test]
+fn literal_target_and_erased_values_cannot_be_swapped() {
+    let rule = checked_rule(
+        sym("f", &[var("X"), var("Y")]),
+        sym("g", &[var("X"), var("Y")]),
+    );
+    let source = sym("f", &[var("U"), var("V")]);
+    let first_system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &first_system,
+        &source,
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let wrong_target = sym("g", &[var("V"), var("U")]);
+    assert!(matches!(
+        step.residual
+            .replay(&first_system, &wrong_target, &RelationLimits::default()),
+        Err(RewriteError::ResidualMismatch { .. })
+    ));
+
+    let rule = checked_rule(sym("f", &[var("X"), var("Y")]), sym("c", &[]));
+    let second_system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &second_system,
+        &source,
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let mut swapped = step.residual.clone();
+    swapped.erased_bindings.swap(0, 1);
+    assert!(matches!(
+        swapped.replay(&second_system, &step.target, &RelationLimits::default()),
+        Err(RewriteError::ResidualMismatch { .. })
+    ));
+}
+
+#[test]
+fn missing_and_extra_erased_bindings_are_rejected() {
+    let ground = checked_rule(sym("a", &[]), sym("b", &[]));
+    let ground_system = system(vec![ground.clone()]);
+    let step = ReversibleStep::apply(
+        &ground_system,
+        ground.lhs(),
+        &ground,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("ground step");
+    let mut extra = step.residual.clone();
+    extra.erased_bindings.push((hole(0, 0), sym("a", &[])));
+    assert!(matches!(
+        extra.replay(&ground_system, &step.target, &RelationLimits::default()),
+        Err(RewriteError::ResidualMismatch { .. })
+    ));
+
+    let rule = checked_rule(sym("f", &[var("X")]), sym("b", &[]));
+    let erasing_system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &erasing_system,
+        &sym("f", &[var("X")]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("erasing step");
+    let mut missing = step.residual.clone();
+    missing.erased_bindings.clear();
+    assert!(matches!(
+        missing.replay(&erasing_system, &step.target, &RelationLimits::default()),
+        Err(RewriteError::ResidualMismatch { .. })
+    ));
+}
+
+#[test]
+fn public_rule_comparison_is_iterative_and_metered() {
+    let rule = checked_rule(sym("a", &[]), sym("b", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        rule.lhs(),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let mut residual = step.residual.clone();
+    residual.rule_lhs = (0..64).fold(sym("a", &[]), |term, _| sym("g", &[term]));
+    let limits = RelationLimits::new(4_096, 1, 16, 17).expect("17 operations");
+    assert!(matches!(
+        residual.replay(&system, &step.target, &limits),
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn first_rhs_matcher_copy_is_byte_admitted() {
+    let name = "N".repeat(262_144);
+    let rule = checked_rule(sym("f", &[var("X")]), var("X"));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &sym("f", &[sym(&name, &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(4_096, 64, 16, 786_499).expect("786,499 operations");
+    let (bytes, outcome) =
+        measure_allocation_bytes(|| step.residual.replay(&system, &step.target, &limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        bytes < 300_000,
+        "the first matcher copy must be funded before matching: {bytes}"
+    );
+}
+
+#[test]
+fn alias_hops_charge_before_owned_keys() {
+    let hole_name = hole(0, 0).to_string();
+    let constraints = set(Vec::from([
+        TermConstraint::Equal(var(&hole_name), var("X")),
+        TermConstraint::NotEqual(var(&hole_name), sym("a", &[])),
+    ]));
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 16, 80).expect("80 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| validator.check_constraints(&constraints, &[hole(0, 0)], &limits));
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+    assert!(
+        allocations < 100,
+        "alias hops must be charged before owned keys: {allocations}"
+    );
+}
+
+#[test]
+fn core_normalization_borrows_sides_before_application() {
+    let name = "A".repeat(256);
+    let constraints = set(Vec::from([TermConstraint::NotEqual(
+        var("X"),
+        sym(&name, &[]),
+    )]));
+    let limits = RelationLimits::new(4_096, 64, 16, 8).expect("eight operations");
+    let (bytes, outcome) = measure_allocation_bytes(|| constraints.normalize(&limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        bytes < 10_000,
+        "normalization must not clone operands after exhaustion: {bytes}"
+    );
+}
+
+#[test]
 fn core_normalization_deduplicates_exact_constraints() {
     let set = set(vec![
         TermConstraint::NotEqual(var("X"), sym("a", &[])),

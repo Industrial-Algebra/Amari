@@ -5,10 +5,8 @@
 use alloc::string::ToString;
 
 use crate::error::{RewriteError, RewriteResult};
-use crate::relation::{
-    BackwardClause, LogicVar, RelationLimits, RelationResources, RuleId, Sha256Digest,
-};
-use crate::reversible::RewriteResidual;
+use crate::relation::{BackwardClause, LogicVar, RelationLimits, RelationResources, RuleId};
+use crate::reversible::{literal_term_digest, RewriteResidual};
 use crate::rewritable::Path;
 use crate::trs::{match_pattern, Rule, Term, TermSystem, Variable};
 
@@ -78,8 +76,8 @@ impl ReversibleStep {
             erased_bindings.push((LogicVar::new(0, index as u32), bound));
         }
 
-        let source_hash = Sha256Digest::canonical_term("amari.relation.term/v1", source);
-        let target_hash = Sha256Digest::canonical_term("amari.relation.term/v1", &target);
+        let source_hash = literal_term_digest(source);
+        let target_hash = literal_term_digest(&target);
         Ok(Self {
             target: target.clone(),
             residual: RewriteResidual {

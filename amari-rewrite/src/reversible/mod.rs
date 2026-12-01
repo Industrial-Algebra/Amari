@@ -13,8 +13,9 @@ mod residual;
 mod step;
 mod system;
 
+pub(crate) use residual::literal_term_digest;
 pub use residual::RewriteResidual;
 #[cfg(feature = "smt")]
-pub(crate) use residual::{canonical_term_metered, ReplayShapes};
+pub(crate) use residual::{literal_term_metered, structural_eq_metered, ReplayShapes};
 pub use step::{ForwardTransition, ReversibleStep};
 pub use system::{BidirectionalRule, BidirectionalStep, BidirectionalSystem};

@@ -232,7 +232,7 @@ impl ConstraintSet {
         resources: &mut RelationResources,
     ) -> RewriteResult<ConstraintOutcome> {
         let mut substitution = Substitution::new();
-        let mut disequalities: Vec<(Term, Term)> = Vec::new();
+        let mut disequalities: Vec<(&Term, &Term)> = Vec::new();
         for constraint in &self.constraints {
             match constraint {
                 TermConstraint::Equal(left, right) => {
@@ -245,15 +245,15 @@ impl ConstraintSet {
                     }
                 }
                 TermConstraint::NotEqual(left, right) => {
-                    disequalities.push((left.clone(), right.clone()));
+                    disequalities.push((left, right));
                 }
             }
         }
 
         let mut residuals: Vec<TermConstraint> = Vec::new();
         for (left, right) in disequalities {
-            let left = apply_checked(&substitution, &left, resources)?;
-            let right = apply_checked(&substitution, &right, resources)?;
+            let left = apply_checked(&substitution, left, resources)?;
+            let right = apply_checked(&substitution, right, resources)?;
             if left == right {
                 return Ok(ConstraintOutcome::Unsatisfiable);
             }
