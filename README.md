@@ -74,7 +74,7 @@ installation, or the `v0.24.0` tag.
 - **Algebraic Topology**: Simplicial complexes, homology computation, persistent homology (TDA), Morse theory, and fiber bundles
 - **Dynamical Systems**: ODE solvers (RK4, RKF45, Dormand-Prince), stability analysis, bifurcation diagrams, Lyapunov exponents, phase portraits, and attractor characterization
 - **Vector Symbolic Architectures**: Holographic Reduced Representations (HRR), binding algebras, and associative memory
-- **Optical Field Operations**: GA-native Lee hologram encoding for DMD displays, rotor field algebra, and VSA on optical wavefronts
+- **Optical Field Operations**: GA-native Lee hologram encoding for DMD displays, rotor field algebra, VSA on optical wavefronts, and phase selectors with exact nearest-codeword queries
 - **Relativistic Physics**: Complete spacetime algebra (Cl(1,3)) with Minkowski signature for relativistic calculations
 - **Tropical Algebra** *(v0.21.0 extension focus)*: Max-plus semiring operations plus ordinal-weighted optimization carriers below `ε₀`, semiring folds, and ordinal-weight best/compose helpers
 - **Automatic Differentiation** *(v0.21.0 extension focus)*: Forward-mode AD with dual numbers, branch-policy min/max semantics, heap-backed multi-dual seeding, and fixed-size static gradients
@@ -409,7 +409,7 @@ Optical fields are checked `f32` rotor fields: a unit direction plus a separate 
 ```rust
 use amari_holographic::optical::{
     OpticalRotorField, GeometricLeeEncoder, OpticalFieldAlgebra,
-    OpticalCodebook, CodebookConfig, SymbolId, TropicalOpticalAlgebra,
+    OpticalCodebook, CodebookConfig, SymbolId, PhaseSelector,
 };
 
 // Create optical rotor fields (checked shape, phase + nonnegative amplitude).
@@ -453,23 +453,36 @@ let retrieved = algebra.unbind(&field_a, &bound)?;
 let retrieval_sim = algebra.similarity(&retrieved, &field_b)?;
 println!("Retrieval similarity: {:.4}", retrieval_sim);
 
-// Seed-based symbol codebook for reproducible VSA.
+// Seed-based symbol codebook for reproducible VSA. A new book derives
+// portable FNV-1a-64 v1 seeds; register is fallible (SeedProtocolRequired
+// on a restored explicit-only legacy book).
 let mut codebook = OpticalCodebook::new(CodebookConfig::new((64, 64), 42)?)?;
-codebook.register(SymbolId::new("AGENT"));
-codebook.register(SymbolId::new("ACTION"));
-codebook.register(SymbolId::new("TARGET"));
+codebook.register(SymbolId::new("AGENT"))?;
+codebook.register(SymbolId::new("ACTION"))?;
+codebook.register(SymbolId::new("TARGET"))?;
 
 let agent_field = codebook.get(&SymbolId::new("AGENT"));
 println!("Registered symbols: {:?}", codebook.symbols().collect::<Vec<_>>());
 
-// Tropical selectors stay checked until H5 replaces them.
-let tropical = TropicalOpticalAlgebra::new((64, 64))?;
-let tropical_sum = tropical.tropical_add(&field_a, &field_b)?;
-let phase_distance = tropical.phase_distance(&field_a, &field_b)?;
-println!("Phase distance: {:.4}", phase_distance);
+// Phase selectors: pixelwise winners by distance to identity, plus an exact
+// nearest-codeword scan relative to the query.
+let selector = PhaseSelector::new((256, 256))?;
+let nearest = selector.min_abs_phase(&[field_a.clone(), field_b.clone()])?;
+let mean_distance = selector.mean_phase_distance(&field_a, &field_b)?;
+println!("Mean phase distance: {:.4} rad/pixel", mean_distance);
+
+let query = OpticalRotorField::random((256, 256), 7)?;
+let book = [field_a, field_b, nearest];
+let phase_match = selector.nearest_codeword(&query, &book)?;
+println!(
+    "Nearest codeword: index {} at {:.4} rad/pixel",
+    phase_match.index, phase_match.mean_distance
+);
 ```
 
-A binary mask is not a complex field. Amplitude mode encodes the narrow arc `D = asin(A)/π`; duty mode takes independent widths (0 all off, 1 all on). The positive order of one period is `A·exp(iφ)/π`, so the reported ideal power `sin²(πD)/π²` (or `A²/π²`) is a pixel mean under unit incident intensity, not a measured Fourier-bin power or a promise of recoverability. Sampling can still mix orders: for baseband half-width `W` avoid DC/Nyquist only with `W < min(f, 0.5 - f)`. Use `conjugate` for an adjoint and `checked_inverse`/`unbind` for recovery with zero or unrepresentable keys handled. Name new masks `lee-amplitude-v1`/`lee-duty-v1`, replay original phase, envelope or width, shape and carrier, and quarantine anything whose operands are unavailable instead of reinterpreting it. See the `amari-holographic` README for the full checked surface and migration notes.
+A binary mask is not a complex field. Amplitude mode encodes the narrow arc `D = asin(A)/π`; duty mode takes independent widths (0 all off, 1 all on). The positive order of one period is `A·exp(iφ)/π`, so the reported ideal power `sin²(πD)/π²` (or `A²/π²`) is a pixel mean under unit incident intensity, not a measured Fourier-bin power or a promise of recoverability. Sampling can still mix orders: for baseband half-width `W` avoid DC/Nyquist only with `W < min(f, 0.5 - f)`. Use `conjugate` for an adjoint and `checked_inverse`/`unbind` for recovery with zero or unrepresentable keys handled. Name new masks `lee-amplitude-v1`/`lee-duty-v1`, replay original phase, envelope or width, shape and carrier, and quarantine anything whose operands are unavailable instead of reinterpreting it.
+
+Selectors are phase heuristics, not a min-plus semiring: selection does not distribute over `bind`, and there is no shortest-path cost algebra. `min_abs_phase`/`max_abs_phase` copy pixelwise winners (first index on equal scores); `soft_min_pair` coherently mixes two complex fields (β = +∞ is a hard minimum, negative or NaN β is `InvalidBeta`); `nearest_codeword` scans a book relative to the query and returns an index plus mean radians per pixel — never a pixelwise mosaic, convergence flag or denoising claim. Migrate `tropical_add`/`tropical_sum` to `min_abs_phase`, `tropical_mul` to `bind`, and `attractor_converge` to `nearest_codeword` plus the selected book entry. Seeds are portable FNV-1a-64 over little-endian base-seed bytes, exact UTF-8 and a `0xff` octet: export the actual explicit seeds, dimensions and generator provenance of a legacy book before upgrading, restore them without re-derivation, and only extend the book after `enable_v1_registration`. `default-features = false` removes optional dependencies; it is not a `no_std` build. See the `amari-holographic` README for the full checked surface and migration notes.
 
 ### Rust: Functional Analysis (Hilbert Spaces & Spectral Theory)
 

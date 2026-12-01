@@ -35,7 +35,7 @@
 
 use amari_holographic::optical::{
     BinaryHologram, CodebookConfig, GeometricLeeEncoder, LeeEncoderConfig, OpticalCodebook,
-    OpticalError, OpticalFieldAlgebra, OpticalRotorField, SymbolId, TropicalOpticalAlgebra,
+    OpticalError, OpticalFieldAlgebra, OpticalRotorField, PhaseSelector, SymbolId,
 };
 use wasm_bindgen::prelude::*;
 
@@ -702,8 +702,8 @@ impl WasmOpticalCodebook {
 
     /// Register a symbol with auto-generated seed.
     #[wasm_bindgen]
-    pub fn register(&mut self, symbol: &str) {
-        self.inner.register(SymbolId::new(symbol));
+    pub fn register(&mut self, symbol: &str) -> Result<(), JsValue> {
+        checked(self.inner.register(SymbolId::new(symbol)))
     }
 
     /// Register a symbol with specific seed.
@@ -712,11 +712,17 @@ impl WasmOpticalCodebook {
         self.inner.register_with_seed(SymbolId::new(symbol), seed);
     }
 
+    /// Change only future derivations.
+    #[wasm_bindgen(js_name = enableV1Registration)]
+    pub fn enable_v1_registration(&mut self) {
+        self.inner.enable_v1_registration();
+    }
+
     /// Register multiple symbols at once.
     #[wasm_bindgen(js_name = registerAll)]
-    pub fn register_all(&mut self, symbols: Vec<String>) {
+    pub fn register_all(&mut self, symbols: Vec<String>) -> Result<(), JsValue> {
         let ids: Vec<SymbolId> = symbols.into_iter().map(SymbolId::new).collect();
-        self.inner.register_all(ids);
+        checked(self.inner.register_all(ids))
     }
 
     /// Get or generate field for a symbol.
@@ -781,136 +787,124 @@ impl WasmOpticalCodebook {
     }
 }
 
-/// WASM wrapper for TropicalOpticalAlgebra.
-///
-/// Tropical (min, +) operations on optical fields for attractor dynamics.
+/// Ordered phase selection on a checked grid; list calls borrow their inputs.
 #[wasm_bindgen]
-pub struct WasmTropicalOpticalAlgebra {
-    inner: TropicalOpticalAlgebra,
+pub struct WasmPhaseSelector {
+    inner: PhaseSelector,
 }
 
+// Unlike the infallible js_sys binding, this catches a revoked array proxy.
 #[wasm_bindgen]
-impl WasmTropicalOpticalAlgebra {
-    /// Create new tropical algebra instance for fields of the given dimensions.
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = Array, js_name = isArray)]
+    fn checked_is_array(value: &JsValue) -> Result<bool, JsValue>;
+}
+
+// Vec<WasmOpticalRotorField> transfers ownership through wasm-bindgen. Instead
+// bridge each JS handle as a shared Rust reference for the synchronous call.
+fn copy_fields(fields: &JsValue) -> Result<Vec<OpticalRotorField>, JsValue> {
+    let invalid = || to_js_error(OpticalError::InvalidFieldList);
+    if !checked_is_array(fields).map_err(|_| invalid())? {
+        return Err(invalid());
+    }
+    // Snapshot JS references first. A proxy may throw on length or an index,
+    // and a getter can run arbitrary JS. Never run it inside a field borrow.
+    let length = js_sys::Reflect::get(fields, &"length".into())
+        .map_err(|_| invalid())?
+        .as_f64()
+        .ok_or_else(invalid)?;
+    let length = parse_integer(length).map_err(|_| invalid())?;
+    let mut handles = Vec::new();
+    for i in 0..length {
+        let handle = js_sys::Reflect::get_u32(fields, i as u32).map_err(|_| invalid())?;
+        if !handle.is_object() {
+            return Err(invalid());
+        }
+        handles.push(handle);
+    }
+    let mut result = Vec::new();
+    {
+        let mut copy = |f: &WasmOpticalRotorField| result.push(f.inner.clone());
+        let callback=wasm_bindgen::closure::ScopedClosure::<dyn FnMut(&WasmOpticalRotorField)>::borrow_mut_assert_unwind_safe(&mut copy);
+        let function: &js_sys::Function = callback.as_ref().unchecked_ref();
+        for handle in handles {
+            function
+                .call1(&JsValue::UNDEFINED, &handle)
+                .map_err(|_| invalid())?;
+        }
+    }
+    Ok(result)
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const MATCH_TYPE: &str =
+    "export interface OpticalPhaseMatch { index: number; meanDistance: number; }";
+
+#[wasm_bindgen]
+impl WasmPhaseSelector {
+    /// Create a selector on (width,height).
     #[wasm_bindgen(constructor)]
-    pub fn new(width: f64, height: f64) -> Result<WasmTropicalOpticalAlgebra, JsValue> {
-        let dimensions = parse_dimensions(width, height)?;
-        let inner = checked(TropicalOpticalAlgebra::new(dimensions))?;
-        Ok(Self { inner })
+    pub fn new(width: f64, height: f64) -> Result<WasmPhaseSelector, JsValue> {
+        Ok(Self {
+            inner: checked(PhaseSelector::new(parse_dimensions(width, height)?))?,
+        })
     }
-
-    /// Get algebra width.
-    #[wasm_bindgen(getter)]
-    pub fn width(&self) -> usize {
-        self.inner.dimensions().0
-    }
-
-    /// Get algebra height.
-    #[wasm_bindgen(getter)]
-    pub fn height(&self) -> usize {
-        self.inner.dimensions().1
-    }
-
-    /// Tropical addition: pointwise minimum of phase magnitudes.
-    ///
-    /// For each pixel, selects the rotor with smaller absolute phase.
-    #[wasm_bindgen(js_name = tropicalAdd)]
-    pub fn tropical_add(
+    /// Pixelwise minimum of absolute principal phase, first on exact ties.
+    #[wasm_bindgen(js_name=minAbsPhase)]
+    pub fn min_abs_phase(
         &self,
-        a: &WasmOpticalRotorField,
-        b: &WasmOpticalRotorField,
+        #[wasm_bindgen(unchecked_param_type = "WasmOpticalRotorField[]")] fields: &JsValue,
     ) -> Result<WasmOpticalRotorField, JsValue> {
-        let inner = checked(self.inner.tropical_add(&a.inner, &b.inner))?;
-        Ok(WasmOpticalRotorField { inner })
+        Ok(WasmOpticalRotorField {
+            inner: checked(self.inner.min_abs_phase(&copy_fields(fields)?))?,
+        })
     }
-
-    /// Tropical maximum: pointwise maximum of phase magnitudes.
-    #[wasm_bindgen(js_name = tropicalMax)]
-    pub fn tropical_max(
+    /// Pixelwise maximum of absolute principal phase, first on exact ties.
+    #[wasm_bindgen(js_name=maxAbsPhase)]
+    pub fn max_abs_phase(
         &self,
-        a: &WasmOpticalRotorField,
-        b: &WasmOpticalRotorField,
+        #[wasm_bindgen(unchecked_param_type = "WasmOpticalRotorField[]")] fields: &JsValue,
     ) -> Result<WasmOpticalRotorField, JsValue> {
-        let inner = checked(self.inner.tropical_max(&a.inner, &b.inner))?;
-        Ok(WasmOpticalRotorField { inner })
+        Ok(WasmOpticalRotorField {
+            inner: checked(self.inner.max_abs_phase(&copy_fields(fields)?))?,
+        })
     }
-
-    /// Tropical multiplication: binding operation (phase addition).
-    #[wasm_bindgen(js_name = tropicalMul)]
-    pub fn tropical_mul(
-        &self,
-        a: &WasmOpticalRotorField,
-        b: &WasmOpticalRotorField,
-    ) -> Result<WasmOpticalRotorField, JsValue> {
-        let inner = checked(self.inner.tropical_mul(&a.inner, &b.inner))?;
-        Ok(WasmOpticalRotorField { inner })
-    }
-
-    /// Compute phase distance between two fields.
-    ///
-    /// Returns the sum of absolute phase differences.
-    #[wasm_bindgen(js_name = phaseDistance)]
-    pub fn phase_distance(
-        &self,
-        a: &WasmOpticalRotorField,
-        b: &WasmOpticalRotorField,
-    ) -> Result<f32, JsValue> {
-        checked(self.inner.phase_distance(&a.inner, &b.inner))
-    }
-
-    /// Compute normalized phase distance (average per pixel).
-    #[wasm_bindgen(js_name = normalizedPhaseDistance)]
-    pub fn normalized_phase_distance(
-        &self,
-        a: &WasmOpticalRotorField,
-        b: &WasmOpticalRotorField,
-    ) -> Result<f32, JsValue> {
-        checked(self.inner.normalized_phase_distance(&a.inner, &b.inner))
-    }
-
-    /// Soft tropical addition using logsumexp-style smoothing.
-    ///
-    /// # Arguments
-    /// * `a`, `b` - Fields to combine
-    /// * `beta` - Temperature parameter (large = hard min, small = soft average)
-    #[wasm_bindgen(js_name = softTropicalAdd)]
-    pub fn soft_tropical_add(
+    /// Coherently mix complex fields with distance-dependent weights.
+    #[wasm_bindgen(js_name=softMinPair)]
+    pub fn soft_min_pair(
         &self,
         a: &WasmOpticalRotorField,
         b: &WasmOpticalRotorField,
         beta: f32,
     ) -> Result<WasmOpticalRotorField, JsValue> {
-        let inner = checked(self.inner.soft_tropical_add(&a.inner, &b.inner, beta))?;
-        Ok(WasmOpticalRotorField { inner })
+        Ok(WasmOpticalRotorField {
+            inner: checked(self.inner.soft_min_pair(&a.inner, &b.inner, beta))?,
+        })
     }
-
-    /// Iterate attractor dynamics until convergence.
-    ///
-    /// # Arguments
-    /// * `initial` - Starting state
-    /// * `attractors` - Set of attractor fields
-    /// * `max_iterations` - Maximum iterations
-    /// * `tolerance` - Convergence tolerance
-    ///
-    /// Returns the final state.
-    #[wasm_bindgen(js_name = attractorConverge)]
-    pub fn attractor_converge(
+    /// Principal angle in radians, averaged across all pixels.
+    #[wasm_bindgen(js_name=meanPhaseDistance)]
+    pub fn mean_phase_distance(
         &self,
-        initial: &WasmOpticalRotorField,
-        attractors: Vec<WasmOpticalRotorField>,
-        max_iterations: f64,
-        tolerance: f32,
-    ) -> Result<WasmOpticalRotorField, JsValue> {
-        let max_iterations = parse_integer(max_iterations).map_err(to_js_error)?;
-        let owned_attractors: Vec<OpticalRotorField> =
-            attractors.into_iter().map(|f| f.inner).collect();
-        let (inner, _iterations) = checked(self.inner.attractor_converge(
-            &initial.inner,
-            &owned_attractors,
-            max_iterations,
-            tolerance,
-        ))?;
-        Ok(WasmOpticalRotorField { inner })
+        a: &WasmOpticalRotorField,
+        b: &WasmOpticalRotorField,
+    ) -> Result<f64, JsValue> {
+        checked(self.inner.mean_phase_distance(&a.inner, &b.inner))
+    }
+    /// Return the index and score of the closest complete book entry.
+    #[wasm_bindgen(js_name=nearestCodeword,unchecked_return_type="OpticalPhaseMatch")]
+    pub fn nearest_codeword(
+        &self,
+        query: &WasmOpticalRotorField,
+        #[wasm_bindgen(unchecked_param_type = "WasmOpticalRotorField[]")] book: &JsValue,
+    ) -> Result<JsValue, JsValue> {
+        let m = checked(
+            self.inner
+                .nearest_codeword(&query.inner, &copy_fields(book)?),
+        )?;
+        let obj = js_sys::Object::new();
+        js_sys::Reflect::set(&obj, &"index".into(), &m.index.into())?;
+        js_sys::Reflect::set(&obj, &"meanDistance".into(), &m.mean_distance.into())?;
+        Ok(obj.into())
     }
 }
 
@@ -967,8 +961,8 @@ mod tests {
     #[allow(dead_code)]
     fn test_codebook() {
         let mut codebook = WasmOpticalCodebook::new(32.0, 32.0, 12345).unwrap();
-        codebook.register("AGENT");
-        codebook.register("ACTION");
+        codebook.register("AGENT").unwrap();
+        codebook.register("ACTION").unwrap();
 
         assert_eq!(codebook.length(), 2);
         assert!(codebook.contains("AGENT"));
@@ -980,12 +974,12 @@ mod tests {
 
     #[wasm_bindgen_test]
     #[allow(dead_code)]
-    fn test_tropical_algebra() {
-        let tropical = WasmTropicalOpticalAlgebra::new(8.0, 8.0).unwrap();
+    fn test_phase_selector() {
+        let selector = WasmPhaseSelector::new(8.0, 8.0).unwrap();
         let field1 = WasmOpticalRotorField::random(8.0, 8.0, 1).unwrap();
         let field2 = WasmOpticalRotorField::random(8.0, 8.0, 2).unwrap();
 
-        let result = tropical.tropical_add(&field1, &field2).unwrap();
+        let result = selector.soft_min_pair(&field1, &field2, 1.0).unwrap();
         assert_eq!(result.width(), 8);
     }
 

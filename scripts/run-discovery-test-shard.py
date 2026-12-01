@@ -28,6 +28,7 @@ SHARDS: dict[str, tuple[str, ...]] = {
         "catalog_traits",
         "catalog_wasm",
         "h4_optical_surface",
+        "h5_phase_surface",
         "ndjson",
         "protocol",
         "schema_contract",

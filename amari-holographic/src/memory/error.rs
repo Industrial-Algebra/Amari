@@ -104,7 +104,6 @@ impl fmt::Display for HolographicError {
     }
 }
 
-#[cfg(feature = "std")]
 impl std::error::Error for HolographicError {}
 
 /// Result type for holographic operations.

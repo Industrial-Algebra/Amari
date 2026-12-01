@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "source_hash": "d56587ff393eec0824c6b52bce082653a713bd20f8b36973a47f21b5dd823823",
-  "description": "153 classes, 30 functions, 2 enums, 1 interfaces, 2 type aliases",
+  "source_hash": "63cbd9db56de831f3b2fa9b5c177f853c433b874a6659e5423cf531dd09f1cae",
+  "description": "153 classes, 30 functions, 2 enums, 2 interfaces, 2 type aliases",
   "classes": [
     {
       "name": "AutoDiff",
@@ -5529,6 +5529,12 @@
           "is_static": false
         },
         {
+          "name": "enableV1Registration",
+          "doc": "Change only future derivations.",
+          "signature": "(): void",
+          "is_static": false
+        },
+        {
           "name": "generate",
           "doc": "Generate field without caching.",
           "signature": "(symbol: string): WasmOpticalRotorField | undefined",
@@ -6213,6 +6219,48 @@
           "is_static": true
         }
       ],
+      "getters": [],
+      "has_free": true,
+      "has_dispose": true
+    },
+    {
+      "name": "WasmPhaseSelector",
+      "doc": "Ordered phase selection on a checked grid; list calls borrow their inputs.",
+      "private_constructor": false,
+      "constructor_signature": "(width: number, height: number);",
+      "methods": [
+        {
+          "name": "maxAbsPhase",
+          "doc": "Pixelwise maximum of absolute principal phase, first on exact ties.",
+          "signature": "(fields: WasmOpticalRotorField[]): WasmOpticalRotorField",
+          "is_static": false
+        },
+        {
+          "name": "meanPhaseDistance",
+          "doc": "Principal angle in radians, averaged across all pixels.",
+          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
+          "is_static": false
+        },
+        {
+          "name": "minAbsPhase",
+          "doc": "Pixelwise minimum of absolute principal phase, first on exact ties.",
+          "signature": "(fields: WasmOpticalRotorField[]): WasmOpticalRotorField",
+          "is_static": false
+        },
+        {
+          "name": "nearestCodeword",
+          "doc": "Return the index and score of the closest complete book entry.",
+          "signature": "(query: WasmOpticalRotorField, book: WasmOpticalRotorField[]): OpticalPhaseMatch",
+          "is_static": false
+        },
+        {
+          "name": "softMinPair",
+          "doc": "Coherently mix complex fields with distance-dependent weights.",
+          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField, beta: number): WasmOpticalRotorField",
+          "is_static": false
+        }
+      ],
+      "static_methods": [],
       "getters": [],
       "has_free": true,
       "has_dispose": true
@@ -8459,69 +8507,6 @@
       "has_dispose": true
     },
     {
-      "name": "WasmTropicalOpticalAlgebra",
-      "doc": "WASM wrapper for TropicalOpticalAlgebra.\n\nTropical (min, +) operations on optical fields for attractor dynamics.",
-      "private_constructor": false,
-      "constructor_signature": "(width: number, height: number);",
-      "methods": [
-        {
-          "name": "attractorConverge",
-          "doc": "Iterate attractor dynamics until convergence.\n\n# Arguments\n* `initial` - Starting state\n* `attractors` - Set of attractor fields\n* `max_iterations` - Maximum iterations\n* `tolerance` - Convergence tolerance\n\nReturns the final state.",
-          "signature": "(initial: WasmOpticalRotorField, attractors: WasmOpticalRotorField[], max_iterations: number, tolerance: number): WasmOpticalRotorField",
-          "is_static": false
-        },
-        {
-          "name": "normalizedPhaseDistance",
-          "doc": "Compute normalized phase distance (average per pixel).",
-          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
-          "is_static": false
-        },
-        {
-          "name": "phaseDistance",
-          "doc": "Compute phase distance between two fields.\n\nReturns the sum of absolute phase differences.",
-          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
-          "is_static": false
-        },
-        {
-          "name": "softTropicalAdd",
-          "doc": "Soft tropical addition using logsumexp-style smoothing.\n\n# Arguments\n* `a`, `b` - Fields to combine\n* `beta` - Temperature parameter (large = hard min, small = soft average)",
-          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField, beta: number): WasmOpticalRotorField",
-          "is_static": false
-        },
-        {
-          "name": "tropicalAdd",
-          "doc": "Tropical addition: pointwise minimum of phase magnitudes.\n\nFor each pixel, selects the rotor with smaller absolute phase.",
-          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-          "is_static": false
-        },
-        {
-          "name": "tropicalMax",
-          "doc": "Tropical maximum: pointwise maximum of phase magnitudes.",
-          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-          "is_static": false
-        },
-        {
-          "name": "tropicalMul",
-          "doc": "Tropical multiplication: binding operation (phase addition).",
-          "signature": "(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-          "is_static": false
-        }
-      ],
-      "static_methods": [],
-      "getters": [
-        {
-          "name": "height",
-          "type_annotation": "number"
-        },
-        {
-          "name": "width",
-          "type_annotation": "number"
-        }
-      ],
-      "has_free": true,
-      "has_dispose": true
-    },
-    {
       "name": "WasmTropicalPolynomial",
       "doc": "WASM wrapper for TropicalPolynomial - polynomial operations in tropical algebra",
       "private_constructor": false,
@@ -9477,6 +9462,10 @@
           "type_signature": "readonly __wbg_wasmpersistenthomology_free: (a: number, b: number) => void"
         },
         {
+          "name": "__wbg_wasmphaseselector_free",
+          "type_signature": "readonly __wbg_wasmphaseselector_free: (a: number, b: number) => void"
+        },
+        {
           "name": "__wbg_wasmprob_free",
           "type_signature": "readonly __wbg_wasmprob_free: (a: number, b: number) => void"
         },
@@ -9639,10 +9628,6 @@
         {
           "name": "__wbg_wasmtropicalnumber_free",
           "type_signature": "readonly __wbg_wasmtropicalnumber_free: (a: number, b: number) => void"
-        },
-        {
-          "name": "__wbg_wasmtropicalopticalalgebra_free",
-          "type_signature": "readonly __wbg_wasmtropicalopticalalgebra_free: (a: number, b: number) => void"
         },
         {
           "name": "__wbg_wasmtropicalpolynomial_free",
@@ -10271,6 +10256,10 @@
         {
           "name": "velocity_to_gamma",
           "type_signature": "readonly velocity_to_gamma: (a: number) => [number, number, number]"
+        },
+        {
+          "name": "wasm_bindgen_HASH___convert__closures________invoke___amari_wasm_HASH___optical__WasmOpticalRotorField______true_",
+          "type_signature": "readonly wasm_bindgen_HASH___convert__closures________invoke___amari_wasm_HASH___optical__WasmOpticalRotorField______true_: (a: number, b: number, c: number) => void"
         },
         {
           "name": "wasm_bindgen_HASH___convert__closures_____invoke___bool__true_",
@@ -12985,6 +12974,10 @@
           "type_signature": "readonly wasmopticalcodebook_contains: (a: number, b: number, c: number) => number"
         },
         {
+          "name": "wasmopticalcodebook_enableV1Registration",
+          "type_signature": "readonly wasmopticalcodebook_enableV1Registration: (a: number) => void"
+        },
+        {
           "name": "wasmopticalcodebook_generate",
           "type_signature": "readonly wasmopticalcodebook_generate: (a: number, b: number, c: number) => number"
         },
@@ -13010,11 +13003,11 @@
         },
         {
           "name": "wasmopticalcodebook_register",
-          "type_signature": "readonly wasmopticalcodebook_register: (a: number, b: number, c: number) => void"
+          "type_signature": "readonly wasmopticalcodebook_register: (a: number, b: number, c: number) => [number, number]"
         },
         {
           "name": "wasmopticalcodebook_registerAll",
-          "type_signature": "readonly wasmopticalcodebook_registerAll: (a: number, b: number, c: number) => void"
+          "type_signature": "readonly wasmopticalcodebook_registerAll: (a: number, b: number, c: number) => [number, number]"
         },
         {
           "name": "wasmopticalcodebook_registerWithSeed",
@@ -13387,6 +13380,30 @@
         {
           "name": "wasmpersistenthomology_intervalCount",
           "type_signature": "readonly wasmpersistenthomology_intervalCount: (a: number, b: number) => number"
+        },
+        {
+          "name": "wasmphaseselector_maxAbsPhase",
+          "type_signature": "readonly wasmphaseselector_maxAbsPhase: (a: number, b: any) => [number, number, number]"
+        },
+        {
+          "name": "wasmphaseselector_meanPhaseDistance",
+          "type_signature": "readonly wasmphaseselector_meanPhaseDistance: (a: number, b: number, c: number) => [number, number, number]"
+        },
+        {
+          "name": "wasmphaseselector_minAbsPhase",
+          "type_signature": "readonly wasmphaseselector_minAbsPhase: (a: number, b: any) => [number, number, number]"
+        },
+        {
+          "name": "wasmphaseselector_nearestCodeword",
+          "type_signature": "readonly wasmphaseselector_nearestCodeword: (a: number, b: number, c: any) => [number, number, number]"
+        },
+        {
+          "name": "wasmphaseselector_new",
+          "type_signature": "readonly wasmphaseselector_new: (a: number, b: number) => [number, number, number]"
+        },
+        {
+          "name": "wasmphaseselector_softMinPair",
+          "type_signature": "readonly wasmphaseselector_softMinPair: (a: number, b: number, c: number, d: number) => [number, number, number]"
         },
         {
           "name": "wasmprob_andThen",
@@ -14649,46 +14666,6 @@
           "type_signature": "readonly wasmtropicalnumber_zero: () => number"
         },
         {
-          "name": "wasmtropicalopticalalgebra_attractorConverge",
-          "type_signature": "readonly wasmtropicalopticalalgebra_attractorConverge: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_height",
-          "type_signature": "readonly wasmtropicalopticalalgebra_height: (a: number) => number"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_new",
-          "type_signature": "readonly wasmtropicalopticalalgebra_new: (a: number, b: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_normalizedPhaseDistance",
-          "type_signature": "readonly wasmtropicalopticalalgebra_normalizedPhaseDistance: (a: number, b: number, c: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_phaseDistance",
-          "type_signature": "readonly wasmtropicalopticalalgebra_phaseDistance: (a: number, b: number, c: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_softTropicalAdd",
-          "type_signature": "readonly wasmtropicalopticalalgebra_softTropicalAdd: (a: number, b: number, c: number, d: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_tropicalAdd",
-          "type_signature": "readonly wasmtropicalopticalalgebra_tropicalAdd: (a: number, b: number, c: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_tropicalMax",
-          "type_signature": "readonly wasmtropicalopticalalgebra_tropicalMax: (a: number, b: number, c: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_tropicalMul",
-          "type_signature": "readonly wasmtropicalopticalalgebra_tropicalMul: (a: number, b: number, c: number) => [number, number, number]"
-        },
-        {
-          "name": "wasmtropicalopticalalgebra_width",
-          "type_signature": "readonly wasmtropicalopticalalgebra_width: (a: number) => number"
-        },
-        {
           "name": "wasmtropicalpolynomial_coefficients_count",
           "type_signature": "readonly wasmtropicalpolynomial_coefficients_count: (a: number) => number"
         },
@@ -14851,6 +14828,20 @@
         {
           "name": "wasmwienerprocess_samplePath",
           "type_signature": "readonly wasmwienerprocess_samplePath: (a: number, b: number, c: number) => [number, number]"
+        }
+      ]
+    },
+    {
+      "name": "OpticalPhaseMatch",
+      "doc": null,
+      "members": [
+        {
+          "name": "index",
+          "type_signature": "index: number"
+        },
+        {
+          "name": "meanDistance",
+          "type_signature": "meanDistance: number"
         }
       ]
     }

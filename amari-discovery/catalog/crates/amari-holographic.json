@@ -134,6 +134,18 @@
       "version": "1",
       "optional": false,
       "default_features": true
+    },
+    {
+      "alias": "getrandom",
+      "package": "getrandom",
+      "kind": "normal",
+      "target": "wasm32-unknown-unknown",
+      "version": "0.4",
+      "optional": false,
+      "default_features": true,
+      "features": [
+        "wasm_js"
+      ]
     }
   ],
   "targets": [
@@ -14677,6 +14689,44 @@
       ]
     },
     {
+      "path": "amari_holographic::optical::OpticalCodebook::derive_seed_v1",
+      "kind": "method",
+      "signature": "pub fn derive_seed_v1 (base_seed : u64 , symbol : & SymbolId) -> u64",
+      "source_path": "amari-holographic/src/optical/codebook.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::codebook",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn derive_seed_v1 (base_seed : u64 , symbol : & SymbolId) -> u64",
+          "source_path": "amari-holographic/src/optical/codebook.rs",
+          "source_module": "amari_holographic::optical::codebook",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::codebook",
+          "declaration_ident": "OpticalCodebook::derive_seed_v1"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::OpticalCodebook::enable_v1_registration",
+      "kind": "method",
+      "signature": "pub fn enable_v1_registration (& mut self)",
+      "source_path": "amari-holographic/src/optical/codebook.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::codebook",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn enable_v1_registration (& mut self)",
+          "source_path": "amari-holographic/src/optical/codebook.rs",
+          "source_module": "amari_holographic::optical::codebook",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::codebook",
+          "declaration_ident": "OpticalCodebook::enable_v1_registration"
+        }
+      ]
+    },
+    {
       "path": "amari_holographic::optical::OpticalCodebook::export_seeds",
       "kind": "method",
       "signature": "pub fn export_seeds (& self) -> BTreeMap < SymbolId , u64 >",
@@ -14831,14 +14881,14 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::register",
       "kind": "method",
-      "signature": "pub fn register (& mut self , symbol : SymbolId)",
+      "signature": "pub fn register (& mut self , symbol : SymbolId) -> Result < () , OpticalError >",
       "source_path": "amari-holographic/src/optical/codebook.rs",
       "is_reexport": true,
       "source_module": "amari_holographic::optical::codebook",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn register (& mut self , symbol : SymbolId)",
+          "signature": "pub fn register (& mut self , symbol : SymbolId) -> Result < () , OpticalError >",
           "source_path": "amari-holographic/src/optical/codebook.rs",
           "source_module": "amari_holographic::optical::codebook",
           "is_reexport": true,
@@ -14850,14 +14900,14 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::register_all",
       "kind": "method",
-      "signature": "pub fn register_all (& mut self , symbols : impl IntoIterator < Item = SymbolId >)",
+      "signature": "pub fn register_all (& mut self , symbols : impl IntoIterator < Item = SymbolId > ,) -> Result < () , OpticalError >",
       "source_path": "amari-holographic/src/optical/codebook.rs",
       "is_reexport": true,
       "source_module": "amari_holographic::optical::codebook",
       "variants": [
         {
           "kind": "method",
-          "signature": "pub fn register_all (& mut self , symbols : impl IntoIterator < Item = SymbolId >)",
+          "signature": "pub fn register_all (& mut self , symbols : impl IntoIterator < Item = SymbolId > ,) -> Result < () , OpticalError >",
           "source_path": "amari-holographic/src/optical/codebook.rs",
           "source_module": "amari_holographic::optical::codebook",
           "is_reexport": true,
@@ -15049,6 +15099,36 @@
             "data": {
               "kind": "unit"
             }
+          },
+          {
+            "name": "InvalidBeta",
+            "data": {
+              "kind": "unit"
+            }
+          },
+          {
+            "name": "SeedProtocolRequired",
+            "data": {
+              "kind": "unit"
+            }
+          },
+          {
+            "name": "UnsupportedSeedVersion",
+            "data": {
+              "kind": "unit"
+            }
+          },
+          {
+            "name": "DuplicateSymbol",
+            "data": {
+              "kind": "unit"
+            }
+          },
+          {
+            "name": "InvalidFieldList",
+            "data": {
+              "kind": "unit"
+            }
           }
         ]
       },
@@ -15178,6 +15258,36 @@
               },
               {
                 "name": "InvalidBit",
+                "data": {
+                  "kind": "unit"
+                }
+              },
+              {
+                "name": "InvalidBeta",
+                "data": {
+                  "kind": "unit"
+                }
+              },
+              {
+                "name": "SeedProtocolRequired",
+                "data": {
+                  "kind": "unit"
+                }
+              },
+              {
+                "name": "UnsupportedSeedVersion",
+                "data": {
+                  "kind": "unit"
+                }
+              },
+              {
+                "name": "DuplicateSymbol",
+                "data": {
+                  "kind": "unit"
+                }
+              },
+              {
+                "name": "InvalidFieldList",
                 "data": {
                   "kind": "unit"
                 }
@@ -15893,6 +16003,211 @@
       ]
     },
     {
+      "path": "amari_holographic::optical::PhaseMatch",
+      "kind": "struct",
+      "signature": "pub struct PhaseMatch",
+      "shape": {
+        "kind": "struct",
+        "fields": [
+          {
+            "label": "index",
+            "ty": "usize"
+          },
+          {
+            "label": "mean_distance",
+            "ty": "f64"
+          }
+        ]
+      },
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "struct",
+          "signature": "pub struct PhaseMatch",
+          "shape": {
+            "kind": "struct",
+            "fields": [
+              {
+                "label": "index",
+                "ty": "usize"
+              },
+              {
+                "label": "mean_distance",
+                "ty": "f64"
+              }
+            ]
+          },
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseMatch"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector",
+      "kind": "struct",
+      "signature": "pub struct PhaseSelector",
+      "shape": {
+        "kind": "struct",
+        "fields": []
+      },
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "struct",
+          "signature": "pub struct PhaseSelector",
+          "shape": {
+            "kind": "struct",
+            "fields": []
+          },
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::dimensions",
+      "kind": "method",
+      "signature": "pub fn dimensions (& self) -> (usize , usize)",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn dimensions (& self) -> (usize , usize)",
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector::dimensions"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::max_abs_phase",
+      "kind": "method",
+      "signature": "pub fn max_abs_phase (& self , fields : & [Field]) -> Result < Field , OpticalError >",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn max_abs_phase (& self , fields : & [Field]) -> Result < Field , OpticalError >",
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector::max_abs_phase"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::mean_phase_distance",
+      "kind": "method",
+      "signature": "pub fn mean_phase_distance (& self , a : & Field , b : & Field) -> Result < f64 , OpticalError >",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn mean_phase_distance (& self , a : & Field , b : & Field) -> Result < f64 , OpticalError >",
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector::mean_phase_distance"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::min_abs_phase",
+      "kind": "method",
+      "signature": "pub fn min_abs_phase (& self , fields : & [Field]) -> Result < Field , OpticalError >",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn min_abs_phase (& self , fields : & [Field]) -> Result < Field , OpticalError >",
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector::min_abs_phase"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::nearest_codeword",
+      "kind": "method",
+      "signature": "pub fn nearest_codeword (& self , query : & Field , book : & [Field] ,) -> Result < PhaseMatch , OpticalError >",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn nearest_codeword (& self , query : & Field , book : & [Field] ,) -> Result < PhaseMatch , OpticalError >",
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector::nearest_codeword"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::new",
+      "kind": "method",
+      "signature": "pub fn new (dimensions : (usize , usize)) -> Result < Self , OpticalError >",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn new (dimensions : (usize , usize)) -> Result < Self , OpticalError >",
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector::new"
+        }
+      ]
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::soft_min_pair",
+      "kind": "method",
+      "signature": "pub fn soft_min_pair (& self , a : & Field , b : & Field , beta : f32) -> Result < Field , OpticalError >",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "is_reexport": true,
+      "source_module": "amari_holographic::optical::selector",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn soft_min_pair (& self , a : & Field , b : & Field , beta : f32) -> Result < Field , OpticalError >",
+          "source_path": "amari-holographic/src/optical/selector.rs",
+          "source_module": "amari_holographic::optical::selector",
+          "is_reexport": true,
+          "declaration_module": "amari_holographic::optical::selector",
+          "declaration_ident": "PhaseSelector::soft_min_pair"
+        }
+      ]
+    },
+    {
       "path": "amari_holographic::optical::SymbolId",
       "kind": "struct",
       "signature": "pub struct SymbolId",
@@ -15964,280 +16279,6 @@
           "is_reexport": true,
           "declaration_module": "amari_holographic::optical::codebook",
           "declaration_ident": "SymbolId::new"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra",
-      "kind": "struct",
-      "signature": "pub struct TropicalOpticalAlgebra",
-      "shape": {
-        "kind": "struct",
-        "fields": []
-      },
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "struct",
-          "signature": "pub struct TropicalOpticalAlgebra",
-          "shape": {
-            "kind": "struct",
-            "fields": []
-          },
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::attractor_converge",
-      "kind": "method",
-      "signature": "pub fn attractor_converge (& self , initial : & OpticalRotorField , attractors : & [OpticalRotorField] , max_iterations : usize , tolerance : f32 ,) -> Result < (OpticalRotorField , usize) , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn attractor_converge (& self , initial : & OpticalRotorField , attractors : & [OpticalRotorField] , max_iterations : usize , tolerance : f32 ,) -> Result < (OpticalRotorField , usize) , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::attractor_converge"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::attractor_step",
-      "kind": "method",
-      "signature": "pub fn attractor_step (& self , current : & OpticalRotorField , attractors : & [OpticalRotorField] ,) -> Result < Option < OpticalRotorField > , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn attractor_step (& self , current : & OpticalRotorField , attractors : & [OpticalRotorField] ,) -> Result < Option < OpticalRotorField > , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::attractor_step"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::dimensions",
-      "kind": "method",
-      "signature": "pub fn dimensions (& self) -> (usize , usize)",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn dimensions (& self) -> (usize , usize)",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::dimensions"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::inner",
-      "kind": "method",
-      "signature": "pub fn inner (& self) -> & OpticalFieldAlgebra",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn inner (& self) -> & OpticalFieldAlgebra",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::inner"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::new",
-      "kind": "method",
-      "signature": "pub fn new (dimensions : (usize , usize)) -> Result < Self , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn new (dimensions : (usize , usize)) -> Result < Self , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::new"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::normalized_phase_distance",
-      "kind": "method",
-      "signature": "pub fn normalized_phase_distance (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < f32 , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn normalized_phase_distance (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < f32 , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::normalized_phase_distance"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::phase_distance",
-      "kind": "method",
-      "signature": "pub fn phase_distance (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < f32 , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn phase_distance (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < f32 , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::phase_distance"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::soft_tropical_add",
-      "kind": "method",
-      "signature": "pub fn soft_tropical_add (& self , a : & OpticalRotorField , b : & OpticalRotorField , beta : f32 ,) -> Result < OpticalRotorField , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn soft_tropical_add (& self , a : & OpticalRotorField , b : & OpticalRotorField , beta : f32 ,) -> Result < OpticalRotorField , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::soft_tropical_add"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_add",
-      "kind": "method",
-      "signature": "pub fn tropical_add (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < OpticalRotorField , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn tropical_add (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < OpticalRotorField , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::tropical_add"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_max",
-      "kind": "method",
-      "signature": "pub fn tropical_max (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < OpticalRotorField , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn tropical_max (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < OpticalRotorField , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::tropical_max"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_max_all",
-      "kind": "method",
-      "signature": "pub fn tropical_max_all < 'a > (& self , fields : impl IntoIterator < Item = & 'a OpticalRotorField > ,) -> Result < Option < OpticalRotorField > , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn tropical_max_all < 'a > (& self , fields : impl IntoIterator < Item = & 'a OpticalRotorField > ,) -> Result < Option < OpticalRotorField > , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::tropical_max_all"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_mul",
-      "kind": "method",
-      "signature": "pub fn tropical_mul (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < OpticalRotorField , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn tropical_mul (& self , a : & OpticalRotorField , b : & OpticalRotorField ,) -> Result < OpticalRotorField , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::tropical_mul"
-        }
-      ]
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_sum",
-      "kind": "method",
-      "signature": "pub fn tropical_sum < 'a > (& self , fields : impl IntoIterator < Item = & 'a OpticalRotorField > ,) -> Result < Option < OpticalRotorField > , OpticalError >",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "is_reexport": true,
-      "source_module": "amari_holographic::optical::tropical",
-      "variants": [
-        {
-          "kind": "method",
-          "signature": "pub fn tropical_sum < 'a > (& self , fields : impl IntoIterator < Item = & 'a OpticalRotorField > ,) -> Result < Option < OpticalRotorField > , OpticalError >",
-          "source_path": "amari-holographic/src/optical/tropical.rs",
-          "source_module": "amari_holographic::optical::tropical",
-          "is_reexport": true,
-          "declaration_module": "amari_holographic::optical::tropical",
-          "declaration_ident": "TropicalOpticalAlgebra::tropical_sum"
         }
       ]
     },
@@ -18083,7 +18124,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_holographic::optical::CodebookConfig",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 5,
+      "source_ordinal": 7,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -18171,9 +18212,45 @@
     },
     {
       "trait_path": "Clone",
+      "impl_type_path": "amari_holographic::optical::PhaseMatch",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 1,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "Clone"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_holographic::optical::selector",
+        "ident": "PhaseMatch"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "Clone",
+      "impl_type_path": "amari_holographic::optical::PhaseSelector",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 0,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "Clone"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_holographic::optical::selector",
+        "ident": "PhaseSelector"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "Clone",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -18254,6 +18331,24 @@
         "kind": "local",
         "module": "amari_holographic::optical",
         "ident": "OpticalError"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "Copy",
+      "impl_type_path": "amari_holographic::optical::PhaseMatch",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 1,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "Copy"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_holographic::optical::selector",
+        "ident": "PhaseMatch"
       },
       "unsafe_trait": false,
       "negative": false,
@@ -19041,7 +19136,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_holographic::optical::CodebookConfig",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 5,
+      "source_ordinal": 7,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -19147,9 +19242,45 @@
     },
     {
       "trait_path": "Debug",
+      "impl_type_path": "amari_holographic::optical::PhaseMatch",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 1,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "Debug"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_holographic::optical::selector",
+        "ident": "PhaseMatch"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "Debug",
+      "impl_type_path": "amari_holographic::optical::PhaseSelector",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 0,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "Debug"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_holographic::optical::selector",
+        "ident": "PhaseSelector"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "Debug",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -19158,24 +19289,6 @@
         "kind": "local",
         "module": "amari_holographic::optical::codebook",
         "ident": "SymbolId"
-      },
-      "unsafe_trait": false,
-      "negative": false,
-      "is_derived": true
-    },
-    {
-      "trait_path": "Debug",
-      "impl_type_path": "amari_holographic::optical::TropicalOpticalAlgebra",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 0,
-      "trait_endpoint": {
-        "kind": "external",
-        "path": "Debug"
-      },
-      "impl_type_endpoint": {
-        "kind": "local",
-        "module": "amari_holographic::optical::tropical",
-        "ident": "TropicalOpticalAlgebra"
       },
       "unsafe_trait": false,
       "negative": false,
@@ -19311,7 +19424,7 @@
       "trait_path": "Deserialize",
       "impl_type_path": "amari_holographic::optical::OpticalCodebook",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 15,
+      "source_ordinal": 16,
       "trait_endpoint": {
         "kind": "external",
         "path": "Deserialize"
@@ -19402,7 +19515,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -19420,7 +19533,7 @@
       "trait_path": "From",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 4,
       "trait_endpoint": {
         "kind": "external",
         "path": "From"
@@ -19438,7 +19551,7 @@
       "trait_path": "From",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 5,
       "trait_endpoint": {
         "kind": "external",
         "path": "From"
@@ -19456,7 +19569,7 @@
       "trait_path": "Hash",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "Hash"
@@ -19474,7 +19587,7 @@
       "trait_path": "Ord",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "Ord"
@@ -19760,9 +19873,27 @@
     },
     {
       "trait_path": "PartialEq",
+      "impl_type_path": "amari_holographic::optical::PhaseMatch",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 1,
+      "trait_endpoint": {
+        "kind": "external",
+        "path": "PartialEq"
+      },
+      "impl_type_endpoint": {
+        "kind": "local",
+        "module": "amari_holographic::optical::selector",
+        "ident": "PhaseMatch"
+      },
+      "unsafe_trait": false,
+      "negative": false,
+      "is_derived": true
+    },
+    {
+      "trait_path": "PartialEq",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -19780,7 +19911,7 @@
       "trait_path": "PartialOrd",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialOrd"
@@ -19798,7 +19929,7 @@
       "trait_path": "Serialize",
       "impl_type_path": "amari_holographic::optical::OpticalCodebook",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "trait_endpoint": {
         "kind": "external",
         "path": "Serialize"
@@ -19834,7 +19965,7 @@
       "trait_path": "TryFrom",
       "impl_type_path": "amari_holographic::optical::CodebookConfig",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 7,
+      "source_ordinal": 9,
       "trait_endpoint": {
         "kind": "external",
         "path": "TryFrom"
@@ -21643,7 +21774,7 @@
       "trait_path": "core::fmt::Display",
       "impl_type_path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 4,
+      "source_ordinal": 6,
       "trait_endpoint": {
         "kind": "external",
         "path": "core::fmt::Display"
@@ -27084,7 +27215,7 @@
     {
       "path": "amari_holographic::optical::CodebookConfig",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 5,
+      "source_ordinal": 7,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -27252,7 +27383,7 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -27260,7 +27391,7 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::clear_cache",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -27268,7 +27399,7 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::config",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 15,
+      "source_ordinal": 16,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -27276,29 +27407,21 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::contains",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 6,
+      "source_ordinal": 7,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_holographic::optical::OpticalCodebook::export_seeds",
+      "path": "amari_holographic::optical::OpticalCodebook::derive_seed_v1",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 17,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_holographic::optical::OpticalCodebook::generate",
-      "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 5,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::OpticalCodebook::get",
+      "path": "amari_holographic::optical::OpticalCodebook::enable_v1_registration",
       "source_path": "amari-holographic/src/optical/codebook.rs",
       "source_ordinal": 4,
       "gate": "always",
@@ -27306,15 +27429,7 @@
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_holographic::optical::OpticalCodebook::get_seed",
-      "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 7,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::OpticalCodebook::import_seeds",
+      "path": "amari_holographic::optical::OpticalCodebook::export_seeds",
       "source_path": "amari-holographic/src/optical/codebook.rs",
       "source_ordinal": 14,
       "gate": "always",
@@ -27322,9 +27437,41 @@
       "surface_kind": "inherent_method"
     },
     {
+      "path": "amari_holographic::optical::OpticalCodebook::generate",
+      "source_path": "amari-holographic/src/optical/codebook.rs",
+      "source_ordinal": 6,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::OpticalCodebook::get",
+      "source_path": "amari-holographic/src/optical/codebook.rs",
+      "source_ordinal": 5,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::OpticalCodebook::get_seed",
+      "source_path": "amari-holographic/src/optical/codebook.rs",
+      "source_ordinal": 8,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::OpticalCodebook::import_seeds",
+      "source_path": "amari-holographic/src/optical/codebook.rs",
+      "source_ordinal": 15,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
       "path": "amari_holographic::optical::OpticalCodebook::is_empty",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 10,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -27332,7 +27479,7 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::len",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 9,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -27372,7 +27519,7 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::remove",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 13,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -27380,7 +27527,7 @@
     {
       "path": "amari_holographic::optical::OpticalCodebook::symbols",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -27682,9 +27829,81 @@
       "surface_kind": "inherent_method"
     },
     {
+      "path": "amari_holographic::optical::PhaseMatch",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 1,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "top_level"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 0,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "top_level"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::dimensions",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 1,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::max_abs_phase",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 6,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::mean_phase_distance",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 3,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::min_abs_phase",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 5,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::nearest_codeword",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 4,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::new",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 0,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_holographic::optical::PhaseSelector::soft_min_pair",
+      "source_path": "amari-holographic/src/optical/selector.rs",
+      "source_ordinal": 7,
+      "gate": "always",
+      "status": "enabled",
+      "surface_kind": "inherent_method"
+    },
+    {
       "path": "amari_holographic::optical::SymbolId",
       "source_path": "amari-holographic/src/optical/codebook.rs",
-      "source_ordinal": 0,
+      "source_ordinal": 2,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
@@ -27701,118 +27920,6 @@
       "path": "amari_holographic::optical::SymbolId::new",
       "source_path": "amari-holographic/src/optical/codebook.rs",
       "source_ordinal": 0,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 0,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "top_level"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::attractor_converge",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 13,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::attractor_step",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 12,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::dimensions",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 2,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::inner",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 1,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::new",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 0,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::normalized_phase_distance",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 10,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::phase_distance",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 9,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::soft_tropical_add",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 11,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_add",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 4,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_max",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 5,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_max_all",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 8,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_mul",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 6,
-      "gate": "always",
-      "status": "enabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_holographic::optical::TropicalOpticalAlgebra::tropical_sum",
-      "source_path": "amari-holographic/src/optical/tropical.rs",
-      "source_ordinal": 7,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
