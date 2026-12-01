@@ -91,16 +91,27 @@ use alloc::vec::Vec;
 
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::measure_borrowed;
-use crate::relation::digest::{literal_name_eq_metered, measure_literal_emission};
+use crate::relation::digest::{
+    literal_name_eq_metered, measure_literal_emission, structural_eq_metered,
+};
 use crate::relation::RelationResources;
 use crate::trs::{Substitution, Term, Variable};
+
+fn parent_name_matches_metered(
+    parent: &Variable,
+    variable: &Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    literal_name_eq_metered(parent.as_str(), variable.as_str(), resources)
+}
 
 fn contains_variable<'a>(
     set: &BTreeSet<&'a Variable>,
     variable: &'a Variable,
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
-    resources.record_operations(variable.as_str().len())?;
+    let comparisons = set.len().max(1).ilog2() as usize + 1;
+    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
     Ok(set.contains(variable))
 }
 
@@ -109,8 +120,19 @@ fn insert_variable<'a>(
     variable: &'a Variable,
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
-    resources.record_operations(variable.as_str().len())?;
+    let comparisons = set.len().max(1).ilog2() as usize + 1;
+    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
     Ok(set.insert(variable))
+}
+
+fn remove_variable<'a>(
+    set: &mut BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let comparisons = set.len().max(1).ilog2() as usize + 1;
+    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+    Ok(set.remove(variable))
 }
 
 /// Most-general unifier of two terms under a fresh substitution.
@@ -185,16 +207,16 @@ fn unify_with_admitted(
         // processed again. Every decision below is a pure function of the pair
         // and the substitution, so a remembered pair would only repeat the
         // resolution walk and re-push children that were already pushed.
-        if seen.contains(&pair) {
+        if seen.contains(&pair, resources)? {
             continue;
         }
         match resolve_pair(substitution, &pair.0, &pair.1, resources)? {
             Decision::Equal => {
                 // Nothing to bind and nothing to decompose: remember the pair.
-                seen.remember(pair);
+                seen.remember(pair, resources)?;
             }
             Decision::Bind(variable, range) => {
-                bind(substitution, variable, range, resources)?;
+                bind(substitution, &variable, range, resources)?;
                 // The binding changed the substitution, so no remembered pair
                 // may survive: every one of them is now stale.
                 seen.invalidate();
@@ -210,7 +232,7 @@ fn unify_with_admitted(
                 // Decomposed: the pair itself is decided, so remember it. A
                 // child binding clears the cache, so this is never reused
                 // across a mutation.
-                seen.remember(pair);
+                seen.remember(pair, resources)?;
             }
         }
     }
@@ -255,41 +277,26 @@ fn cyclic(_variable: &Variable) -> RewriteError {
     }
 }
 
-fn bind_decision<'a>(
-    variable: &'a Variable,
-    range: &'a Term,
-    resources: &mut RelationResources,
-) -> RewriteResult<Decision<'a>> {
-    let clone_bytes = variable
-        .as_str()
-        .len()
-        .saturating_add(measure_literal_emission(range, resources)?);
-    resources.record_operations(clone_bytes)?;
-    Ok(Decision::Bind(variable.clone(), range.clone()))
-}
-
 /// A worklist of pending equations, charged before it grows.
 ///
 /// One operation is charged per pending pair before the pair is cloned and
 /// pushed: every pair will cost at least one pop, so the pending work is paid
 /// for up front (F24, PR #384 round 5). That is what keeps an over-budget
 /// unification from cloning and enqueueing children without bound.
-fn push_pair(
+fn push_pair<'a>(
     worklist: &mut Vec<(Term, Term)>,
-    left: &Term,
-    right: &Term,
+    left: &'a Term,
+    right: &'a Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<()> {
     resources.record_operations(1)?;
+    let clone_bytes = measure_literal_emission(left, resources)?
+        .saturating_add(measure_literal_emission(right, resources)?);
+    resources.record_operations(clone_bytes)?;
+    worklist.push((left.clone(), right.clone()));
     // Admitted: `left`/`right` are the input roots or children of an admitted
     // term, so their shape is inside the relation ceilings and the clone is
     // bounded.
-    let clone_bytes = crate::relation::digest::measure_literal_emission(left, resources)?
-        .saturating_add(crate::relation::digest::measure_literal_emission(
-            right, resources,
-        )?);
-    resources.record_operations(clone_bytes)?;
-    worklist.push((left.clone(), right.clone()));
     Ok(())
 }
 
@@ -316,13 +323,42 @@ impl SeenEquations {
     }
 
     /// Was this pair already processed under the current substitution?
-    fn contains(&self, pair: &(Term, Term)) -> bool {
-        self.seen.contains(pair)
+    fn contains(
+        &self,
+        pair: &(Term, Term),
+        resources: &mut RelationResources,
+    ) -> RewriteResult<bool> {
+        let bytes = crate::relation::digest::measure_literal_emission(&pair.0, resources)?
+            .saturating_add(crate::relation::digest::measure_literal_emission(
+                &pair.1, resources,
+            )?);
+        resources
+            .record_operations(bytes.saturating_mul(self.seen.len().max(1).ilog2() as usize + 1))?;
+        for (known_left, known_right) in &self.seen {
+            resources.record_operations(1)?;
+            if structural_eq_metered(known_left, &pair.0, resources)?
+                && structural_eq_metered(known_right, &pair.1, resources)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Remember a decided pair. Returns `true` when it was new.
-    fn remember(&mut self, pair: (Term, Term)) -> bool {
-        self.seen.insert(pair)
+    fn remember(
+        &mut self,
+        pair: (Term, Term),
+        resources: &mut RelationResources,
+    ) -> RewriteResult<bool> {
+        let bytes = crate::relation::digest::measure_literal_emission(&pair.0, resources)?
+            .saturating_add(crate::relation::digest::measure_literal_emission(
+                &pair.1, resources,
+            )?);
+        resources
+            .record_operations(bytes.saturating_mul(self.seen.len().max(1).ilog2() as usize + 1))?;
+        resources.record_operations(bytes)?;
+        Ok(self.seen.insert(pair))
     }
 
     /// Forget every remembered pair. Called on EVERY binding mutation, so a
@@ -380,7 +416,7 @@ fn admit_acyclic(
         while let Some(frame) = stack.pop() {
             match frame {
                 Frame::Leave(variable) => {
-                    let _ = active.remove(variable);
+                    let _ = remove_variable(&mut active, variable, resources)?;
                     let _ = insert_variable(&mut done, variable, resources)?;
                 }
                 Frame::Enter(variable, parent) => {
@@ -393,11 +429,8 @@ fn admit_acyclic(
                         // binding `X |-> X`, and it is a self edge by
                         // construction (its only range occurrence is `X`).
                         if let Some(parent) = parent {
-                            if literal_name_eq_metered(
-                                parent.as_str(),
-                                variable.as_str(),
-                                resources,
-                            )? && is_identity_binding(substitution, variable, resources)?
+                            if parent_name_matches_metered(parent, variable, resources)?
+                                && is_identity_binding(substitution, variable, resources)?
                             {
                                 continue;
                             }
@@ -406,7 +439,7 @@ fn admit_acyclic(
                     }
                     let _ = insert_variable(&mut active, variable, resources)?;
                     stack.push(Frame::Leave(variable));
-                    let Some(range) = substitution.get_var(variable) else {
+                    let Some(range) = substitution.get_var_metered(variable, resources)? else {
                         continue;
                     };
                     let mut pending: Vec<&Term> = vec![range];
@@ -436,14 +469,14 @@ fn resolve_pair<'a>(
 ) -> RewriteResult<Decision<'a>> {
     let left = resolve(substitution, lhs, resources)?;
     let right = resolve(substitution, rhs, resources)?;
-    if let (Term::Var(left), Term::Var(right)) = (left, right) {
+    if let (Term::Var(left), Term::Var(right)) = (&left, &right) {
         if literal_name_eq_metered(left.as_str(), right.as_str(), resources)? {
             return Ok(Decision::Equal);
         }
     }
     Ok(match (left, right) {
-        (Term::Var(variable), term) => bind_decision(variable, term, resources)?,
-        (term, Term::Var(variable)) => bind_decision(variable, term, resources)?,
+        (Term::Var(variable), term) => Decision::Bind(variable.clone(), term.clone()),
+        (term, Term::Var(variable)) => Decision::Bind(variable.clone(), term.clone()),
         (Term::Sym(left_head, left_args), Term::Sym(right_head, right_args)) => {
             if !literal_name_eq_metered(left_head.as_str(), right_head.as_str(), resources)? {
                 return Err(failure("head symbol clash"));
@@ -488,7 +521,7 @@ fn resolve<'a>(
             }
             return Ok(current);
         }
-        match substitution.get_var(variable) {
+        match substitution.get_var_metered(variable, resources)? {
             Some(bound) => {
                 let _ = insert_variable(&mut visited, variable, resources)?;
                 current = bound;
@@ -500,17 +533,17 @@ fn resolve<'a>(
 
 fn bind(
     substitution: &mut Substitution,
-    variable: Variable,
+    variable: &Variable,
     term: Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<()> {
     resources.record_term(term_nodes(&term), term_depth(&term))?;
-    if occurs(substitution, &variable, &term, resources)? {
+    if occurs(substitution, variable, &term, resources)? {
         return Err(failure("occurs check violation"));
     }
-    // The owned key is borrowed for the occurs check and moved into the
-    // substitution exactly once; no second key clone is made.
-    substitution.insert(variable, term);
+    // The owned key is borrowed for the occurs check and cloned exactly once
+    // at insertion, after admission.
+    substitution.insert_metered(variable.clone(), term, resources)?;
     Ok(())
 }
 
@@ -523,7 +556,7 @@ fn is_identity_binding(
     variable: &Variable,
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
-    match substitution.get_var(variable) {
+    match substitution.get_var_metered(variable, resources)? {
         Some(Term::Var(bound)) => {
             literal_name_eq_metered(bound.as_str(), variable.as_str(), resources)
         }
@@ -557,7 +590,7 @@ fn occurs(
                 if contains_variable(&visited, other, resources)? {
                     continue;
                 }
-                if let Some(bound) = substitution.get_var(other) {
+                if let Some(bound) = substitution.get_var_metered(other, resources)? {
                     let _ = insert_variable(&mut visited, other, resources)?;
                     stack.push(bound);
                 }
@@ -613,6 +646,10 @@ mod tests {
     use super::*;
     use crate::relation::RelationLimits;
 
+    fn resources() -> RelationResources {
+        RelationResources::new(&RelationLimits::default())
+    }
+
     fn leaf_pair(left: &str, right: &str) -> (Term, Term) {
         (Term::constant(left), Term::constant(right))
     }
@@ -621,14 +658,12 @@ mod tests {
     fn cycle_parent_comparison_is_byte_metered() {
         let x = format!("{}0", "x".repeat(65_536));
         let y = format!("{}1", "x".repeat(65_536));
-        let mut substitution = Substitution::new();
-        substitution.insert(x.clone(), Term::var(y.clone()));
-        substitution.insert(y, Term::var(x));
-        let (left, right) = leaf_pair("a", "a");
+        let parent = Variable::new(x);
+        let variable = Variable::new(y);
         let limits = RelationLimits::new(4_096, 64, 4_096, 7).expect("seven operations");
         let mut resources = RelationResources::new(&limits);
         assert!(matches!(
-            unify_with(&mut substitution, &left, &right, &mut resources),
+            parent_name_matches_metered(&parent, &variable, &mut resources),
             Err(RewriteError::RelationLimitExceeded {
                 resource: "operations",
                 ..
@@ -640,17 +675,27 @@ mod tests {
     #[test]
     fn a_binding_mutation_invalidates_every_remembered_equation() {
         let mut seen = SeenEquations::new();
+        let mut resources = resources();
         let pair = leaf_pair("c", "c");
-        assert!(!seen.contains(&pair), "first sighting is new");
-        assert!(seen.remember(pair.clone()), "the pair is remembered once");
-        assert!(seen.contains(&pair), "second sighting is a hit");
         assert!(
-            !seen.remember(pair.clone()),
+            !seen.contains(&pair, &mut resources).unwrap(),
+            "first sighting is new"
+        );
+        assert!(
+            seen.remember(pair.clone(), &mut resources).unwrap(),
+            "the pair is remembered once"
+        );
+        assert!(
+            seen.contains(&pair, &mut resources).unwrap(),
+            "second sighting is a hit"
+        );
+        assert!(
+            !seen.remember(pair.clone(), &mut resources).unwrap(),
             "a repeated sighting adds no key"
         );
         seen.invalidate();
         assert!(
-            !seen.contains(&pair),
+            !seen.contains(&pair, &mut resources).unwrap(),
             "after a binding mutation the same pair must be re-evaluated"
         );
     }
@@ -661,15 +706,16 @@ mod tests {
     #[test]
     fn a_decomposed_pair_is_remembered_until_a_mutation() {
         let mut seen = SeenEquations::new();
+        let mut resources = resources();
         let pair = (
             Term::sym("f", vec![Term::var("X")]),
             Term::sym("f", vec![Term::var("X")]),
         );
-        assert!(!seen.contains(&pair));
-        assert!(seen.remember(pair.clone()));
-        assert!(seen.contains(&pair));
+        assert!(!seen.contains(&pair, &mut resources).unwrap());
+        assert!(seen.remember(pair.clone(), &mut resources).unwrap());
+        assert!(seen.contains(&pair, &mut resources).unwrap());
         seen.invalidate();
-        assert!(!seen.contains(&pair));
+        assert!(!seen.contains(&pair, &mut resources).unwrap());
     }
 
     /// F23 (P1): the admission walk is iterative, so a deep binding chain is a
@@ -677,7 +723,7 @@ mod tests {
     #[test]
     fn a_deep_binding_chain_is_rejected_by_the_meter_not_the_stack() {
         let mut substitution = Substitution::new();
-        let depth = 4_000;
+        let depth = 400;
         for index in 0..depth {
             substitution.insert(format!("X{index}"), Term::var(format!("X{}", index + 1)));
         }

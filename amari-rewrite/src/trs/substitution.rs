@@ -46,6 +46,30 @@ impl Substitution {
         self.map.iter()
     }
 
+    /// Borrow a binding by typed variable after charging a bounded lookup.
+    pub(crate) fn get_var_metered(
+        &self,
+        variable: &Variable,
+        resources: &mut crate::relation::RelationResources,
+    ) -> crate::error::RewriteResult<Option<&Term>> {
+        let comparisons = self.map.len().max(1).ilog2() as usize + 1;
+        resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+        Ok(self.map.get(variable))
+    }
+
+    /// Insert or replace a binding after charging a bounded map operation.
+    pub(crate) fn insert_metered(
+        &mut self,
+        variable: impl Into<Variable>,
+        term: Term,
+        resources: &mut crate::relation::RelationResources,
+    ) -> crate::error::RewriteResult<Option<Term>> {
+        let variable = variable.into();
+        let comparisons = self.map.len().max(1).ilog2() as usize + 1;
+        resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+        Ok(self.map.insert(variable, term))
+    }
+
     /// Apply this substitution recursively to `term`.
     ///
     /// Bound ranges are themselves resolved (deep application), so

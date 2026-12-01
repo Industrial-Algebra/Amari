@@ -260,15 +260,15 @@ fn metering_shares_one_pool_across_enumeration_and_search() {
     assert_eq!(report.pairs.len(), 1);
     let total = generous.operations();
     // plus 132 identifier-byte charges for owned equation clones and 6
-    // resolved-name comparisons:
+    // resolved-name comparisons, with 174 additional equation-frame bytes:
     // unification charges its borrowed admission of both inputs, one operation
     // per enqueued equation, and its resolve/occurs walk against the SAME pool
     // (F16, PR #384 round 4; F24, PR #384 round 5 — admission precedes cloning
     // and every pending equation is paid for before it is pushed), so the pinned
     // total is the whole shared charge.
     assert_eq!(
-        total, 186,
-        "4 preprocessing + 6 overlap attempts + 36 unification + 2 expansions + 132 identifier bytes + 6 resolved comparisons"
+        total, 360,
+        "4 preprocessing + 6 overlap attempts + 36 unification + 2 expansions + 132 identifier bytes + 6 resolved comparisons + 174 equation-frame bytes"
     );
 
     let exact_limits = RelationLimits::new(4096, 64, 4096, total).expect("valid");

@@ -513,7 +513,7 @@ fn replay_rejects_a_derivation_cheaper_than_its_producer_minimum() {
     );
     // Re-derive the producer minimum: at one operation less the local
     // predecessor unification is Partial; at the exact minimum it meets.
-    let producer_minimum = (12..128)
+    let producer_minimum = (12..1_024)
         .find(|operations| {
             matches!(
                 BidirectionalExplorer::new(&system, operations_config(*operations))
