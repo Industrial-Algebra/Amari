@@ -14,5 +14,7 @@ mod step;
 mod system;
 
 pub use residual::RewriteResidual;
+#[cfg(feature = "smt")]
+pub(crate) use residual::{canonical_term_metered, ReplayShapes};
 pub use step::{ForwardTransition, ReversibleStep};
 pub use system::{BidirectionalRule, BidirectionalStep, BidirectionalSystem};

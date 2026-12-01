@@ -59314,7 +59314,7 @@
     {
       "path": "amari_rewrite::relation::BackwardClause::erased_variables",
       "source_path": "amari-rewrite/src/relation/clause.rs",
-      "source_ordinal": 3,
+      "source_ordinal": 5,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -59322,7 +59322,7 @@
     {
       "path": "amari_rewrite::relation::BackwardClause::rule_id",
       "source_path": "amari-rewrite/src/relation/clause.rs",
-      "source_ordinal": 2,
+      "source_ordinal": 4,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"
@@ -60002,7 +60002,7 @@
     {
       "path": "amari_rewrite::reversible::RewriteResidual::replay",
       "source_path": "amari-rewrite/src/reversible/residual.rs",
-      "source_ordinal": 1,
+      "source_ordinal": 2,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "inherent_method"

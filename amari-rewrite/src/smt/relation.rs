@@ -79,7 +79,7 @@ use crate::relation::{
     BackwardClause, ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources,
     RuleId, Sha256Digest, TermConstraint,
 };
-use crate::reversible::RewriteResidual;
+use crate::reversible::{canonical_term_metered, ReplayShapes, RewriteResidual};
 use crate::trs::{Term, TermSystem};
 
 use super::certificate::{system_hash, RefutationSummary, SolverIdentity, UnknownReason};
@@ -977,6 +977,11 @@ fn encode_constraints_with_index(
     index: &ExistentialIndex,
     resources: &mut SmtResources,
 ) -> Result<EncodedConstraints, RelationError> {
+    // Declared holes occupy the same SMT variable budget as every later
+    // free variable. Charge them before cloning the admitted index.
+    for _ in existentials {
+        resources.record_variable()?;
+    }
     let mut variables = index.variables.clone();
     let mut indices = index.indices.clone();
     let mut occurred = vec![false; existentials.len()];
@@ -1862,12 +1867,13 @@ impl Z3RelationValidator {
         for rule in self.solver.system().rules() {
             let rule_id = RuleId::from_rule_metered(rule, &mut admission)?;
             if rule_id == residual.rule_id {
-                matched_rule = Some(rule);
+                matched_rule = Some((rule, rule_id));
                 break;
             }
         }
-        let rule = matched_rule.ok_or_else(|| mismatch("rule identity not present in system"))?;
-        let clause = BackwardClause::compile_metered(rule, &mut admission)?;
+        let (rule, rule_id) =
+            matched_rule.ok_or_else(|| mismatch("rule identity not present in system"))?;
+        let clause = BackwardClause::compile_with_id_metered(rule, rule_id, &mut admission)?;
         if erased_bindings != clause.erased_variables().len() {
             return Err(mismatch("binding schema length mismatch"));
         }
@@ -1878,9 +1884,7 @@ impl Z3RelationValidator {
         }
 
         // 3. Core replay with the admitted metadata and remaining budget.
-        // Reserve target hashing before reading the canonical payload.
-        admission.record_operations(nodes.saturating_add(1))?;
-        let target_hash = Sha256Digest::canonical_term("amari.relation.term/v1", target);
+        let target_hash = canonical_term_metered(target, &mut admission)?;
         if target_hash != residual.target_hash {
             return Err(mismatch("target hash does not match"));
         }
@@ -1892,7 +1896,10 @@ impl Z3RelationValidator {
             &clause,
             target,
             subterm,
-            TermShape { nodes, depth },
+            ReplayShapes {
+                target: TermShape { nodes, depth },
+                erased_nodes: offset,
+            },
             &mut admission,
         )?;
 
@@ -1919,7 +1926,7 @@ impl Z3RelationValidator {
             system: self.system_hash,
             config: self.config_hash,
             profile: self.profile_hash,
-            residual: residual.digest(),
+            residual: residual.digest_metered(&mut admission)?,
         };
         Ok(RoundTripPreparation {
             encoded,

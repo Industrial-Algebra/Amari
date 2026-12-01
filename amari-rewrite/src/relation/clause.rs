@@ -233,6 +233,25 @@ impl BackwardClause {
         rule: &Rule,
         resources: &mut RelationResources,
     ) -> RewriteResult<Self> {
+        Self::compile_with_optional_id(rule, resources, None)
+    }
+
+    /// Compile with a rule identity already admitted by the caller. The
+    /// schema work is still metered, but the identity is not rehashed.
+    #[cfg(any(feature = "smt", test))]
+    pub(crate) fn compile_with_id_metered(
+        rule: &Rule,
+        rule_id: RuleId,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<Self> {
+        Self::compile_with_optional_id(rule, resources, Some(rule_id))
+    }
+
+    fn compile_with_optional_id(
+        rule: &Rule,
+        resources: &mut RelationResources,
+        admitted_id: Option<RuleId>,
+    ) -> RewriteResult<Self> {
         let (lhs_nodes, lhs_vars) = metered_variable_names(rule.lhs(), resources)?;
         let (rhs_nodes, rhs_vars) = metered_variable_names(rule.rhs(), resources)?;
 
@@ -276,7 +295,10 @@ impl BackwardClause {
             }
         }
 
-        let rule_id = RuleId::from_rule_metered(rule, resources)?;
+        let rule_id = match admitted_id {
+            Some(rule_id) => rule_id,
+            None => RuleId::from_rule_metered(rule, resources)?,
+        };
 
         // Clone both sides: charge per node BEFORE the clone runs.
         resources.record_operations(lhs_nodes.saturating_add(rhs_nodes))?;
@@ -341,4 +363,27 @@ pub(crate) struct FreshenedClause {
     pub rhs: Term,
     /// Logic variables for the erased (existential) variables.
     pub erased: Vec<LogicVar>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relation::RelationLimits;
+
+    #[test]
+    fn admitted_rule_identity_is_not_rehashed() {
+        let rule = Rule::new(Term::constant("a"), Term::constant("b")).expect("checked rule");
+        let limits = RelationLimits::default();
+        let mut full = RelationResources::new(&limits);
+        BackwardClause::compile_metered(&rule, &mut full).expect("full compilation");
+        let mut reused = RelationResources::new(&limits);
+        BackwardClause::compile_with_id_metered(&rule, RuleId::from_rule(&rule), &mut reused)
+            .expect("compilation with admitted identity");
+        assert!(
+            reused.operations() < full.operations(),
+            "admitted identity must avoid a second rule hash: {} vs {}",
+            reused.operations(),
+            full.operations()
+        );
+    }
 }

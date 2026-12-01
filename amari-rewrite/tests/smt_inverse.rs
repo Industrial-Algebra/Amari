@@ -2086,6 +2086,151 @@ fn replay_hashes_and_matches_only_with_remaining_budget() {
 }
 
 #[test]
+fn declared_holes_count_toward_the_smt_variable_ceiling() {
+    let residuals = set(Vec::from([TermConstraint::NotEqual(var("?0.0"), var("X"))]));
+    let one = validator(
+        &[("a", 0)],
+        Vec::new(),
+        SmtConfig::default()
+            .with_variables(1)
+            .expect("one variable"),
+    );
+    let error = one
+        .check_constraints(&residuals, &[hole(0, 0)], &RelationLimits::default())
+        .expect_err("hole plus free variable exceeds the ceiling");
+    assert_eq!(
+        error,
+        RelationError::Smt(SmtError::LimitExceeded {
+            resource: "smt variables",
+            limit: 1,
+        })
+    );
+    let two = validator(
+        &[("a", 0)],
+        Vec::new(),
+        SmtConfig::default()
+            .with_variables(2)
+            .expect("two variables"),
+    );
+    two.check_constraints(&residuals, &[hole(0, 0)], &RelationLimits::default())
+        .expect("both variables fit");
+}
+
+#[test]
+fn round_trip_source_and_residual_digests_are_metered() {
+    let rule = checked_rule(sym("a", &[]), sym("b", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        rule.lhs(),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let mut residual = step.residual.clone();
+    residual.source_hash = Sha256Digest::from_bytes([0u8; 32]);
+    let validator = validator(&[("a", 0), ("b", 0)], vec![rule], SmtConfig::default());
+    let mismatch_at = (1..=62)
+        .find(|operations| {
+            let limits = RelationLimits::new(4_096, 64, 16, *operations).expect("limits");
+            matches!(
+                validator.check_round_trip(&residual, &step.target, &limits),
+                Err(RelationError::Core(RewriteError::ResidualMismatch { .. }))
+            )
+        })
+        .expect("a wrong source hash reaches comparison only when hashing is funded");
+    let before_hash =
+        RelationLimits::new(4_096, 64, 16, mismatch_at - 1).expect("one operation less");
+    assert!(matches!(
+        validator.check_round_trip(&residual, &step.target, &before_hash),
+        Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        }))
+    ));
+
+    let success_at = (1..=1_024)
+        .find(|operations| {
+            let limits = RelationLimits::new(4_096, 64, 16, *operations).expect("limits");
+            validator
+                .check_round_trip(&step.residual, &step.target, &limits)
+                .is_ok()
+        })
+        .expect("a fully funded round trip succeeds");
+    let before_digest =
+        RelationLimits::new(4_096, 64, 16, success_at - 1).expect("one operation less");
+    assert!(matches!(
+        validator.check_round_trip(&step.residual, &step.target, &before_digest),
+        Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn erased_binding_copies_are_reserved_before_clone() {
+    let name = "F".repeat(256);
+    let binding = (0..32).fold(sym("a", &[]), |term, _| sym(&name, &[term]));
+    let rule = checked_rule(sym("f", &[var("X")]), sym("b", &[]));
+    let source = sym("f", &[binding]);
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let validator = validator(
+        &[("f", 1), ("b", 0), (&name, 1), ("a", 0)],
+        vec![rule],
+        SmtConfig::default(),
+    );
+    let limits = RelationLimits::new(4_096, 64, 16, 32 + 82).expect("N + 82 operations");
+    let (allocations, outcome) =
+        measure_allocations(|| validator.check_round_trip(&step.residual, &step.target, &limits));
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+    assert!(
+        allocations < 30,
+        "erased bindings must not be cloned before their copies are funded (RED 40): {allocations}"
+    );
+}
+
+#[test]
+fn core_sort_computes_each_digest_key_once() {
+    let constraints = set(Vec::from([
+        TermConstraint::NotEqual(var("X"), sym("a", &[])),
+        TermConstraint::NotEqual(var("Y"), sym("a", &[])),
+        TermConstraint::NotEqual(var("Z"), sym("a", &[])),
+    ]));
+    let limits = RelationLimits::new(4_096, 64, 16, 15).expect("15 operations");
+    let (allocations, outcome) = measure_allocations(|| constraints.normalize(&limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        allocations < 100,
+        "sort keys must be cached once after admission: {allocations}"
+    );
+}
+
+#[test]
 fn core_normalization_deduplicates_exact_constraints() {
     let set = set(vec![
         TermConstraint::NotEqual(var("X"), sym("a", &[])),

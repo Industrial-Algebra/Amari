@@ -211,12 +211,17 @@ impl ConstraintSet {
             resources.record_operations(2)?;
             residuals.push(TermConstraint::NotEqual(left, right).canonical_side_order());
         }
-        // Admit canonicalization before serializing any sort key.
+        // Admit one key encoding per residual, then sort the cached keys;
+        // `sort_by_key` may otherwise recompute a full digest per comparison.
         resources.record_operations(residuals.len())?;
-        residuals.sort_by_key(TermConstraint::canonical_digest);
+        let mut digested: Vec<(Sha256Digest, TermConstraint)> = residuals
+            .into_iter()
+            .map(|residual| (residual.canonical_digest(), residual))
+            .collect();
+        digested.sort_by_key(|(digest, _)| *digest);
         let mut seen = BTreeSet::new();
         let mut deduped = Vec::new();
-        for residual in &residuals {
+        for (_, residual) in &digested {
             resources.record_operations(1)?;
             if seen.insert(residual) {
                 deduped.push(residual.clone());
