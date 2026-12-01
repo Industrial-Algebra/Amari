@@ -8,12 +8,13 @@
 //! residuals. Canonical order and side order use the alpha-canonical
 //! encoding, so results are insertion-order- and name-independent.
 
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use crate::analysis::unify_with;
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::apply_checked;
+use crate::relation::digest::encode_term_metered;
 use crate::relation::{RelationLimits, RelationResources, Sha256Digest};
 use crate::trs::{Substitution, Term};
 
@@ -49,23 +50,81 @@ impl TermConstraint {
         Sha256Digest::framed("amari.relation.constraint/v1", &encoding)
     }
 
-    fn canonical_side_order(self) -> Self {
+    /// Metered side ordering with borrowed identifier-byte admission.
+    fn canonical_side_order_metered(
+        self,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<Self> {
         match self {
             Self::NotEqual(left, right) => {
                 let mut variables = Vec::new();
+                let mut indices = BTreeMap::new();
                 let mut left_bytes = Vec::new();
-                crate::relation::digest::encode_term(&left, &mut variables, &mut left_bytes);
+                encode_term_metered(
+                    &left,
+                    &mut variables,
+                    &mut indices,
+                    &mut left_bytes,
+                    resources,
+                )?;
                 let mut variables = Vec::new();
+                let mut indices = BTreeMap::new();
                 let mut right_bytes = Vec::new();
-                crate::relation::digest::encode_term(&right, &mut variables, &mut right_bytes);
+                encode_term_metered(
+                    &right,
+                    &mut variables,
+                    &mut indices,
+                    &mut right_bytes,
+                    resources,
+                )?;
+                resources.record_operations(left_bytes.len().saturating_add(right_bytes.len()))?;
                 if right_bytes < left_bytes {
-                    Self::NotEqual(right, left)
+                    Ok(Self::NotEqual(right, left))
                 } else {
-                    Self::NotEqual(left, right)
+                    Ok(Self::NotEqual(left, right))
                 }
             }
-            other => other,
+            other => Ok(other),
         }
+    }
+
+    /// One metered canonical key, cached by the caller before sorting.
+    fn canonical_digest_metered(
+        &self,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<Sha256Digest> {
+        let mut variables = Vec::new();
+        let mut indices = BTreeMap::new();
+        let mut encoding = Vec::new();
+        match self {
+            Self::Equal(left, right) => {
+                encoding.push(0x10);
+                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
+                encode_term_metered(
+                    right,
+                    &mut variables,
+                    &mut indices,
+                    &mut encoding,
+                    resources,
+                )?;
+            }
+            Self::NotEqual(left, right) => {
+                encoding.push(0x11);
+                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
+                encode_term_metered(
+                    right,
+                    &mut variables,
+                    &mut indices,
+                    &mut encoding,
+                    resources,
+                )?;
+            }
+        }
+        resources.record_operations(encoding.len().saturating_add(1))?;
+        Ok(Sha256Digest::framed(
+            "amari.relation.constraint/v1",
+            &encoding,
+        ))
     }
 }
 
@@ -206,18 +265,18 @@ impl ConstraintSet {
             if definitely_distinct(&left, &right) {
                 continue;
             }
-            // Reserve both canonical side-order keys before either side is
-            // serialized. Exhaustion must prevent the encoding, not follow it.
-            resources.record_operations(2)?;
-            residuals.push(TermConstraint::NotEqual(left, right).canonical_side_order());
+            residuals.push(
+                TermConstraint::NotEqual(left, right).canonical_side_order_metered(resources)?,
+            );
         }
         // Admit one key encoding per residual, then sort the cached keys;
         // `sort_by_key` may otherwise recompute a full digest per comparison.
         resources.record_operations(residuals.len())?;
-        let mut digested: Vec<(Sha256Digest, TermConstraint)> = residuals
-            .into_iter()
-            .map(|residual| (residual.canonical_digest(), residual))
-            .collect();
+        let mut digested: Vec<(Sha256Digest, TermConstraint)> = Vec::new();
+        for residual in residuals {
+            let digest = residual.canonical_digest_metered(resources)?;
+            digested.push((digest, residual));
+        }
         digested.sort_by_key(|(digest, _)| *digest);
         let mut seen = BTreeSet::new();
         let mut deduped = Vec::new();

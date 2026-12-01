@@ -24901,6 +24901,18 @@
             "ty": "Path"
           },
           {
+            "label": "rule_lhs",
+            "ty": "Term"
+          },
+          {
+            "label": "rule_rhs",
+            "ty": "Term"
+          },
+          {
+            "label": "erased_schema",
+            "ty": "Vec < String >"
+          },
+          {
             "label": "erased_bindings",
             "ty": "Vec < (LogicVar , Term) >"
           },
@@ -24931,6 +24943,18 @@
               {
                 "label": "position",
                 "ty": "Path"
+              },
+              {
+                "label": "rule_lhs",
+                "ty": "Term"
+              },
+              {
+                "label": "rule_rhs",
+                "ty": "Term"
+              },
+              {
+                "label": "erased_schema",
+                "ty": "Vec < String >"
               },
               {
                 "label": "erased_bindings",

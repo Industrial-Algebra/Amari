@@ -30,6 +30,14 @@ pub struct RewriteResidual {
     pub rule_id: RuleId,
     /// Position of the replaced subterm.
     pub position: Path,
+    /// Exact LHS of the rule that fired. Structural variable names are
+    /// significant for literal replay.
+    pub rule_lhs: Term,
+    /// Exact RHS of the rule that fired.
+    pub rule_rhs: Term,
+    /// Actual erased-variable schema of the rule that fired, in slot order.
+    /// This distinguishes alpha-equivalent rules with different slot bindings.
+    pub erased_schema: Vec<String>,
     /// Bindings for variables the forward step erased.
     pub erased_bindings: Vec<(LogicVar, Term)>,
     /// Canonical digest of the source term.
@@ -64,6 +72,35 @@ pub(crate) fn canonical_term_metered(
     Ok(Sha256Digest::framed("amari.relation.term/v1", &encoding))
 }
 
+/// Literal structural encoding for residual rule identity. Unlike the
+/// alpha-canonical term digest, variable names are preserved verbatim.
+fn encode_literal_term_metered(
+    term: &Term,
+    out: &mut Vec<u8>,
+    resources: &mut RelationResources,
+) -> RewriteResult<()> {
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        match node {
+            Term::Var(variable) => {
+                resources.record_operations(variable.as_str().len())?;
+                out.push(0x00);
+                out.extend_from_slice(&(variable.as_str().len() as u32).to_le_bytes());
+                out.extend_from_slice(variable.as_str().as_bytes());
+            }
+            Term::Sym(symbol, args) => {
+                resources.record_operations(symbol.as_str().len())?;
+                out.push(0x01);
+                out.extend_from_slice(&(args.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(symbol.as_str().len() as u32).to_le_bytes());
+                out.extend_from_slice(symbol.as_str().as_bytes());
+                stack.extend(args.iter().rev());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Charge borrowed identifier bytes before a term is cloned into a matcher.
 fn reserve_identifier_bytes(term: &Term, resources: &mut RelationResources) -> RewriteResult<()> {
     let mut stack = Vec::from([term]);
@@ -71,6 +108,32 @@ fn reserve_identifier_bytes(term: &Term, resources: &mut RelationResources) -> R
         match node {
             Term::Var(variable) => {
                 resources.record_operations(variable.as_str().len())?;
+            }
+            Term::Sym(symbol, args) => {
+                resources.record_operations(symbol.as_str().len())?;
+                stack.extend(args.iter());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Charge each materialized matcher occurrence, including repeated uses of
+/// the same binding, before replacement construction.
+fn reserve_matcher_identifier_bytes(
+    pattern: &Term,
+    matcher: &Substitution,
+    resources: &mut RelationResources,
+) -> RewriteResult<()> {
+    let mut stack = Vec::from([pattern]);
+    while let Some(node) = stack.pop() {
+        match node {
+            Term::Var(variable) => {
+                if let Some(bound) = matcher.get_var(variable) {
+                    reserve_identifier_bytes(bound, resources)?;
+                } else {
+                    resources.record_operations(variable.as_str().len())?;
+                }
             }
             Term::Sym(symbol, args) => {
                 resources.record_operations(symbol.as_str().len())?;
@@ -98,11 +161,20 @@ impl RewriteResidual {
     ) -> RewriteResult<Sha256Digest> {
         let mut encoding = Vec::new();
         encoding.extend_from_slice(self.rule_id.digest().as_bytes());
+        encode_literal_term_metered(&self.rule_lhs, &mut encoding, resources)?;
+        encode_literal_term_metered(&self.rule_rhs, &mut encoding, resources)?;
         let indices = self.position.as_slice();
         resources.record_operations(indices.len().saturating_add(2))?;
         encoding.extend_from_slice(&(indices.len() as u32).to_le_bytes());
         for index in indices {
             encoding.extend_from_slice(&(*index as u32).to_le_bytes());
+        }
+        resources.record_operations(self.erased_schema.len())?;
+        encoding.extend_from_slice(&(self.erased_schema.len() as u32).to_le_bytes());
+        for name in &self.erased_schema {
+            resources.record_operations(name.len())?;
+            encoding.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            encoding.extend_from_slice(name.as_bytes());
         }
         encoding.extend_from_slice(&(self.erased_bindings.len() as u32).to_le_bytes());
         for (key, term) in &self.erased_bindings {
@@ -147,20 +219,6 @@ impl RewriteResidual {
             return Err(mismatch("target hash does not match"));
         }
 
-        // Every alpha-equivalent rule with the same identity is a candidate.
-        // Only a candidate whose reconstructed source matches the residual
-        // authority is accepted; all attempts share this operation meter.
-        let mut candidates = Vec::new();
-        for rule in system.rules() {
-            let rule_id = RuleId::from_rule_metered(rule, &mut resources)?;
-            if rule_id == self.rule_id {
-                candidates.push((rule, rule_id));
-            }
-        }
-        if candidates.is_empty() {
-            return Err(mismatch("rule identity not present in system"));
-        }
-
         // Position validity and binding measurements are candidate-independent.
         let subterm = target
             .subterm(&self.position)
@@ -175,11 +233,40 @@ impl RewriteResidual {
             erased_nodes = erased_nodes.saturating_add(shape.nodes);
         }
 
-        let mut last_mismatch = None;
-        for (rule, rule_id) in candidates {
-            let clause = BackwardClause::compile_with_id_metered(rule, rule_id, &mut resources)?;
-            if self.erased_bindings.len() != clause.erased_variables().len() {
-                last_mismatch = Some(mismatch("binding schema length mismatch"));
+        // Try each matching-ID candidate immediately. Candidate-local shape
+        // failures are skipped while shared budget remains; exact erased
+        // schema compatibility is mandatory before reconstruction.
+        let mut last_error = None;
+        for rule in system.rules() {
+            if rule.lhs() != &self.rule_lhs || rule.rhs() != &self.rule_rhs {
+                continue;
+            }
+            let rule_id = match RuleId::from_rule_metered(rule, &mut resources) {
+                Ok(rule_id) => rule_id,
+                Err(error) => {
+                    if resources.remaining_operations() == 0 {
+                        return Err(error);
+                    }
+                    last_error = Some(error);
+                    continue;
+                }
+            };
+            if rule_id != self.rule_id {
+                continue;
+            }
+            let clause =
+                match BackwardClause::compile_with_id_metered(rule, rule_id, &mut resources) {
+                    Ok(clause) => clause,
+                    Err(error) => {
+                        if resources.remaining_operations() == 0 {
+                            return Err(error);
+                        }
+                        last_error = Some(error);
+                        continue;
+                    }
+                };
+            if clause.erased_variables() != self.erased_schema {
+                last_error = Some(mismatch("erased schema does not match the fired rule"));
                 continue;
             }
             match self.replay_with_admitted_metadata(
@@ -194,13 +281,15 @@ impl RewriteResidual {
                 &mut resources,
             ) {
                 Ok(source) => return Ok(source),
-                Err(error @ RewriteError::ResidualMismatch { .. }) => {
-                    last_mismatch = Some(error);
+                Err(error) => {
+                    if resources.remaining_operations() == 0 {
+                        return Err(error);
+                    }
+                    last_error = Some(error);
                 }
-                Err(error) => return Err(error),
             }
         }
-        Err(last_mismatch.unwrap_or_else(|| mismatch("rule identity not present in system")))
+        Err(last_error.unwrap_or_else(|| mismatch("rule identity not present in system")))
     }
 
     /// Reconstruct with metadata and borrowed shapes already admitted by the
@@ -253,9 +342,11 @@ impl RewriteResidual {
             resources,
         )?;
         resources.record_term(source_shape.nodes, source_shape.depth)?;
+        reserve_matcher_identifier_bytes(rule.lhs(), &full, resources)?;
         let source_subterm = apply_matcher_checked(&full, rule.lhs(), resources)?;
         // Clone the target once, then move the rebuilt child into place.
         // This avoids replace_at's quadratic ancestor/sibling copying.
+        reserve_identifier_bytes(target, resources)?;
         resources.record_operations(target_shape.nodes)?;
         let mut reconstructed = target.clone();
         let destination = reconstructed

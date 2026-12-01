@@ -85,6 +85,9 @@ impl ReversibleStep {
             residual: RewriteResidual {
                 rule_id,
                 position: position.clone(),
+                rule_lhs: rule.lhs().clone(),
+                rule_rhs: rule.rhs().clone(),
+                erased_schema: clause.erased_variables().to_vec(),
                 erased_bindings,
                 source_hash,
                 target_hash,

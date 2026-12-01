@@ -80,7 +80,7 @@ use crate::relation::{
     RuleId, Sha256Digest, TermConstraint,
 };
 use crate::reversible::{canonical_term_metered, ReplayShapes, RewriteResidual};
-use crate::trs::{Substitution, Term, TermSystem};
+use crate::trs::{Substitution, Term, TermSystem, Variable};
 
 use super::certificate::{system_hash, RefutationSummary, SolverIdentity, UnknownReason};
 use super::config::{count_u64, push_text, SmtConfig, SmtResources, SolverProfile};
@@ -482,7 +482,8 @@ fn canonical_constraint_set_encoding(
                 order.push(decorated[run.start + local].1);
             }
         }
-        let encoding = encode_constraint_set_fixed(&order, hole_indices, &variable_indices);
+        let encoding =
+            encode_constraint_set_fixed(&order, hole_indices, &variable_indices, resources)?;
         if best.as_ref().is_none_or(|current| encoding < *current) {
             best = Some(encoding);
         }
@@ -622,24 +623,27 @@ fn encode_constraint_set_fixed(
     residuals: &[&TermConstraint],
     holes: &BTreeMap<String, usize>,
     variables: &BTreeMap<String, usize>,
-) -> Vec<u8> {
+    resources: &mut RelationResources,
+) -> Result<Vec<u8>, RelationError> {
+    resources.record_operations(residuals.len().saturating_add(1))?;
     let mut encoding = Vec::new();
     encoding.extend_from_slice(&(residuals.len() as u32).to_le_bytes());
     for residual in residuals {
         match residual {
             TermConstraint::Equal(left, right) => {
                 encoding.push(0x10);
-                encode_term_fixed(left, holes, variables, &mut encoding);
-                encode_term_fixed(right, holes, variables, &mut encoding);
+                encode_term_fixed(left, holes, variables, &mut encoding, resources)?;
+                encode_term_fixed(right, holes, variables, &mut encoding, resources)?;
             }
             TermConstraint::NotEqual(left, right) => {
                 encoding.push(0x11);
-                encode_term_fixed(left, holes, variables, &mut encoding);
-                encode_term_fixed(right, holes, variables, &mut encoding);
+                encode_term_fixed(left, holes, variables, &mut encoding, resources)?;
+                encode_term_fixed(right, holes, variables, &mut encoding, resources)?;
             }
         }
     }
-    encoding
+    resources.record_operations(encoding.len())?;
+    Ok(encoding)
 }
 
 fn encode_term_fixed(
@@ -647,11 +651,13 @@ fn encode_term_fixed(
     holes: &BTreeMap<String, usize>,
     variables: &BTreeMap<String, usize>,
     out: &mut Vec<u8>,
-) {
+    resources: &mut RelationResources,
+) -> Result<(), RelationError> {
     let mut stack = Vec::from([term]);
     while let Some(node) = stack.pop() {
         match node {
             Term::Var(variable) => {
+                resources.record_operations(variable.as_str().len())?;
                 let name = variable.to_string();
                 let index = variables
                     .get(&name)
@@ -663,6 +669,7 @@ fn encode_term_fixed(
             }
             Term::Sym(symbol, args) => {
                 out.push(0x01);
+                resources.record_operations(symbol.as_str().len())?;
                 let name = symbol.to_string();
                 push_u32(out, args.len() as u32);
                 push_u32(out, name.len() as u32);
@@ -673,6 +680,7 @@ fn encode_term_fixed(
             }
         }
     }
+    Ok(())
 }
 
 fn push_u32(out: &mut Vec<u8>, value: u32) {
@@ -696,7 +704,7 @@ fn preserve_declared_holes(
     existentials: &[LogicVar],
     resources: &mut RelationResources,
 ) -> Result<Vec<TermConstraint>, RelationError> {
-    if residuals.is_empty() {
+    if residuals.is_empty() || substitution.is_empty() {
         return Ok(residuals);
     }
     resources.record_operations(existentials.len())?;
@@ -704,16 +712,16 @@ fn preserve_declared_holes(
     let mut alias_owners = BTreeMap::new();
     for (ordinal, existential) in existentials.iter().enumerate() {
         let hole = existential.to_string();
-        let mut representative = Some(hole.clone());
+        let mut representative = Some(Variable::new(hole.clone()));
         let mut visited = BTreeSet::new();
         while let Some(name) = representative.clone() {
+            resources.record_operations(1)?;
             if !visited.insert(name.clone()) {
                 representative = None;
                 break;
             }
-            resources.record_operations(1)?;
-            match substitution.get(&name) {
-                Some(Term::Var(next)) => representative = Some(next.to_string()),
+            match substitution.get_var(&name) {
+                Some(Term::Var(next)) => representative = Some(next.clone()),
                 Some(_) => {
                     representative = None;
                     break;
@@ -722,6 +730,7 @@ fn preserve_declared_holes(
             }
         }
         if let Some(alias) = representative {
+            let alias = alias.to_string();
             if alias_owners.insert(alias.clone(), ordinal).is_some() {
                 // Two declared holes share one normalized alias class. The
                 // later declaration is rejected deterministically, regardless
@@ -1984,22 +1993,40 @@ impl Z3RelationValidator {
                 return Err(mismatch("binding schema key mismatch"));
             }
         }
-        let mut candidates = Vec::new();
-        for rule in self.solver.system().rules() {
-            let rule_id = RuleId::from_rule_metered(rule, &mut admission)?;
-            if rule_id == residual.rule_id {
-                candidates.push((rule, rule_id));
-            }
-        }
-        if candidates.is_empty() {
-            return Err(mismatch("rule identity not present in system"));
-        }
         let mut source = None;
-        let mut last_mismatch = None;
-        for (rule, rule_id) in candidates {
-            let clause = BackwardClause::compile_with_id_metered(rule, rule_id, &mut admission)?;
-            if erased_bindings != clause.erased_variables().len() {
-                last_mismatch = Some(mismatch("binding schema length mismatch"));
+        let mut last_error = None;
+        for rule in self.solver.system().rules() {
+            if rule.lhs() != &residual.rule_lhs || rule.rhs() != &residual.rule_rhs {
+                continue;
+            }
+            let rule_id = match RuleId::from_rule_metered(rule, &mut admission) {
+                Ok(rule_id) => rule_id,
+                Err(error) => {
+                    let error = RelationError::Core(error);
+                    if admission.remaining_operations() == 0 {
+                        return Err(error);
+                    }
+                    last_error = Some(error);
+                    continue;
+                }
+            };
+            if rule_id != residual.rule_id {
+                continue;
+            }
+            let clause =
+                match BackwardClause::compile_with_id_metered(rule, rule_id, &mut admission) {
+                    Ok(clause) => clause,
+                    Err(error) => {
+                        let error = RelationError::Core(error);
+                        if admission.remaining_operations() == 0 {
+                            return Err(error);
+                        }
+                        last_error = Some(error);
+                        continue;
+                    }
+                };
+            if clause.erased_variables() != residual.erased_schema {
+                last_error = Some(mismatch("erased schema does not match the fired rule"));
                 continue;
             }
             match residual.replay_with_admitted_metadata(
@@ -2017,17 +2044,21 @@ impl Z3RelationValidator {
                     source = Some(reconstructed);
                     break;
                 }
-                Err(error @ RewriteError::ResidualMismatch { .. }) => {
-                    last_mismatch = Some(error.into());
+                Err(error) => {
+                    let error = RelationError::Core(error);
+                    if admission.remaining_operations() == 0 {
+                        return Err(error);
+                    }
+                    last_error = Some(error);
                 }
-                Err(error) => return Err(error.into()),
             }
         }
         let source = match source {
             Some(source) => source,
             None => {
-                return Err(last_mismatch
-                    .unwrap_or_else(|| mismatch("rule identity not present in system")))
+                return Err(
+                    last_error.unwrap_or_else(|| mismatch("rule identity not present in system"))
+                )
             }
         };
 
@@ -2608,6 +2639,9 @@ mod tests {
         let residual = RewriteResidual {
             rule_id: RuleId::from_rule(&rule),
             position: (0..65).fold(crate::rewritable::Path::root(), |path, _| path.child(0)),
+            rule_lhs: rule.lhs().clone(),
+            rule_rhs: rule.rhs().clone(),
+            erased_schema: Vec::new(),
             erased_bindings: Vec::new(),
             source_hash: Sha256Digest::canonical_term("amari.relation.term/v1", rule.lhs()),
             target_hash: Sha256Digest::canonical_term("amari.relation.term/v1", rule.rhs()),

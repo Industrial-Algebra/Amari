@@ -182,6 +182,13 @@ pub(crate) fn encode_term_metered(
                 push_u32(out, args.len() as u32);
                 push_u32(out, name.len() as u32);
                 out.extend_from_slice(name.as_bytes());
+                let pending = stack.len().saturating_add(args.len());
+                if pending > resources.remaining_operations() {
+                    return Err(RewriteError::RelationLimitExceeded {
+                        resource: "operations",
+                        limit: resources.max_operations(),
+                    });
+                }
                 for arg in args.iter().rev() {
                     stack.push(arg);
                 }

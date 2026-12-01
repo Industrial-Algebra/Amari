@@ -2500,6 +2500,132 @@ fn relation_identity_charges_identifier_and_hash_bytes() {
 }
 
 #[test]
+fn literal_source_replay_does_not_accept_alpha_equivalent_wrong_schema() {
+    let first = checked_rule(sym("f", &[var("X"), var("Y")]), sym("c", &[]));
+    let second = checked_rule(sym("f", &[var("Y"), var("X")]), sym("c", &[]));
+    let source = sym("f", &[var("U"), var("V")]);
+    let system = system(vec![first, second.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &second,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    assert_eq!(
+        step.residual
+            .replay(&system, &step.target, &RelationLimits::default())
+            .expect("literal source replay"),
+        source
+    );
+}
+
+#[test]
+fn candidate_local_depth_rejection_does_not_block_authentic_schema() {
+    let first = checked_rule(sym("f", &[sym("g", &[var("Y")]), var("X")]), sym("c", &[]));
+    let second = checked_rule(sym("f", &[sym("g", &[var("X")]), var("Y")]), sym("c", &[]));
+    let source = sym(
+        "f",
+        &[sym("g", &[sym("a", &[])]), sym("h", &[sym("b", &[])])],
+    );
+    let system = system(vec![first, second.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &second,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(4_096, 3, 16, 100_000).expect("depth three");
+    assert_eq!(
+        step.residual
+            .replay(&system, &step.target, &limits)
+            .expect("authentic schema fits after wrong schema is skipped"),
+        source
+    );
+}
+
+#[test]
+fn irrelevant_wide_rule_does_not_block_replay() {
+    let rule = checked_rule(sym("a", &[]), sym("b", &[]));
+    let wide = checked_rule(Term::sym("wide", vec![sym("z", &[]); 1_000]), sym("b", &[]));
+    let system = system(vec![rule.clone(), wide]);
+    let step = ReversibleStep::apply(
+        &system,
+        rule.lhs(),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(4_096, 64, 16, 1_000).expect("1,000 operations");
+    assert_eq!(
+        step.residual
+            .replay(&system, &step.target, &limits)
+            .expect("wide unrelated rule is skipped"),
+        rule.lhs().clone()
+    );
+}
+
+#[test]
+fn repeated_replacement_occurrences_are_byte_metered() {
+    let name = "N".repeat(262_144);
+    let rule = checked_rule(sym("f", &[var("X"), var("X")]), sym("b", &[]));
+    let source = sym("f", &[sym(&name, &[]), sym(&name, &[])]);
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(4_096, 64, 16, 263_144).expect("263,144 operations");
+    let (bytes, outcome) =
+        measure_allocation_bytes(|| step.residual.replay(&system, &step.target, &limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        bytes < 300_000,
+        "every materialized occurrence must be charged before copying: {bytes}"
+    );
+}
+
+#[test]
+fn shared_variable_candidate_encoding_is_byte_metered() {
+    let a = "A".repeat(256);
+    let b = "B".repeat(256);
+    let validator = validator(&[(&a, 0), (&b, 0)], Vec::new(), SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 16, 1_114).expect("1,114 operations");
+    let outcome = validator.check_constraints(
+        &set(Vec::from([
+            TermConstraint::NotEqual(var("X"), sym(&a, &[])),
+            TermConstraint::NotEqual(var("X"), sym(&b, &[])),
+        ])),
+        &[],
+        &limits,
+    );
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+}
+
+#[test]
 fn core_normalization_deduplicates_exact_constraints() {
     let set = set(vec![
         TermConstraint::NotEqual(var("X"), sym("a", &[])),
