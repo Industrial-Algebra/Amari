@@ -9,7 +9,8 @@
 //! alpha-equivalent terms hash identically regardless of caller names.
 
 use alloc::collections::BTreeMap;
-use alloc::string::{String, ToString};
+use alloc::borrow::ToOwned;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use core::fmt;
@@ -200,6 +201,36 @@ pub(crate) fn literal_strings_eq_metered(
     Ok(true)
 }
 
+/// Size one alpha-indexed term: variables occupy five bytes and symbols
+/// occupy nine plus their spelling. Used by RuleId and other indexed encoders.
+pub(crate) fn measure_indexed_emission(
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<usize> {
+    let mut bytes = 0usize;
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        resources.record_operations(1)?;
+        match node {
+            Term::Var(_) => bytes = bytes.saturating_add(5),
+            Term::Sym(symbol, args) => {
+                bytes = bytes
+                    .saturating_add(9)
+                    .saturating_add(symbol.as_str().len());
+                let pending = stack.len().saturating_add(args.len());
+                if pending > resources.remaining_operations() {
+                    return Err(RewriteError::RelationLimitExceeded {
+                        resource: "operations",
+                        limit: resources.max_operations(),
+                    });
+                }
+                stack.extend(args.iter().rev());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 /// Versioned literal term hashing for replay endpoints and erased values.
 pub(crate) fn literal_term_metered(
     term: &Term,
@@ -286,6 +317,9 @@ pub(crate) fn emit_literal_term(term: &Term, out: &mut Vec<u8>) {
     }
 }
 
+type ConstraintKey = (bool, Sha256Digest, Sha256Digest);
+type ConstraintRows<'a> = Vec<(usize, &'a crate::relation::TermConstraint)>;
+
 /// Exact set deduplication for normalized constraints. Disequalities are
 /// unordered; equalities retain side order. Hash buckets are only candidates:
 /// every match is confirmed by literal structural comparison.
@@ -296,7 +330,7 @@ pub(crate) fn dedup_unordered_constraints<'a>(
 ) -> RewriteResult<Vec<(usize, &'a crate::relation::TermConstraint)>> {
     use crate::relation::TermConstraint;
 
-    let mut retained: Vec<(bool, Sha256Digest, Sha256Digest, usize, &TermConstraint)> = Vec::new();
+    let mut retained: BTreeMap<ConstraintKey, ConstraintRows<'_>> = BTreeMap::new();
     for (index, residual) in residuals.iter().enumerate() {
         let (left, right, equal) = match residual {
             TermConstraint::Equal(left, right) => (left, right, true),
@@ -309,11 +343,10 @@ pub(crate) fn dedup_unordered_constraints<'a>(
         } else {
             (left_hash, right_hash)
         };
+        let bucket = retained.entry((equal, first, second)).or_default();
         let mut duplicate = false;
-        for (other_equal, other_first, other_second, _, other) in &retained {
-            if equal != *other_equal || first != *other_first || second != *other_second {
-                continue;
-            }
+        for (_, other) in bucket.iter() {
+            resources.record_operations(1)?;
             let (other_left, other_right) = match other {
                 TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
                     (left, right)
@@ -331,13 +364,20 @@ pub(crate) fn dedup_unordered_constraints<'a>(
             }
         }
         if !duplicate {
-            retained.push((equal, first, second, index, residual));
+            bucket.push((index, residual));
         }
     }
-    Ok(retained
-        .into_iter()
-        .map(|(_, _, _, index, residual)| (index, residual))
-        .collect())
+    Ok(retained.into_values().flatten().collect())
+}
+
+/// Lexicographic comparison with the common prefix charged before reading it.
+pub(crate) fn literal_name_cmp_metered(
+    left: &str,
+    right: &str,
+    resources: &mut RelationResources,
+) -> RewriteResult<core::cmp::Ordering> {
+    resources.record_operations(left.len().min(right.len()))?;
+    Ok(left.cmp(right))
 }
 
 /// Metered canonical encoding.
@@ -366,17 +406,14 @@ pub(crate) fn encode_term_metered(
         resources.record_operations(1)?;
         match node {
             Term::Var(variable) => {
-                resources.record_operations(
-                    variable.as_str().len().saturating_mul(2).saturating_add(1),
-                )?;
-                let name = variable.to_string();
-                let index = if let Some(index) = indices.get(&name) {
+                let name = variable.as_str();
+                let index = if let Some(index) = indices.get(name) {
                     *index
                 } else {
-                    resources.record_operations(1)?;
+                    resources.record_operations(name.len())?;
                     let index = variables.len();
-                    variables.push(name.clone());
-                    indices.insert(name, index);
+                    variables.push(name.to_owned());
+                    indices.insert(name.to_owned(), index);
                     index
                 };
                 out.push(0x00);
@@ -386,7 +423,7 @@ pub(crate) fn encode_term_metered(
                 resources
                     .record_operations(symbol.as_str().len().saturating_mul(2).saturating_add(1))?;
                 out.push(0x01);
-                let name = symbol.to_string();
+                let name = symbol.as_str();
                 push_u32(out, args.len() as u32);
                 push_u32(out, name.len() as u32);
                 out.extend_from_slice(name.as_bytes());
@@ -416,20 +453,22 @@ pub(crate) fn encode_term_with_base(
     variables: &mut Vec<String>,
     indices: &mut BTreeMap<String, usize>,
     out: &mut Vec<u8>,
-) {
+    resources: &mut RelationResources,
+) -> RewriteResult<()> {
     let mut stack = Vec::from([term]);
     while let Some(node) = stack.pop() {
         match node {
             Term::Var(variable) => {
-                let name = variable.to_string();
-                let index = if let Some(index) = base.get(&name) {
+                let name = variable.as_str();
+                let index = if let Some(index) = base.get(name) {
                     *index
-                } else if let Some(index) = indices.get(&name) {
+                } else if let Some(index) = indices.get(name) {
                     *index
                 } else {
+                    resources.record_operations(name.len())?;
                     let index = base.len().saturating_add(variables.len());
-                    variables.push(name.clone());
-                    indices.insert(name, index);
+                    variables.push(name.to_owned());
+                    indices.insert(name.to_owned(), index);
                     index
                 };
                 out.push(0x00);
@@ -437,7 +476,7 @@ pub(crate) fn encode_term_with_base(
             }
             Term::Sym(symbol, args) => {
                 out.push(0x01);
-                let name = symbol.to_string();
+                let name = symbol.as_str();
                 push_u32(out, args.len() as u32);
                 push_u32(out, name.len() as u32);
                 out.extend_from_slice(name.as_bytes());
@@ -447,6 +486,7 @@ pub(crate) fn encode_term_with_base(
             }
         }
     }
+    Ok(())
 }
 
 fn push_u32(out: &mut Vec<u8>, value: u32) {

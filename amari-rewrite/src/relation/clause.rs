@@ -17,7 +17,10 @@ use core::fmt;
 
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::measure_borrowed;
-use crate::relation::digest::{encode_term, encode_term_metered};
+use crate::relation::digest::{
+    encode_term, encode_term_metered, literal_name_cmp_metered, literal_name_eq_metered,
+    measure_indexed_emission, measure_literal_emission,
+};
 use crate::relation::{LogicVar, LogicVarNamespace, RelationResources, Sha256Digest};
 use crate::trs::{Rule, Substitution, Term};
 
@@ -47,26 +50,36 @@ impl RuleId {
         rule: &Rule,
         resources: &mut RelationResources,
     ) -> RewriteResult<Self> {
+        let total = measure_indexed_emission(rule.lhs(), resources)?
+            .saturating_add(measure_indexed_emission(rule.rhs(), resources)?);
+        resources.record_operations(total)?;
+        let mut unbounded = RelationResources::unbounded();
         let mut variables = Vec::new();
-        let mut encoding = Vec::new();
+        let mut encoding = Vec::with_capacity(total);
         let mut indices = alloc::collections::BTreeMap::new();
         encode_term_metered(
             rule.lhs(),
             &mut variables,
             &mut indices,
             &mut encoding,
-            resources,
+            &mut unbounded,
         )?;
         encode_term_metered(
             rule.rhs(),
             &mut variables,
             &mut indices,
             &mut encoding,
-            resources,
+            &mut unbounded,
         )?;
+        debug_assert_eq!(encoding.len(), total);
         // The digest reads every payload byte and the frame: charge
         // them BEFORE the hash is computed.
-        resources.record_operations(encoding.len().saturating_add(1))?;
+        resources.record_operations(
+            "amari.relation.rule/v1"
+                .len()
+                .saturating_add(4)
+                .saturating_add(encoding.len()),
+        )?;
         Ok(Self(Sha256Digest::framed(
             "amari.relation.rule/v1",
             &encoding,
@@ -138,11 +151,11 @@ where
 /// aborts inside the sort with the typed error instead of a fabricated
 /// ordering (PR #335 round 3 P1). Returns the visited node count so
 /// callers can charge the clone they take from the same term.
-fn metered_variable_names(
-    term: &Term,
+fn metered_variable_names<'a>(
+    term: &'a Term,
     resources: &mut RelationResources,
-) -> RewriteResult<(usize, Vec<String>)> {
-    let mut names: Vec<String> = Vec::new();
+) -> RewriteResult<(usize, Vec<&'a str>)> {
+    let mut names: Vec<&str> = Vec::new();
     let mut nodes = 0usize;
     let mut stack = Vec::from([term]);
     while let Some(node) = stack.pop() {
@@ -150,8 +163,8 @@ fn metered_variable_names(
         nodes = nodes.saturating_add(1);
         match node {
             Term::Var(variable) => {
-                resources.record_operations(1)?;
-                names.push(variable.to_string());
+                resources.record_operations(variable.as_str().len())?;
+                names.push(variable.as_str());
             }
             Term::Sym(_, args) => stack.extend(args.iter()),
         }
@@ -162,17 +175,16 @@ fn metered_variable_names(
     // fallible, so no ordering is ever fabricated (a fabricated
     // ordering violates the total-order contract and std's sort panics
     // on it — PR #335 round 3 P1).
-    fallible_sort_by(&mut names, resources, |left, right, _| Ok(left.cmp(right)))?;
+    fallible_sort_by(&mut names, resources, |left, right, resources| {
+        literal_name_cmp_metered(left, right, resources)
+    })?;
 
     // Dedup compares adjacent entries: charge every comparison too.
     resources.record_operations(names.len())?;
-    let mut unique: Vec<String> = Vec::with_capacity(names.len());
+    let mut unique: Vec<&str> = Vec::with_capacity(names.len());
     for name in names {
         let duplicate = match unique.last() {
-            Some(previous) => {
-                resources.record_operations(1)?;
-                previous == &name
-            }
+            Some(previous) => literal_name_eq_metered(previous, name, resources)?,
             None => false,
         };
         if !duplicate {
@@ -265,7 +277,7 @@ impl BackwardClause {
             let mut found = false;
             for candidate in &lhs_vars {
                 resources.record_operations(1)?;
-                if candidate == variable {
+                if literal_name_eq_metered(candidate, variable, resources)? {
                     found = true;
                     break;
                 }
@@ -287,14 +299,14 @@ impl BackwardClause {
             let mut present = false;
             for variable in &rhs_vars {
                 resources.record_operations(1)?;
-                if variable == candidate {
+                if literal_name_eq_metered(variable, candidate, resources)? {
                     present = true;
                     break;
                 }
             }
             if !present {
-                resources.record_operations(1)?;
-                erased.push(candidate.clone());
+                resources.record_operations(candidate.len())?;
+                erased.push(candidate.to_string());
             }
         }
 
@@ -303,7 +315,10 @@ impl BackwardClause {
             None => RuleId::from_rule_metered(rule, resources)?,
         };
 
-        // Clone both sides: charge per node BEFORE the clone runs.
+        // Clone both sides: charge identifier bytes and nodes BEFORE cloning.
+        let clone_bytes = measure_literal_emission(rule.lhs(), resources)?
+            .saturating_add(measure_literal_emission(rule.rhs(), resources)?);
+        resources.record_operations(clone_bytes)?;
         resources.record_operations(lhs_nodes.saturating_add(rhs_nodes))?;
         Ok(Self {
             rule_id,
@@ -372,6 +387,17 @@ pub(crate) struct FreshenedClause {
 mod tests {
     use super::*;
     use crate::relation::RelationLimits;
+
+    #[test]
+    fn rule_id_payload_and_frame_hash_are_charged_separately() {
+        let rule = Rule::new(Term::constant("a"), Term::constant("b")).expect("checked rule");
+        let limits = RelationLimits::default();
+        let mut resources = RelationResources::new(&limits);
+        RuleId::from_rule_metered(&rule, &mut resources).expect("rule identity");
+        // Two visits, twenty payload bytes, then 4 + frame length + payload
+        // for the framed SHA read. Emission and hashing are separate charges.
+        assert_eq!(resources.operations(), 2 + 20 + (4 + 22 + 20));
+    }
 
     #[test]
     fn admitted_rule_identity_is_not_rehashed() {

@@ -90,6 +90,7 @@ use alloc::vec::Vec;
 
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::measure_borrowed;
+use crate::relation::digest::literal_name_eq_metered;
 use crate::relation::RelationResources;
 use crate::trs::{Substitution, Term, Variable};
 
@@ -157,7 +158,7 @@ fn unify_with_admitted(
         // substitution makes the resolved pair `pair(X{k+1},X{k+1})` twice, so
         // resolving first used to enqueue both children and attempt
         // `2^21 - 1` duplicate pairs for `X0 = X0`.
-        if same_variable(&pair.0, &pair.1) {
+        if same_variable(&pair.0, &pair.1, resources)? {
             continue;
         }
         // F25: an equation pair whose resolution is still stable — the
@@ -208,8 +209,17 @@ enum Decision<'a> {
     Children(&'a [Term], &'a [Term]),
 }
 
-fn same_variable(left: &Term, right: &Term) -> bool {
-    matches!((left, right), (Term::Var(left), Term::Var(right)) if left == right)
+fn same_variable(
+    left: &Term,
+    right: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    match (left, right) {
+        (Term::Var(left), Term::Var(right)) => {
+            literal_name_eq_metered(left.as_str(), right.as_str(), resources)
+        }
+        _ => Ok(false),
+    }
 }
 
 fn failure(reason: &str) -> RewriteError {
@@ -243,6 +253,11 @@ fn push_pair(
     // Admitted: `left`/`right` are the input roots or children of an admitted
     // term, so their shape is inside the relation ceilings and the clone is
     // bounded.
+    let clone_bytes = crate::relation::digest::measure_literal_emission(left, resources)?
+        .saturating_add(crate::relation::digest::measure_literal_emission(
+            right, resources,
+        )?);
+    resources.record_operations(clone_bytes)?;
     worklist.push((left.clone(), right.clone()));
     Ok(())
 }

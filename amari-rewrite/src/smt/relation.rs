@@ -380,6 +380,13 @@ fn relation_hash_with_index(
 
 const MAX_CANONICAL_ARRANGEMENTS: u64 = 720;
 
+struct DecoratedConstraint<'a> {
+    digest: Sha256Digest,
+    residual: &'a TermConstraint,
+    swap: bool,
+    tied: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct VariableOccurrence {
     constraint: Sha256Digest,
@@ -395,23 +402,27 @@ fn canonical_constraint_set_encoding(
     resources: &mut RelationResources,
 ) -> Result<Vec<u8>, RelationError> {
     let hole_indices = &index.indices;
-    let mut decorated: Vec<(Sha256Digest, &TermConstraint)> = Vec::new();
+    let mut decorated: Vec<DecoratedConstraint> = Vec::new();
     for residual in residuals {
         reserve_constraint_identifier_bytes(residual, resources)?;
-        let digest = constraint_digest_with_holes(residual, hole_indices, unordered, resources)?;
-        decorated.push((digest, *residual));
+        let (digest, swap, tied) =
+            constraint_digest_with_holes(residual, hole_indices, unordered, resources)?;
+        decorated.push(DecoratedConstraint {
+            digest,
+            residual,
+            swap,
+            tied,
+        });
     }
-    decorated.sort_by_key(|left| left.0);
+    decorated.sort_by_key(|entry| entry.digest);
     let constraint_runs = digest_runs(&decorated);
 
     let mut occurrences: BTreeMap<String, Vec<VariableOccurrence>> = BTreeMap::new();
     let mut occurrence_sites: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    for (constraint_index, (digest, residual)) in decorated.iter().enumerate() {
-        let (swap, tied) = if unordered {
-            canonical_orientation(residual, hole_indices, resources)?
-        } else {
-            (false, false)
-        };
+    for (constraint_index, entry) in decorated.iter().enumerate() {
+        let residual = entry.residual;
+        let digest = entry.digest;
+        let (swap, tied) = (entry.swap, entry.tied);
         let (left, right) = match residual {
             TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
                 if swap {
@@ -425,7 +436,7 @@ fn canonical_constraint_set_encoding(
         let right_label = if tied { 2 } else { 1 };
         record_variable_occurrences(
             left,
-            *digest,
+            digest,
             left_label,
             constraint_index,
             hole_indices,
@@ -434,7 +445,7 @@ fn canonical_constraint_set_encoding(
         );
         record_variable_occurrences(
             right,
-            *digest,
+            digest,
             right_label,
             constraint_index,
             hole_indices,
@@ -457,8 +468,8 @@ fn canonical_constraint_set_encoding(
         let mut encoding =
             Vec::with_capacity(4usize.saturating_add(32usize.saturating_mul(decorated.len())));
         encoding.extend_from_slice(&(decorated.len() as u32).to_le_bytes());
-        for (digest, _) in decorated {
-            encoding.extend_from_slice(digest.as_bytes());
+        for entry in decorated {
+            encoding.extend_from_slice(entry.digest.as_bytes());
         }
         return Ok(encoding);
     }
@@ -509,7 +520,7 @@ fn canonical_constraint_set_encoding(
         let mut order = Vec::with_capacity(residuals.len());
         for (group, run) in constraint_runs.iter().enumerate() {
             for &local in &constraint_permutations[group][odometer[group]] {
-                order.push(decorated[run.start + local].1);
+                order.push(decorated[run.start + local].residual);
             }
         }
         let encoding = encode_constraint_set_fixed(
@@ -519,6 +530,7 @@ fn canonical_constraint_set_encoding(
             unordered,
             resources,
         )?;
+        resources.record_operations(encoding.len())?;
         if best.as_ref().is_none_or(|current| encoding < *current) {
             best = Some(encoding);
         }
@@ -556,11 +568,11 @@ fn factorial(length: usize) -> u64 {
     (2..=length).fold(1u64, |value, factor| value.saturating_mul(factor as u64))
 }
 
-fn digest_runs(decorated: &[(Sha256Digest, &TermConstraint)]) -> Vec<core::ops::Range<usize>> {
+fn digest_runs(decorated: &[DecoratedConstraint]) -> Vec<core::ops::Range<usize>> {
     let mut runs = Vec::new();
     let mut start = 0usize;
     for index in 1..=decorated.len() {
-        if index == decorated.len() || decorated[index].0 != decorated[start].0 {
+        if index == decorated.len() || decorated[index].digest != decorated[start].digest {
             runs.push(start..index);
             start = index;
         }
@@ -667,11 +679,16 @@ fn encode_constraint_set_fixed(
     let mut encoding = Vec::with_capacity(total);
     encoding.extend_from_slice(&(residuals.len() as u32).to_le_bytes());
     for residual in residuals {
-        let (_, _, row) =
-            canonical_row_with_encoder(residual, unordered, resources, |left, right, out| {
+        let (_, _, row) = canonical_row_with_encoder(
+            residual,
+            unordered,
+            resources,
+            |left, right, out, _resources| {
                 encode_term_fixed(left, holes, variables, out);
                 encode_term_fixed(right, holes, variables, out);
-            })?;
+                Ok(())
+            },
+        )?;
         encoding.extend_from_slice(&row);
     }
     Ok(encoding)
@@ -684,11 +701,10 @@ fn fixed_constraint_emission_len(residuals: &[&TermConstraint]) -> usize {
                 (left, right)
             }
         };
-        total.saturating_add(3).saturating_add(
-            3usize
-                .saturating_mul(fixed_term_emission_len(left))
-                .saturating_add(fixed_term_emission_len(right)),
-        )
+        total
+            .saturating_add(1)
+            .saturating_add(fixed_term_emission_len(left))
+            .saturating_add(fixed_term_emission_len(right))
     })
 }
 
@@ -916,7 +932,12 @@ fn canonical_row_with_encoder(
     residual: &TermConstraint,
     unordered: bool,
     resources: &mut RelationResources,
-    mut encode_pair: impl FnMut(&Term, &Term, &mut Vec<u8>),
+    mut encode_pair: impl FnMut(
+        &Term,
+        &Term,
+        &mut Vec<u8>,
+        &mut RelationResources,
+    ) -> Result<(), RelationError>,
 ) -> Result<(bool, bool, Vec<u8>), RelationError> {
     let (left, right, tag) = match residual {
         TermConstraint::Equal(left, right) => (left, right, 0x10),
@@ -925,48 +946,23 @@ fn canonical_row_with_encoder(
     if tag == 0x10 || !unordered {
         let mut encoding = Vec::new();
         encoding.push(tag);
-        encode_pair(left, right, &mut encoding);
+        encode_pair(left, right, &mut encoding, resources)?;
         return Ok((false, false, encoding));
     }
     let row_len = constraint_emission_len(residual, resources)?;
     resources.record_operations(row_len.saturating_mul(3))?;
     let mut forward = Vec::with_capacity(row_len);
     forward.push(tag);
-    encode_pair(left, right, &mut forward);
+    encode_pair(left, right, &mut forward, resources)?;
     let mut reverse = Vec::with_capacity(row_len);
     reverse.push(tag);
-    encode_pair(right, left, &mut reverse);
-    let tied = forward == reverse;
-    let swap = reverse < forward;
+    encode_pair(right, left, &mut reverse, resources)?;
+    let ordering = reverse.cmp(&forward);
+    resources.record_operations(row_len)?;
+    let tied = ordering.is_eq();
+    let swap = ordering.is_lt();
     let encoding = if swap { reverse } else { forward };
     Ok((swap, tied, encoding))
-}
-
-fn canonical_orientation(
-    residual: &TermConstraint,
-    holes: &BTreeMap<String, usize>,
-    resources: &mut RelationResources,
-) -> Result<(bool, bool), RelationError> {
-    let (swap, tied, _) =
-        canonical_row_with_encoder(residual, true, resources, |left, right, out| {
-            let mut variables = Vec::new();
-            let mut indices = BTreeMap::new();
-            crate::relation::digest::encode_term_with_base(
-                left,
-                holes,
-                &mut variables,
-                &mut indices,
-                out,
-            );
-            crate::relation::digest::encode_term_with_base(
-                right,
-                holes,
-                &mut variables,
-                &mut indices,
-                out,
-            );
-        })?;
-    Ok((swap, tied))
 }
 
 /// Digest one residual with declared holes fixed and non-hole variables local.
@@ -975,9 +971,12 @@ fn constraint_digest_with_holes(
     holes: &BTreeMap<String, usize>,
     unordered: bool,
     resources: &mut RelationResources,
-) -> Result<Sha256Digest, RelationError> {
-    let (_, _, encoding) =
-        canonical_row_with_encoder(residual, unordered, resources, |left, right, out| {
+) -> Result<(Sha256Digest, bool, bool), RelationError> {
+    let (swap, tied, encoding) = canonical_row_with_encoder(
+        residual,
+        unordered,
+        resources,
+        |left, right, out, resources| {
             let mut variables = Vec::new();
             let mut indices = BTreeMap::new();
             crate::relation::digest::encode_term_with_base(
@@ -986,24 +985,29 @@ fn constraint_digest_with_holes(
                 &mut variables,
                 &mut indices,
                 out,
-            );
+                resources,
+            )?;
             crate::relation::digest::encode_term_with_base(
                 right,
                 holes,
                 &mut variables,
                 &mut indices,
                 out,
-            );
-        })?;
+                resources,
+            )?;
+            Ok(())
+        },
+    )?;
     resources.record_operations(
         "amari.relation.constraint/v1"
             .len()
             .saturating_add(4)
             .saturating_add(encoding.len()),
     )?;
-    Ok(Sha256Digest::framed(
-        "amari.relation.constraint/v1",
-        &encoding,
+    Ok((
+        Sha256Digest::framed("amari.relation.constraint/v1", &encoding),
+        swap,
+        tied,
     ))
 }
 
@@ -2730,6 +2734,16 @@ mod tests {
         fn drop(&mut self) {
             z3::set_global_param("sat.euf", "false");
         }
+    }
+
+    #[test]
+    fn fixed_candidate_size_is_final_payload_only() {
+        let rows = [
+            TermConstraint::NotEqual(Term::var("X"), Term::constant("a")),
+            TermConstraint::NotEqual(Term::var("X"), Term::constant("b")),
+        ];
+        let refs: Vec<&TermConstraint> = rows.iter().collect();
+        assert_eq!(fixed_constraint_emission_len(&refs), 36);
     }
 
     #[test]

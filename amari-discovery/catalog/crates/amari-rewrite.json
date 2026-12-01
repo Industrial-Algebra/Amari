@@ -52388,7 +52388,7 @@
       "trait_path": "fmt::Debug",
       "impl_type_path": "amari_rewrite::relation::Sha256Digest",
       "source_path": "amari-rewrite/src/relation/digest.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 20,
       "trait_endpoint": {
         "kind": "external",
         "path": "fmt::Debug"
@@ -52514,7 +52514,7 @@
       "trait_path": "fmt::Display",
       "impl_type_path": "amari_rewrite::relation::Sha256Digest",
       "source_path": "amari-rewrite/src/relation/digest.rs",
-      "source_ordinal": 15,
+      "source_ordinal": 19,
       "trait_endpoint": {
         "kind": "external",
         "path": "fmt::Display"

@@ -318,15 +318,7 @@ impl ConstraintSet {
             digested.push((digest, residual));
         }
         digested.sort_by_key(|(digest, _)| *digest);
-        let mut seen = BTreeSet::new();
-        let mut deduped = Vec::new();
-        for (_, residual) in &digested {
-            resources.record_operations(1)?;
-            if seen.insert(residual) {
-                deduped.push(residual.clone());
-            }
-        }
-        let residuals = deduped;
+        let residuals = digested.into_iter().map(|(_, residual)| residual).collect();
         Ok(ConstraintOutcome::Satisfiable {
             substitution,
             residuals,

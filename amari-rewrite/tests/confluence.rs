@@ -259,15 +259,16 @@ fn metering_shares_one_pool_across_enumeration_and_search() {
     let report = local_confluence(&system, &mut generous).expect("computed");
     assert_eq!(report.pairs.len(), 1);
     let total = generous.operations();
-    // 4 preprocessing + 6 overlap attempts + 36 unification + 2 expansions:
+    // 4 preprocessing + 6 overlap attempts + 36 unification + 2 expansions
+    // plus 132 identifier-byte charges for the owned equation clones:
     // unification charges its borrowed admission of both inputs, one operation
     // per enqueued equation, and its resolve/occurs walk against the SAME pool
     // (F16, PR #384 round 4; F24, PR #384 round 5 — admission precedes cloning
     // and every pending equation is paid for before it is pushed), so the pinned
     // total is the whole shared charge.
     assert_eq!(
-        total, 48,
-        "4 preprocessing + 6 overlap attempts + 36 unification + 2 expansions"
+        total, 180,
+        "4 preprocessing + 6 overlap attempts + 36 unification + 2 expansions + 132 identifier bytes"
     );
 
     let exact_limits = RelationLimits::new(4096, 64, 4096, total).expect("valid");

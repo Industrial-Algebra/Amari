@@ -21,6 +21,7 @@ use crate::inverse::bounded::{
 use crate::inverse::{
     BackwardDerivation, BidirectionalDerivation, GuidanceMode, InverseSearchConfig,
 };
+use crate::relation::digest::measure_literal_emission;
 use crate::relation::{RelationLimits, RelationResources, RuleId, Sha256Digest};
 use crate::trs::{match_pattern, match_pattern_into, Substitution, Term, TermSystem};
 
@@ -735,9 +736,14 @@ fn replay_step(
     resources.record_term(next_shape.nodes, next_shape.depth)?;
     // Admitted and charged: the allocation is now bounded by the budget.
     let source_subterm = apply_matcher_with_measure(&bindings, rule.rhs(), replacement, resources)?;
-    let next = current
-        .replace_at(position, source_subterm)
-        .map_err(|_| mismatch(alloc::format!("replay failed a {side} rebuild")))?;
+    let rebuild_bytes = measure_literal_emission(current, resources)?;
+    resources.record_operations(rebuild_bytes)?;
+    resources.record_operations(current_shape.nodes)?;
+    let mut next = current.clone();
+    let destination = next
+        .subterm_mut(position)
+        .ok_or_else(|| mismatch(alloc::format!("replay lost the {side} path")))?;
+    *destination = source_subterm;
     Ok((next, next_shape))
 }
 

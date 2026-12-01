@@ -2960,6 +2960,28 @@ fn hole_side_ties_are_orientation_independent() {
 }
 
 #[test]
+fn reflexive_long_name_is_admitted_before_clone() {
+    let name = "X".repeat(1_048_576);
+    let constraints = set(Vec::from([TermConstraint::Equal(var(&name), var(&name))]));
+    let limits = RelationLimits::new(1, 1, 1, 4).expect("four operations");
+    let (bytes, outcome) = measure_allocation_bytes(|| constraints.normalize(&limits));
+    assert!(
+        matches!(
+            outcome,
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+    assert!(
+        bytes < 1_000_000,
+        "reflexive normalization must not clone long identifiers first: {bytes}"
+    );
+}
+
+#[test]
 fn core_normalization_deduplicates_exact_constraints() {
     let set = set(vec![
         TermConstraint::NotEqual(var("X"), sym("a", &[])),
