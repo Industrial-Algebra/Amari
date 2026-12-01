@@ -2647,6 +2647,15 @@ fn literal_target_and_erased_values_cannot_be_swapped() {
             .replay(&first_system, &wrong_target, &RelationLimits::default()),
         Err(RewriteError::ResidualMismatch { .. })
     ));
+    let first_validator = validator(
+        &[("f", 2), ("g", 2)],
+        first_system.rules().to_vec(),
+        SmtConfig::default(),
+    );
+    assert!(matches!(
+        first_validator.check_round_trip(&step.residual, &wrong_target, &RelationLimits::default()),
+        Err(RelationError::Core(RewriteError::ResidualMismatch { .. }))
+    ));
 
     let rule = checked_rule(sym("f", &[var("X"), var("Y")]), sym("c", &[]));
     let second_system = system(vec![rule.clone()]);
@@ -2658,11 +2667,42 @@ fn literal_target_and_erased_values_cannot_be_swapped() {
         &RelationLimits::default(),
     )
     .expect("forward step");
+    let original_keys: Vec<LogicVar> = step
+        .residual
+        .erased_bindings
+        .iter()
+        .map(|(key, _)| *key)
+        .collect();
     let mut swapped = step.residual.clone();
-    swapped.erased_bindings.swap(0, 1);
+    let (first, rest) = swapped.erased_bindings.split_at_mut(1);
+    core::mem::swap(&mut first[0].1, &mut rest[0].1);
+    let swapped_keys: Vec<LogicVar> = swapped
+        .erased_bindings
+        .iter()
+        .map(|(key, _)| *key)
+        .collect();
+    assert_eq!(original_keys, swapped_keys);
     assert!(matches!(
         swapped.replay(&second_system, &step.target, &RelationLimits::default()),
         Err(RewriteError::ResidualMismatch { .. })
+    ));
+    let second_validator = validator(
+        &[("f", 2), ("c", 0)],
+        second_system.rules().to_vec(),
+        SmtConfig::default(),
+    );
+    assert_eq!(
+        step.residual
+            .replay(&second_system, &step.target, &RelationLimits::default())
+            .expect("unmodified literal replay"),
+        source
+    );
+    second_validator
+        .check_round_trip(&step.residual, &step.target, &RelationLimits::default())
+        .expect("unmodified SMT replay");
+    assert!(matches!(
+        second_validator.check_round_trip(&swapped, &step.target, &RelationLimits::default()),
+        Err(RelationError::Core(RewriteError::ResidualMismatch { .. }))
     ));
 }
 
@@ -2803,6 +2843,120 @@ fn core_normalization_borrows_sides_before_application() {
         bytes < 10_000,
         "normalization must not clone operands after exhaustion: {bytes}"
     );
+}
+
+#[test]
+fn erased_key_bytes_have_an_exact_replay_boundary() {
+    let name = "V".repeat(65_536);
+    let rule = checked_rule(sym("f", &[var(&name)]), sym("b", &[]));
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &sym("f", &[sym("a", &[])]),
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let fits = |operations| {
+        let limits = RelationLimits::new(4_096, 64, 16, operations).expect("limits");
+        step.residual.replay(&system, &step.target, &limits).is_ok()
+    };
+    let mut low = 1usize;
+    let mut high = 1_000_000usize;
+    assert!(fits(high), "the maximum boundary must admit replay");
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if fits(middle) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    let outcome = {
+        let limits = RelationLimits::new(4_096, 64, 16, low - 1).expect("one operation short");
+        step.residual.replay(&system, &step.target, &limits)
+    };
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(fits(low));
+}
+
+#[test]
+fn mirrored_disequalities_deduplicate_before_assertion_admission() {
+    let constraints = set(Vec::from([
+        TermConstraint::NotEqual(var("X"), var("Y")),
+        TermConstraint::NotEqual(var("Y"), var("X")),
+    ]));
+    let normalized = constraints
+        .normalize(&RelationLimits::default())
+        .expect("normalized mirrored rows");
+    let ConstraintOutcome::Satisfiable { residuals, .. } = normalized else {
+        panic!("expected residuals")
+    };
+    assert_eq!(residuals.len(), 1);
+    let validator = validator(
+        &[("a", 0)],
+        Vec::new(),
+        SmtConfig::default()
+            .with_assertions(1)
+            .expect("one assertion"),
+    );
+    let certificate = validator
+        .check_constraints(&constraints, &[], &RelationLimits::default())
+        .expect("mirrored rows share one assertion");
+    assert_eq!(certificate.resources().residuals, 1);
+    assert_eq!(certificate.resources().assertions, 1);
+    assert_eq!(
+        certificate.relation_hash(),
+        canonical_hash_for_test(&residuals, &[])
+    );
+}
+
+#[test]
+fn distinct_disequalities_keep_their_assertion_count() {
+    let constraints = set(Vec::from([
+        TermConstraint::NotEqual(var("X"), var("Y")),
+        TermConstraint::NotEqual(var("X"), var("Z")),
+    ]));
+    let validator = validator(
+        &[("a", 0)],
+        Vec::new(),
+        SmtConfig::default()
+            .with_assertions(1)
+            .expect("one assertion"),
+    );
+    assert_eq!(
+        validator
+            .check_constraints(&constraints, &[], &RelationLimits::default())
+            .expect_err("distinct rows exceed the ceiling"),
+        RelationError::Smt(SmtError::LimitExceeded {
+            resource: "smt assertions",
+            limit: 1,
+        })
+    );
+}
+
+#[test]
+fn hole_side_ties_are_orientation_independent() {
+    let forward = Vec::from([TermConstraint::NotEqual(var("?0.0"), var("?0.1"))]);
+    let reverse = Vec::from([TermConstraint::NotEqual(var("?0.1"), var("?0.0"))]);
+    let holes = [hole(0, 0), hole(0, 1)];
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let first = validator
+        .check_constraints(&set(forward), &holes, &RelationLimits::default())
+        .expect("forward hole disequality")
+        .relation_hash();
+    let second = validator
+        .check_constraints(&set(reverse), &holes, &RelationLimits::default())
+        .expect("reversed hole disequality")
+        .relation_hash();
+    assert_eq!(first, second);
 }
 
 #[test]

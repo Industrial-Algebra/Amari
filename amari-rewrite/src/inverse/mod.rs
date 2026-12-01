@@ -45,7 +45,7 @@ pub use replay::{
 // boundary and by unification's borrowed admission preflight (F24, PR #384
 // round 5), so it is always available crate-internally.
 pub(crate) use bounded::{
-    apply_checked, apply_matcher_checked, measure_borrowed, measure_matcher,
+    apply_checked, apply_matcher_with_measure, measure_borrowed, measure_matcher_detailed,
     shape_after_replacement, TermShape,
 };
 #[cfg(feature = "holographic-guidance")]

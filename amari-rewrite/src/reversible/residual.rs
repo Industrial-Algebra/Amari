@@ -7,7 +7,12 @@ use alloc::vec::Vec;
 
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::{
-    apply_matcher_checked, measure_borrowed, measure_matcher, shape_after_replacement, TermShape,
+    apply_matcher_with_measure, measure_borrowed, measure_matcher_detailed,
+    shape_after_replacement, TermShape,
+};
+use crate::relation::digest::{
+    emit_literal_term, literal_strings_eq_metered, literal_term_metered, measure_literal_emission,
+    structural_eq_metered,
 };
 use crate::relation::{
     BackwardClause, LogicVar, RelationLimits, RelationResources, RuleId, Sha256Digest,
@@ -56,94 +61,6 @@ pub(crate) struct ReplayShapes {
     pub(crate) erased_nodes: usize,
 }
 
-/// Versioned literal term hashing for replay endpoints and erased values.
-pub(crate) fn literal_term_metered(
-    term: &Term,
-    resources: &mut RelationResources,
-) -> RewriteResult<Sha256Digest> {
-    let mut encoding = Vec::new();
-    encode_literal_term_metered(term, &mut encoding, resources)?;
-    resources.record_operations(encoding.len().saturating_add(1))?;
-    Ok(Sha256Digest::framed(
-        "amari.relation.term-literal/v1",
-        &encoding,
-    ))
-}
-
-/// Unbounded literal endpoint digest for forward-step construction.
-pub(crate) fn literal_term_digest(term: &Term) -> Sha256Digest {
-    let mut resources = RelationResources::unbounded();
-    match literal_term_metered(term, &mut resources) {
-        Ok(digest) => digest,
-        Err(_) => unreachable!("unbounded literal digest cannot exhaust its budget"),
-    }
-}
-
-/// Literal structural encoding for residual rule identity. Unlike the
-/// alpha-canonical term digest, variable names are preserved verbatim.
-fn encode_literal_term_metered(
-    term: &Term,
-    out: &mut Vec<u8>,
-    resources: &mut RelationResources,
-) -> RewriteResult<()> {
-    let mut stack = Vec::from([term]);
-    while let Some(node) = stack.pop() {
-        match node {
-            Term::Var(variable) => {
-                resources.record_operations(variable.as_str().len().saturating_add(5))?;
-                out.push(0x00);
-                out.extend_from_slice(&(variable.as_str().len() as u32).to_le_bytes());
-                out.extend_from_slice(variable.as_str().as_bytes());
-            }
-            Term::Sym(symbol, args) => {
-                resources.record_operations(symbol.as_str().len().saturating_add(9))?;
-                out.push(0x01);
-                out.extend_from_slice(&(args.len() as u32).to_le_bytes());
-                out.extend_from_slice(&(symbol.as_str().len() as u32).to_le_bytes());
-                out.extend_from_slice(symbol.as_str().as_bytes());
-                let pending = stack.len().saturating_add(args.len());
-                if pending > resources.remaining_operations() {
-                    return Err(RewriteError::RelationLimitExceeded {
-                        resource: "operations",
-                        limit: resources.max_operations(),
-                    });
-                }
-                stack.extend(args.iter().rev());
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Iterative, metered structural equality for exact fired-rule matching.
-pub(crate) fn structural_eq_metered(
-    left: &Term,
-    right: &Term,
-    resources: &mut RelationResources,
-) -> RewriteResult<bool> {
-    let mut stack = Vec::from([(left, right)]);
-    while let Some((left, right)) = stack.pop() {
-        resources.record_operations(1)?;
-        match (left, right) {
-            (Term::Var(left), Term::Var(right)) if left == right => {}
-            (Term::Sym(left, left_args), Term::Sym(right, right_args))
-                if left == right && left_args.len() == right_args.len() =>
-            {
-                let pending = stack.len().saturating_add(left_args.len());
-                if pending > resources.remaining_operations() {
-                    return Err(RewriteError::RelationLimitExceeded {
-                        resource: "operations",
-                        limit: resources.max_operations(),
-                    });
-                }
-                stack.extend(left_args.iter().zip(right_args.iter()));
-            }
-            _ => return Ok(false),
-        }
-    }
-    Ok(true)
-}
-
 /// Charge borrowed identifier bytes before a term is cloned into a matcher.
 fn reserve_identifier_bytes(term: &Term, resources: &mut RelationResources) -> RewriteResult<()> {
     let mut stack = Vec::from([term]);
@@ -161,30 +78,17 @@ fn reserve_identifier_bytes(term: &Term, resources: &mut RelationResources) -> R
     Ok(())
 }
 
-/// Charge each materialized matcher occurrence, including repeated uses of
-/// the same binding, before replacement construction.
-fn reserve_matcher_identifier_bytes(
-    pattern: &Term,
-    matcher: &Substitution,
+fn reserve_binding_key_bytes(
+    recovered: &Substitution,
+    erased: &[String],
     resources: &mut RelationResources,
 ) -> RewriteResult<()> {
-    let mut stack = Vec::from([pattern]);
-    while let Some(node) = stack.pop() {
-        match node {
-            Term::Var(variable) => {
-                if let Some(bound) = matcher.get_var(variable) {
-                    reserve_identifier_bytes(bound, resources)?;
-                } else {
-                    resources.record_operations(variable.as_str().len())?;
-                }
-            }
-            Term::Sym(symbol, args) => {
-                resources.record_operations(symbol.as_str().len())?;
-                stack.extend(args.iter());
-            }
-        }
-    }
-    Ok(())
+    let key_bytes = recovered
+        .iter()
+        .map(|(variable, _)| variable.as_str().len())
+        .chain(erased.iter().map(|name| name.len()))
+        .fold(0usize, usize::saturating_add);
+    resources.record_operations(key_bytes)
 }
 
 impl RewriteResidual {
@@ -202,39 +106,60 @@ impl RewriteResidual {
         &self,
         resources: &mut RelationResources,
     ) -> RewriteResult<Sha256Digest> {
-        let mut encoding = Vec::new();
-        resources.record_operations(32)?;
+        let total = self.emission_len(resources)?;
+        resources.record_operations(total)?;
+        let mut encoding = Vec::with_capacity(total);
         encoding.extend_from_slice(self.rule_id.digest().as_bytes());
-        encode_literal_term_metered(&self.rule_lhs, &mut encoding, resources)?;
-        encode_literal_term_metered(&self.rule_rhs, &mut encoding, resources)?;
+        emit_literal_term(&self.rule_lhs, &mut encoding);
+        emit_literal_term(&self.rule_rhs, &mut encoding);
         let indices = self.position.as_slice();
-        resources.record_operations(indices.len().saturating_add(2))?;
         encoding.extend_from_slice(&(indices.len() as u32).to_le_bytes());
         for index in indices {
             encoding.extend_from_slice(&(*index as u32).to_le_bytes());
         }
-        resources.record_operations(self.erased_schema.len().saturating_add(4))?;
         encoding.extend_from_slice(&(self.erased_schema.len() as u32).to_le_bytes());
         for name in &self.erased_schema {
-            resources.record_operations(name.len().saturating_add(4))?;
             encoding.extend_from_slice(&(name.len() as u32).to_le_bytes());
             encoding.extend_from_slice(name.as_bytes());
         }
-        resources.record_operations(4)?;
         encoding.extend_from_slice(&(self.erased_bindings.len() as u32).to_le_bytes());
         for (key, term) in &self.erased_bindings {
-            resources.record_operations(1)?;
             encoding.extend_from_slice(&key.scope().to_le_bytes());
             encoding.extend_from_slice(&key.index().to_le_bytes());
-            encode_literal_term_metered(term, &mut encoding, resources)?;
+            emit_literal_term(term, &mut encoding);
         }
         encoding.extend_from_slice(self.source_hash.as_bytes());
         encoding.extend_from_slice(self.target_hash.as_bytes());
-        resources.record_operations(encoding.len().saturating_add(1))?;
+        debug_assert_eq!(encoding.len(), total);
+        resources.record_operations(
+            "amari.relation.residual/v1"
+                .len()
+                .saturating_add(4)
+                .saturating_add(encoding.len()),
+        )?;
         Ok(Sha256Digest::framed(
             "amari.relation.residual/v1",
             &encoding,
         ))
+    }
+
+    fn emission_len(&self, resources: &mut RelationResources) -> RewriteResult<usize> {
+        let mut total = 32usize
+            .saturating_add(measure_literal_emission(&self.rule_lhs, resources)?)
+            .saturating_add(measure_literal_emission(&self.rule_rhs, resources)?)
+            .saturating_add(4)
+            .saturating_add(4usize.saturating_mul(self.position.as_slice().len()))
+            .saturating_add(4);
+        for name in &self.erased_schema {
+            total = total.saturating_add(4).saturating_add(name.len());
+        }
+        total = total.saturating_add(4);
+        for (_, term) in &self.erased_bindings {
+            total = total
+                .saturating_add(8)
+                .saturating_add(measure_literal_emission(term, resources)?);
+        }
+        Ok(total.saturating_add(64))
     }
 
     /// Validating replay: reconstruct the source term from `target`.
@@ -322,7 +247,11 @@ impl RewriteResidual {
                         continue;
                     }
                 };
-            if clause.erased_variables() != self.erased_schema {
+            if !literal_strings_eq_metered(
+                clause.erased_variables(),
+                &self.erased_schema,
+                &mut resources,
+            )? {
                 last_error = Some(mismatch("erased schema does not match the fired rule"));
                 continue;
             }
@@ -394,6 +323,7 @@ impl RewriteResidual {
         for ((_, bound), _) in self.erased_bindings.iter().zip(erased.iter()) {
             reserve_identifier_bytes(bound, resources)?;
         }
+        reserve_binding_key_bytes(&recovered, erased, resources)?;
         // Reconstruct privately: recovered RHS bindings ∪ erased.
         let mut full = Substitution::new();
         for (variable, term) in recovered.iter() {
@@ -402,18 +332,17 @@ impl RewriteResidual {
         for ((_, bound), name) in self.erased_bindings.iter().zip(erased.iter()) {
             full.insert(Variable::new(name.clone()), bound.clone());
         }
-        let replacement_shape = measure_matcher(&full, rule.lhs(), resources)?;
+        let replacement = measure_matcher_detailed(&full, rule.lhs(), resources)?;
         let source_shape = shape_after_replacement(
             target,
             self.position.as_slice(),
             target_shape,
             subterm_shape,
-            replacement_shape,
+            replacement.shape,
             resources,
         )?;
         resources.record_term(source_shape.nodes, source_shape.depth)?;
-        reserve_matcher_identifier_bytes(rule.lhs(), &full, resources)?;
-        let source_subterm = apply_matcher_checked(&full, rule.lhs(), resources)?;
+        let source_subterm = apply_matcher_with_measure(&full, rule.lhs(), replacement, resources)?;
         // Clone the target once, then move the rebuilt child into place.
         // This avoids replace_at's quadratic ancestor/sibling copying.
         reserve_identifier_bytes(target, resources)?;
@@ -430,5 +359,40 @@ impl RewriteResidual {
             return Err(mismatch("reconstructed source hash mismatch"));
         }
         Ok(reconstructed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn recovered_key_bytes_are_charged_before_substitution_copy() {
+        let mut recovered = Substitution::new();
+        recovered.insert("V".repeat(65_536), Term::constant("a"));
+        let limits = RelationLimits::new(4_096, 64, 16, 1).expect("one operation");
+        let mut resources = RelationResources::new(&limits);
+        assert!(matches!(
+            reserve_binding_key_bytes(&recovered, &[], &mut resources),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn erased_key_bytes_are_charged_before_substitution_copy() {
+        let erased = vec!["V".repeat(65_536)];
+        let limits = RelationLimits::new(4_096, 64, 16, 1).expect("one operation");
+        let mut resources = RelationResources::new(&limits);
+        assert!(matches!(
+            reserve_binding_key_bytes(&Substitution::new(), &erased, &mut resources),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
     }
 }

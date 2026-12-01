@@ -132,6 +132,214 @@ pub(crate) fn encode_term(term: &Term, variables: &mut Vec<String>, out: &mut Ve
     let _encoded = encode_term_metered(term, variables, &mut indices, out, &mut resources);
 }
 
+/// Length-first literal identifier comparison. Different lengths are cheap
+/// inequality; equal lengths are compared only after charging every byte.
+pub(crate) fn literal_name_eq_metered(
+    left: &str,
+    right: &str,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    resources.record_operations(left.len())?;
+    Ok(left == right)
+}
+
+/// Iterative, metered structural equality with pending-pair preflight.
+pub(crate) fn structural_eq_metered(
+    left: &Term,
+    right: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let mut stack = Vec::from([(left, right)]);
+    while let Some((left, right)) = stack.pop() {
+        resources.record_operations(1)?;
+        match (left, right) {
+            (Term::Var(left), Term::Var(right)) => {
+                if !literal_name_eq_metered(left.as_str(), right.as_str(), resources)? {
+                    return Ok(false);
+                }
+            }
+            (Term::Sym(left, left_args), Term::Sym(right, right_args)) => {
+                if left_args.len() != right_args.len() {
+                    return Ok(false);
+                }
+                if !literal_name_eq_metered(left.as_str(), right.as_str(), resources)? {
+                    return Ok(false);
+                }
+                let pending = stack.len().saturating_add(left_args.len());
+                if pending > resources.remaining_operations() {
+                    return Err(RewriteError::RelationLimitExceeded {
+                        resource: "operations",
+                        limit: resources.max_operations(),
+                    });
+                }
+                stack.extend(left_args.iter().zip(right_args.iter()));
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Literal comparison for a sequence of names, with count checked first.
+pub(crate) fn literal_strings_eq_metered(
+    left: &[String],
+    right: &[String],
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right.iter()) {
+        if !literal_name_eq_metered(left, right, resources)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Versioned literal term hashing for replay endpoints and erased values.
+pub(crate) fn literal_term_metered(
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<Sha256Digest> {
+    let total = measure_literal_emission(term, resources)?;
+    resources.record_operations(total)?;
+    let mut encoding = Vec::with_capacity(total);
+    emit_literal_term(term, &mut encoding);
+    debug_assert_eq!(encoding.len(), total);
+    resources.record_operations(
+        "amari.relation.term-literal/v1"
+            .len()
+            .saturating_add(4)
+            .saturating_add(encoding.len()),
+    )?;
+    Ok(Sha256Digest::framed(
+        "amari.relation.term-literal/v1",
+        &encoding,
+    ))
+}
+
+/// Unbounded literal endpoint digest for forward-step construction.
+pub(crate) fn literal_term_digest(term: &Term) -> Sha256Digest {
+    let mut resources = RelationResources::unbounded();
+    match literal_term_metered(term, &mut resources) {
+        Ok(digest) => digest,
+        Err(_) => unreachable!("unbounded literal digest cannot exhaust its budget"),
+    }
+}
+
+/// Size one literal term while charging visits and pending work before the
+/// worklist grows. Variable spellings are preserved, never interned.
+pub(crate) fn measure_literal_emission(
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<usize> {
+    let mut bytes = 0usize;
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        resources.record_operations(1)?;
+        match node {
+            Term::Var(variable) => {
+                bytes = bytes
+                    .saturating_add(5)
+                    .saturating_add(variable.as_str().len());
+            }
+            Term::Sym(symbol, args) => {
+                bytes = bytes
+                    .saturating_add(9)
+                    .saturating_add(symbol.as_str().len());
+                let pending = stack.len().saturating_add(args.len());
+                if pending > resources.remaining_operations() {
+                    return Err(RewriteError::RelationLimitExceeded {
+                        resource: "operations",
+                        limit: resources.max_operations(),
+                    });
+                }
+                stack.extend(args.iter().rev());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// Emit an already sized literal term using borrowed identifier slices.
+pub(crate) fn emit_literal_term(term: &Term, out: &mut Vec<u8>) {
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        match node {
+            Term::Var(variable) => {
+                out.push(0x00);
+                out.extend_from_slice(&(variable.as_str().len() as u32).to_le_bytes());
+                out.extend_from_slice(variable.as_str().as_bytes());
+            }
+            Term::Sym(symbol, args) => {
+                out.push(0x01);
+                out.extend_from_slice(&(args.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(symbol.as_str().len() as u32).to_le_bytes());
+                out.extend_from_slice(symbol.as_str().as_bytes());
+                stack.extend(args.iter().rev());
+            }
+        }
+    }
+}
+
+/// Exact set deduplication for normalized constraints. Disequalities are
+/// unordered; equalities retain side order. Hash buckets are only candidates:
+/// every match is confirmed by literal structural comparison.
+pub(crate) fn dedup_unordered_constraints<'a>(
+    residuals: &'a [crate::relation::TermConstraint],
+    unordered: bool,
+    resources: &mut RelationResources,
+) -> RewriteResult<Vec<(usize, &'a crate::relation::TermConstraint)>> {
+    use crate::relation::TermConstraint;
+
+    let mut retained: Vec<(bool, Sha256Digest, Sha256Digest, usize, &TermConstraint)> = Vec::new();
+    for (index, residual) in residuals.iter().enumerate() {
+        let (left, right, equal) = match residual {
+            TermConstraint::Equal(left, right) => (left, right, true),
+            TermConstraint::NotEqual(left, right) => (left, right, false),
+        };
+        let left_hash = literal_term_metered(left, resources)?;
+        let right_hash = literal_term_metered(right, resources)?;
+        let (first, second) = if unordered && right_hash < left_hash {
+            (right_hash, left_hash)
+        } else {
+            (left_hash, right_hash)
+        };
+        let mut duplicate = false;
+        for (other_equal, other_first, other_second, _, other) in &retained {
+            if equal != *other_equal || first != *other_first || second != *other_second {
+                continue;
+            }
+            let (other_left, other_right) = match other {
+                TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
+                    (left, right)
+                }
+            };
+            let direct = structural_eq_metered(other_left, left, resources)?
+                && structural_eq_metered(other_right, right, resources)?;
+            let swapped = unordered
+                && !equal
+                && structural_eq_metered(other_left, right, resources)?
+                && structural_eq_metered(other_right, left, resources)?;
+            if direct || swapped {
+                duplicate = true;
+                break;
+            }
+        }
+        if !duplicate {
+            retained.push((equal, first, second, index, residual));
+        }
+    }
+    Ok(retained
+        .into_iter()
+        .map(|(_, _, _, index, residual)| (index, residual))
+        .collect())
+}
+
 /// Metered canonical encoding.
 ///
 /// Charges one unit per visited node, one per copied variable name,
@@ -254,5 +462,44 @@ impl fmt::Display for Sha256Digest {
 impl fmt::Debug for Sha256Digest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Sha256Digest({self})")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::relation::RelationLimits;
+    use alloc::format;
+
+    #[test]
+    fn literal_comparison_checks_lengths_before_bytes() {
+        let limits = RelationLimits::new(16, 4, 4, 1).expect("one operation");
+        let mut resources = RelationResources::new(&limits);
+        let different = structural_eq_metered(
+            &Term::constant("short"),
+            &Term::constant("much-longer"),
+            &mut resources,
+        )
+        .expect("different lengths are cheap inequality");
+        assert!(!different);
+    }
+
+    #[test]
+    fn literal_comparison_charges_common_prefix_bytes() {
+        let limits = RelationLimits::new(16, 4, 4, 1).expect("one operation");
+        let mut resources = RelationResources::new(&limits);
+        let left = format!("{}a", "x".repeat(1_048_575));
+        let right = format!("{}b", "x".repeat(1_048_575));
+        assert!(matches!(
+            structural_eq_metered(
+                &Term::constant(left),
+                &Term::constant(right),
+                &mut resources,
+            ),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
     }
 }

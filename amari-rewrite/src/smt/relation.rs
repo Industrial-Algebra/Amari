@@ -75,13 +75,12 @@ use z3::{FuncDecl, SatResult, Solver, Sort, Tactic};
 
 use crate::error::RewriteError;
 use crate::inverse::{apply_checked, TermShape};
+use crate::relation::digest::{literal_strings_eq_metered, structural_eq_metered};
 use crate::relation::{
     BackwardClause, ConstraintOutcome, ConstraintSet, LogicVar, RelationLimits, RelationResources,
     RuleId, Sha256Digest, TermConstraint,
 };
-use crate::reversible::{
-    literal_term_metered, structural_eq_metered, ReplayShapes, RewriteResidual,
-};
+use crate::reversible::{literal_term_metered, ReplayShapes, RewriteResidual};
 use crate::trs::{Substitution, Term, TermSystem, Variable};
 
 use super::certificate::{system_hash, RefutationSummary, SolverIdentity, UnknownReason};
@@ -296,12 +295,13 @@ pub fn relation_hash(
     let mut resources = RelationResources::unbounded();
     let index = admit_existentials(existentials, &mut resources)?;
     let normalized_nodes = residuals.iter().map(constraint_node_count).sum();
-    let residuals = canonical_residual_refs(residuals);
+    let residuals = canonical_residual_refs(residuals, false, &mut resources)?;
     relation_hash_with_index(
         &residuals,
         existentials,
         &index,
         normalized_nodes,
+        false,
         &mut resources,
     )
 }
@@ -342,6 +342,7 @@ fn relation_hash_with_index(
     existentials: &[LogicVar],
     index: &ExistentialIndex,
     normalized_nodes: usize,
+    unordered: bool,
     resources: &mut RelationResources,
 ) -> Result<Sha256Digest, RelationError> {
     // Local digesting and incidence construction each traverse the admitted
@@ -352,8 +353,15 @@ fn relation_hash_with_index(
             .saturating_add(residuals.len().saturating_mul(2))
             .saturating_add(existentials.len()),
     )?;
-    let encoding =
-        canonical_constraint_set_encoding(residuals, index, normalized_nodes, resources)?;
+    resources
+        .record_operations(4usize.saturating_add(8usize.saturating_mul(existentials.len())))?;
+    let encoding = canonical_constraint_set_encoding(
+        residuals,
+        index,
+        normalized_nodes,
+        unordered,
+        resources,
+    )?;
     let mut payload = encoding;
     let count = u32::try_from(existentials.len()).unwrap_or(u32::MAX);
     payload.extend_from_slice(&count.to_le_bytes());
@@ -361,7 +369,12 @@ fn relation_hash_with_index(
         payload.extend_from_slice(&existential.scope().to_le_bytes());
         payload.extend_from_slice(&existential.index().to_le_bytes());
     }
-    resources.record_operations(payload.len().saturating_add(1))?;
+    resources.record_operations(
+        RELATION_FRAME
+            .len()
+            .saturating_add(4)
+            .saturating_add(payload.len()),
+    )?;
     Ok(Sha256Digest::framed(RELATION_FRAME, &payload))
 }
 
@@ -378,13 +391,14 @@ fn canonical_constraint_set_encoding(
     residuals: &[&TermConstraint],
     index: &ExistentialIndex,
     normalized_nodes: usize,
+    unordered: bool,
     resources: &mut RelationResources,
 ) -> Result<Vec<u8>, RelationError> {
     let hole_indices = &index.indices;
     let mut decorated: Vec<(Sha256Digest, &TermConstraint)> = Vec::new();
     for residual in residuals {
         reserve_constraint_identifier_bytes(residual, resources)?;
-        let digest = constraint_digest_with_holes(residual, hole_indices, resources)?;
+        let digest = constraint_digest_with_holes(residual, hole_indices, unordered, resources)?;
         decorated.push((digest, *residual));
     }
     decorated.sort_by_key(|left| left.0);
@@ -393,15 +407,26 @@ fn canonical_constraint_set_encoding(
     let mut occurrences: BTreeMap<String, Vec<VariableOccurrence>> = BTreeMap::new();
     let mut occurrence_sites: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
     for (constraint_index, (digest, residual)) in decorated.iter().enumerate() {
+        let (swap, tied) = if unordered {
+            canonical_orientation(residual, hole_indices, resources)?
+        } else {
+            (false, false)
+        };
         let (left, right) = match residual {
             TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => {
-                (left, right)
+                if swap {
+                    (right, left)
+                } else {
+                    (left, right)
+                }
             }
         };
+        let left_label = if tied { 2 } else { 0 };
+        let right_label = if tied { 2 } else { 1 };
         record_variable_occurrences(
             left,
             *digest,
-            0,
+            left_label,
             constraint_index,
             hole_indices,
             &mut occurrences,
@@ -410,7 +435,7 @@ fn canonical_constraint_set_encoding(
         record_variable_occurrences(
             right,
             *digest,
-            1,
+            right_label,
             constraint_index,
             hole_indices,
             &mut occurrences,
@@ -427,7 +452,10 @@ fn canonical_constraint_set_encoding(
     // With no variable shared between constraints, the sorted local digests
     // are already a complete alpha-canonical multiset encoding.
     if no_shared_variables {
-        let mut encoding = Vec::new();
+        resources
+            .record_operations(4usize.saturating_add(32usize.saturating_mul(decorated.len())))?;
+        let mut encoding =
+            Vec::with_capacity(4usize.saturating_add(32usize.saturating_mul(decorated.len())));
         encoding.extend_from_slice(&(decorated.len() as u32).to_le_bytes());
         for (digest, _) in decorated {
             encoding.extend_from_slice(digest.as_bytes());
@@ -484,8 +512,13 @@ fn canonical_constraint_set_encoding(
                 order.push(decorated[run.start + local].1);
             }
         }
-        let encoding =
-            encode_constraint_set_fixed(&order, hole_indices, &variable_indices, resources)?;
+        let encoding = encode_constraint_set_fixed(
+            &order,
+            hole_indices,
+            &variable_indices,
+            unordered,
+            resources,
+        )?;
         if best.as_ref().is_none_or(|current| encoding < *current) {
             best = Some(encoding);
         }
@@ -625,6 +658,7 @@ fn encode_constraint_set_fixed(
     residuals: &[&TermConstraint],
     holes: &BTreeMap<String, usize>,
     variables: &BTreeMap<&str, usize>,
+    unordered: bool,
     resources: &mut RelationResources,
 ) -> Result<Vec<u8>, RelationError> {
     resources.record_operations(residuals.len().saturating_add(1))?;
@@ -633,18 +667,12 @@ fn encode_constraint_set_fixed(
     let mut encoding = Vec::with_capacity(total);
     encoding.extend_from_slice(&(residuals.len() as u32).to_le_bytes());
     for residual in residuals {
-        match residual {
-            TermConstraint::Equal(left, right) => {
-                encoding.push(0x10);
-                encode_term_fixed(left, holes, variables, &mut encoding);
-                encode_term_fixed(right, holes, variables, &mut encoding);
-            }
-            TermConstraint::NotEqual(left, right) => {
-                encoding.push(0x11);
-                encode_term_fixed(left, holes, variables, &mut encoding);
-                encode_term_fixed(right, holes, variables, &mut encoding);
-            }
-        }
+        let (_, _, row) =
+            canonical_row_with_encoder(residual, unordered, resources, |left, right, out| {
+                encode_term_fixed(left, holes, variables, out);
+                encode_term_fixed(right, holes, variables, out);
+            })?;
+        encoding.extend_from_slice(&row);
     }
     Ok(encoding)
 }
@@ -656,10 +684,11 @@ fn fixed_constraint_emission_len(residuals: &[&TermConstraint]) -> usize {
                 (left, right)
             }
         };
-        total
-            .saturating_add(1)
-            .saturating_add(fixed_term_emission_len(left))
-            .saturating_add(fixed_term_emission_len(right))
+        total.saturating_add(3).saturating_add(
+            3usize
+                .saturating_mul(fixed_term_emission_len(left))
+                .saturating_add(fixed_term_emission_len(right)),
+        )
     })
 }
 
@@ -717,12 +746,24 @@ fn push_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
-fn canonical_residual_refs(residuals: &[TermConstraint]) -> Vec<&TermConstraint> {
-    let mut seen = BTreeSet::new();
-    residuals
-        .iter()
-        .filter(|residual| seen.insert(*residual))
-        .collect()
+fn canonical_residual_refs<'a>(
+    residuals: &'a [TermConstraint],
+    unordered: bool,
+    resources: &mut RelationResources,
+) -> Result<Vec<&'a TermConstraint>, RelationError> {
+    if !unordered {
+        let mut seen = BTreeSet::new();
+        return Ok(residuals
+            .iter()
+            .filter(|residual| seen.insert(*residual))
+            .collect());
+    }
+    Ok(
+        crate::relation::digest::dedup_unordered_constraints(residuals, unordered, resources)?
+            .into_iter()
+            .map(|(_, residual)| residual)
+            .collect(),
+    )
 }
 
 /// Restore declared holes after core variable-alias elimination. Core may
@@ -732,6 +773,7 @@ fn preserve_declared_holes(
     residuals: Vec<TermConstraint>,
     substitution: &Substitution,
     existentials: &[LogicVar],
+    index: &ExistentialIndex,
     resources: &mut RelationResources,
 ) -> Result<Vec<TermConstraint>, RelationError> {
     if residuals.is_empty() || substitution.is_empty() {
@@ -740,33 +782,41 @@ fn preserve_declared_holes(
     resources.record_operations(existentials.len())?;
     let mut aliases = BTreeMap::new();
     let mut alias_owners = BTreeMap::new();
-    for (ordinal, existential) in existentials.iter().enumerate() {
-        let hole = existential.to_string();
+    for (ordinal, _) in existentials.iter().enumerate() {
+        let hole = &index.variables[ordinal];
+        resources.record_operations(hole.len())?;
         let mut representative = Some(Variable::new(hole.clone()));
         let mut visited = BTreeSet::new();
         while let Some(name) = representative.as_ref() {
             resources.record_operations(1)?;
+            resources.record_operations(name.as_str().len())?;
             if !visited.insert(name.clone()) {
                 representative = None;
                 break;
             }
             let next = match substitution.get_var(name) {
-                Some(Term::Var(next)) => Some(next.clone()),
+                Some(Term::Var(next)) => {
+                    resources.record_operations(next.as_str().len())?;
+                    Some(next.clone())
+                }
                 Some(_) => None,
                 None => break,
             };
             representative = next;
         }
         if let Some(alias) = representative {
+            resources.record_operations(alias.as_str().len())?;
             let alias = alias.to_string();
+            resources.record_operations(alias.len())?;
             if alias_owners.insert(alias.clone(), ordinal).is_some() {
                 // Two declared holes share one normalized alias class. The
                 // later declaration is rejected deterministically, regardless
                 // of the original equality row order.
                 return Err(RelationError::UndeclaredExistential { ordinal });
             }
-            if alias != hole {
-                aliases.entry(alias).or_insert(hole);
+            if alias != *hole {
+                resources.record_operations(hole.len())?;
+                aliases.entry(alias).or_insert(hole.clone());
             }
         }
     }
@@ -819,52 +869,138 @@ fn reserve_constraint_identifier_bytes(
     Ok(())
 }
 
+fn constraint_emission_len(
+    residual: &TermConstraint,
+    resources: &mut RelationResources,
+) -> Result<usize, RelationError> {
+    let (left, right) = match residual {
+        TermConstraint::Equal(left, right) | TermConstraint::NotEqual(left, right) => (left, right),
+    };
+    Ok(1usize
+        .saturating_add(term_emission_len(left, resources)?)
+        .saturating_add(term_emission_len(right, resources)?))
+}
+
+fn term_emission_len(
+    term: &Term,
+    resources: &mut RelationResources,
+) -> Result<usize, RelationError> {
+    let mut bytes = 0usize;
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        resources.record_operations(1)?;
+        match node {
+            Term::Var(_) => bytes = bytes.saturating_add(5),
+            Term::Sym(symbol, args) => {
+                bytes = bytes
+                    .saturating_add(9)
+                    .saturating_add(symbol.as_str().len());
+                let pending = stack.len().saturating_add(args.len());
+                if pending > resources.remaining_operations() {
+                    return Err(RewriteError::RelationLimitExceeded {
+                        resource: "operations",
+                        limit: resources.max_operations(),
+                    }
+                    .into());
+                }
+                stack.extend(args.iter().rev());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// Encode a disequality in both orientations with one shared namespace.
+/// The smaller whole row wins; an exact tie has neutral side identity.
+fn canonical_row_with_encoder(
+    residual: &TermConstraint,
+    unordered: bool,
+    resources: &mut RelationResources,
+    mut encode_pair: impl FnMut(&Term, &Term, &mut Vec<u8>),
+) -> Result<(bool, bool, Vec<u8>), RelationError> {
+    let (left, right, tag) = match residual {
+        TermConstraint::Equal(left, right) => (left, right, 0x10),
+        TermConstraint::NotEqual(left, right) => (left, right, 0x11),
+    };
+    if tag == 0x10 || !unordered {
+        let mut encoding = Vec::new();
+        encoding.push(tag);
+        encode_pair(left, right, &mut encoding);
+        return Ok((false, false, encoding));
+    }
+    let row_len = constraint_emission_len(residual, resources)?;
+    resources.record_operations(row_len.saturating_mul(3))?;
+    let mut forward = Vec::with_capacity(row_len);
+    forward.push(tag);
+    encode_pair(left, right, &mut forward);
+    let mut reverse = Vec::with_capacity(row_len);
+    reverse.push(tag);
+    encode_pair(right, left, &mut reverse);
+    let tied = forward == reverse;
+    let swap = reverse < forward;
+    let encoding = if swap { reverse } else { forward };
+    Ok((swap, tied, encoding))
+}
+
+fn canonical_orientation(
+    residual: &TermConstraint,
+    holes: &BTreeMap<String, usize>,
+    resources: &mut RelationResources,
+) -> Result<(bool, bool), RelationError> {
+    let (swap, tied, _) =
+        canonical_row_with_encoder(residual, true, resources, |left, right, out| {
+            let mut variables = Vec::new();
+            let mut indices = BTreeMap::new();
+            crate::relation::digest::encode_term_with_base(
+                left,
+                holes,
+                &mut variables,
+                &mut indices,
+                out,
+            );
+            crate::relation::digest::encode_term_with_base(
+                right,
+                holes,
+                &mut variables,
+                &mut indices,
+                out,
+            );
+        })?;
+    Ok((swap, tied))
+}
+
 /// Digest one residual with declared holes fixed and non-hole variables local.
 fn constraint_digest_with_holes(
     residual: &TermConstraint,
     holes: &BTreeMap<String, usize>,
+    unordered: bool,
     resources: &mut RelationResources,
 ) -> Result<Sha256Digest, RelationError> {
-    let mut variables = Vec::new();
-    let mut indices = BTreeMap::new();
-    let mut encoding = Vec::new();
-    match residual {
-        TermConstraint::Equal(left, right) => {
-            encoding.push(0x10);
+    let (_, _, encoding) =
+        canonical_row_with_encoder(residual, unordered, resources, |left, right, out| {
+            let mut variables = Vec::new();
+            let mut indices = BTreeMap::new();
             crate::relation::digest::encode_term_with_base(
                 left,
                 holes,
                 &mut variables,
                 &mut indices,
-                &mut encoding,
+                out,
             );
             crate::relation::digest::encode_term_with_base(
                 right,
                 holes,
                 &mut variables,
                 &mut indices,
-                &mut encoding,
+                out,
             );
-        }
-        TermConstraint::NotEqual(left, right) => {
-            encoding.push(0x11);
-            crate::relation::digest::encode_term_with_base(
-                left,
-                holes,
-                &mut variables,
-                &mut indices,
-                &mut encoding,
-            );
-            crate::relation::digest::encode_term_with_base(
-                right,
-                holes,
-                &mut variables,
-                &mut indices,
-                &mut encoding,
-            );
-        }
-    }
-    resources.record_operations(encoding.len().saturating_add(1))?;
+        })?;
+    resources.record_operations(
+        "amari.relation.constraint/v1"
+            .len()
+            .saturating_add(4)
+            .saturating_add(encoding.len()),
+    )?;
     Ok(Sha256Digest::framed(
         "amari.relation.constraint/v1",
         &encoding,
@@ -1902,6 +2038,7 @@ impl Z3RelationValidator {
                     residuals,
                     &substitution,
                     existentials,
+                    &existential_index,
                     &mut admission,
                 )?;
                 Ok(ConstraintPreparation::Solver {
@@ -2067,7 +2204,11 @@ impl Z3RelationValidator {
                         continue;
                     }
                 };
-            if clause.erased_variables() != residual.erased_schema {
+            if !literal_strings_eq_metered(
+                clause.erased_variables(),
+                &residual.erased_schema,
+                &mut admission,
+            )? {
                 last_error = Some(mismatch("erased schema does not match the fired rule"));
                 continue;
             }
@@ -2242,7 +2383,7 @@ impl Z3RelationValidator {
                 .saturating_add(existentials.len()),
         )?;
 
-        let residuals = canonical_residual_refs(residuals);
+        let residuals = canonical_residual_refs(residuals, true, admission)?;
         let config = self.solver.config();
         let rules = self.solver.system().rules().len();
         let assertions = rules.saturating_add(residuals.len());
@@ -2266,6 +2407,7 @@ impl Z3RelationValidator {
             existentials,
             existential_index,
             normalized_nodes,
+            true,
             admission,
         )?;
         let bindings = ConstraintBindings {

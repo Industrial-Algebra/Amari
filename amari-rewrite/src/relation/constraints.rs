@@ -14,7 +14,9 @@ use alloc::vec::Vec;
 use crate::analysis::unify_with;
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::apply_checked;
-use crate::relation::digest::encode_term_metered;
+use crate::relation::digest::{
+    dedup_unordered_constraints, encode_term_metered, structural_eq_metered,
+};
 use crate::relation::{RelationLimits, RelationResources, Sha256Digest};
 use crate::trs::{Substitution, Term};
 
@@ -57,15 +59,19 @@ impl TermConstraint {
     ) -> RewriteResult<Self> {
         match self {
             Self::NotEqual(left, right) => {
+                let total = term_emission_len(&left, resources)?
+                    .saturating_add(term_emission_len(&right, resources)?);
+                resources.record_operations(total)?;
+                let mut unbounded = RelationResources::unbounded();
                 let mut variables = Vec::new();
                 let mut indices = BTreeMap::new();
-                let mut left_bytes = Vec::new();
+                let mut left_bytes = Vec::with_capacity(total);
                 encode_term_metered(
                     &left,
                     &mut variables,
                     &mut indices,
                     &mut left_bytes,
-                    resources,
+                    &mut unbounded,
                 )?;
                 let mut variables = Vec::new();
                 let mut indices = BTreeMap::new();
@@ -75,7 +81,7 @@ impl TermConstraint {
                     &mut variables,
                     &mut indices,
                     &mut right_bytes,
-                    resources,
+                    &mut unbounded,
                 )?;
                 resources.record_operations(left_bytes.len().saturating_add(right_bytes.len()))?;
                 if right_bytes < left_bytes {
@@ -93,34 +99,59 @@ impl TermConstraint {
         &self,
         resources: &mut RelationResources,
     ) -> RewriteResult<Sha256Digest> {
+        let total = match self {
+            Self::Equal(left, right) | Self::NotEqual(left, right) => 1usize
+                .saturating_add(term_emission_len(left, resources)?)
+                .saturating_add(term_emission_len(right, resources)?),
+        };
+        resources.record_operations(total)?;
+        let mut unbounded = RelationResources::unbounded();
         let mut variables = Vec::new();
         let mut indices = BTreeMap::new();
-        let mut encoding = Vec::new();
+        let mut encoding = Vec::with_capacity(total);
         match self {
             Self::Equal(left, right) => {
                 encoding.push(0x10);
-                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
+                encode_term_metered(
+                    left,
+                    &mut variables,
+                    &mut indices,
+                    &mut encoding,
+                    &mut unbounded,
+                )?;
                 encode_term_metered(
                     right,
                     &mut variables,
                     &mut indices,
                     &mut encoding,
-                    resources,
+                    &mut unbounded,
                 )?;
             }
             Self::NotEqual(left, right) => {
                 encoding.push(0x11);
-                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
+                encode_term_metered(
+                    left,
+                    &mut variables,
+                    &mut indices,
+                    &mut encoding,
+                    &mut unbounded,
+                )?;
                 encode_term_metered(
                     right,
                     &mut variables,
                     &mut indices,
                     &mut encoding,
-                    resources,
+                    &mut unbounded,
                 )?;
             }
         }
-        resources.record_operations(encoding.len().saturating_add(1))?;
+        debug_assert_eq!(encoding.len(), total);
+        resources.record_operations(
+            "amari.relation.constraint/v1"
+                .len()
+                .saturating_add(4)
+                .saturating_add(encoding.len()),
+        )?;
         Ok(Sha256Digest::framed(
             "amari.relation.constraint/v1",
             &encoding,
@@ -254,7 +285,7 @@ impl ConstraintSet {
         for (left, right) in disequalities {
             let left = apply_checked(&substitution, left, resources)?;
             let right = apply_checked(&substitution, right, resources)?;
-            if left == right {
+            if structural_eq_metered(&left, &right, resources)? {
                 return Ok(ConstraintOutcome::Unsatisfiable);
             }
             // Structural tautology check: sides that can never unify
@@ -262,13 +293,22 @@ impl ConstraintSet {
             // make the disequality vacuously true. This is a
             // conservative syntactic check — it never binds variables
             // and never spends the operation budget on probes.
-            if definitely_distinct(&left, &right) {
+            if definitely_distinct(&left, &right, resources)? {
                 continue;
             }
             residuals.push(
                 TermConstraint::NotEqual(left, right).canonical_side_order_metered(resources)?,
             );
         }
+        // Deduplicate exact unordered rows before decorating or sorting.
+        let retained = dedup_unordered_constraints(&residuals, true, resources)?;
+        let keep: BTreeSet<usize> = retained.into_iter().map(|(index, _)| index).collect();
+        let residuals: Vec<TermConstraint> = residuals
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| keep.contains(index))
+            .map(|(_, residual)| residual)
+            .collect();
         // Admit one key encoding per residual, then sort the cached keys;
         // `sort_by_key` may otherwise recompute a full digest per comparison.
         resources.record_operations(residuals.len())?;
@@ -294,19 +334,61 @@ impl ConstraintSet {
     }
 }
 
+fn term_emission_len(term: &Term, resources: &mut RelationResources) -> RewriteResult<usize> {
+    let mut bytes = 0usize;
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        resources.record_operations(1)?;
+        match node {
+            Term::Var(_) => bytes = bytes.saturating_add(5),
+            Term::Sym(symbol, args) => {
+                bytes = bytes
+                    .saturating_add(9)
+                    .saturating_add(symbol.as_str().len());
+                let pending = stack.len().saturating_add(args.len());
+                if pending > resources.remaining_operations() {
+                    return Err(RewriteError::RelationLimitExceeded {
+                        resource: "operations",
+                        limit: resources.max_operations(),
+                    });
+                }
+                stack.extend(args.iter().rev());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 /// Conservative structural check: true when the terms can never unify
 /// (disjoint symbol heads or arities at a corresponding position).
 /// Either side being a variable means "not definitely distinct".
-fn definitely_distinct(left: &Term, right: &Term) -> bool {
-    match (left, right) {
-        (Term::Sym(f, f_args), Term::Sym(g, g_args)) => {
-            f != g
-                || f_args.len() != g_args.len()
-                || f_args
-                    .iter()
-                    .zip(g_args.iter())
-                    .any(|(f_arg, g_arg)| definitely_distinct(f_arg, g_arg))
+fn definitely_distinct(
+    left: &Term,
+    right: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let mut stack = Vec::from([(left, right)]);
+    while let Some((left, right)) = stack.pop() {
+        resources.record_operations(1)?;
+        if let (Term::Sym(left, left_args), Term::Sym(right, right_args)) = (left, right) {
+            if left_args.len() != right_args.len()
+                || !crate::relation::digest::literal_name_eq_metered(
+                    left.as_str(),
+                    right.as_str(),
+                    resources,
+                )?
+            {
+                return Ok(true);
+            }
+            let pending = stack.len().saturating_add(left_args.len());
+            if pending > resources.remaining_operations() {
+                return Err(RewriteError::RelationLimitExceeded {
+                    resource: "operations",
+                    limit: resources.max_operations(),
+                });
+            }
+            stack.extend(left_args.iter().zip(right_args.iter()));
         }
-        _ => false,
     }
+    Ok(false)
 }

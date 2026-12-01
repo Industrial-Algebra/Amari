@@ -14,8 +14,9 @@ use alloc::vec::Vec;
 use crate::analysis::unify_admitted;
 use crate::error::{RewriteError, RewriteResult};
 use crate::inverse::bounded::{
-    apply_checked, measure_borrowed, measure_borrowed_detailed, measure_matcher,
-    shape_after_replacement, BorrowedMeasurementError, TermShape, TraceVariables,
+    apply_checked, apply_matcher_with_measure, measure_borrowed, measure_borrowed_detailed,
+    measure_matcher_detailed, shape_after_replacement, BorrowedMeasurementError, TermShape,
+    TraceVariables,
 };
 use crate::inverse::{
     BackwardDerivation, BidirectionalDerivation, GuidanceMode, InverseSearchConfig,
@@ -703,14 +704,14 @@ fn replay_step(
     let subterm_shape = measure_borrowed(subterm, resources)?;
     let bindings = match_pattern(rule.lhs(), subterm)
         .ok_or_else(|| mismatch(alloc::format!("replay failed the {side} lhs")))?;
-    let replacement_shape = measure_matcher(&bindings, rule.rhs(), resources)?;
-    resources.record_term(replacement_shape.nodes, replacement_shape.depth)?;
+    let replacement = measure_matcher_detailed(&bindings, rule.rhs(), resources)?;
+    resources.record_term(replacement.shape.nodes, replacement.shape.depth)?;
     let next_shape = shape_after_replacement(
         current,
         position.as_slice(),
         current_shape,
         subterm_shape,
-        replacement_shape,
+        replacement.shape,
         resources,
     )?;
     if let Some(producer) = producer {
@@ -733,8 +734,9 @@ fn replay_step(
     }
     resources.record_term(next_shape.nodes, next_shape.depth)?;
     // Admitted and charged: the allocation is now bounded by the budget.
+    let source_subterm = apply_matcher_with_measure(&bindings, rule.rhs(), replacement, resources)?;
     let next = current
-        .replace_at(position, bindings.apply_matcher(rule.rhs()))
+        .replace_at(position, source_subterm)
         .map_err(|_| mismatch(alloc::format!("replay failed a {side} rebuild")))?;
     Ok((next, next_shape))
 }

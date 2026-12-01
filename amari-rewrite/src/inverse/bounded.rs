@@ -237,11 +237,11 @@ pub(crate) fn measure_borrowed_with_identifiers(
 /// inevitable, and pushed 4,000 further children before rejecting (F29, PR #384
 /// round 5). Counting every Enter frame is still a lower bound, so an expansion
 /// of exactly the ceiling stays admissible (F17).
-fn measure_apply(
+fn measure_apply_detailed(
     substitution: &Substitution,
     term: &Term,
     resources: &mut RelationResources,
-) -> RewriteResult<TermShape> {
+) -> RewriteResult<ApplicationMeasure> {
     enum Frame<'a> {
         Enter(&'a Term, usize),
         Leave(&'a Variable),
@@ -250,6 +250,7 @@ fn measure_apply(
     let max_depth = resources.max_term_depth();
     let mut visiting: BTreeSet<&Variable> = BTreeSet::new();
     let mut nodes = 0usize;
+    let mut identifier_bytes = 0usize;
     let mut depth = 1usize;
     let mut stack: Vec<Frame<'_>> = Vec::from([Frame::Enter(term, 1)]);
     // Pending Enter frames on the stack, each of which is guaranteed to
@@ -271,12 +272,19 @@ fn measure_apply(
                     Term::Var(variable) if !visiting.contains(variable) => {
                         match substitution.get_var(variable) {
                             Some(bound) => {
+                                if pending_enters.saturating_add(1)
+                                    > resources.remaining_operations()
+                                {
+                                    return Err(limit("operations", resources.max_operations()));
+                                }
                                 let _ = visiting.insert(variable);
                                 stack.push(Frame::Leave(variable));
                                 stack.push(Frame::Enter(bound, node_depth));
                                 pending_enters = pending_enters.saturating_add(1);
                             }
                             None => {
+                                identifier_bytes =
+                                    identifier_bytes.saturating_add(variable.as_str().len());
                                 nodes = nodes.saturating_add(1);
                                 if nodes > max_nodes {
                                     return Err(limit("term nodes", max_nodes));
@@ -288,7 +296,8 @@ fn measure_apply(
                             }
                         }
                     }
-                    Term::Var(_) => {
+                    Term::Var(variable) => {
+                        identifier_bytes = identifier_bytes.saturating_add(variable.as_str().len());
                         nodes = nodes.saturating_add(1);
                         if nodes > max_nodes {
                             return Err(limit("term nodes", max_nodes));
@@ -298,7 +307,8 @@ fn measure_apply(
                         }
                         depth = depth.max(node_depth);
                     }
-                    Term::Sym(_, args) => {
+                    Term::Sym(symbol, args) => {
+                        identifier_bytes = identifier_bytes.saturating_add(symbol.as_str().len());
                         nodes = nodes.saturating_add(1);
                         if nodes > max_nodes {
                             return Err(limit("term nodes", max_nodes));
@@ -319,6 +329,14 @@ fn measure_apply(
                         if pending > max_nodes {
                             return Err(limit("term nodes", max_nodes));
                         }
+                        if pending_enters.saturating_add(args.len())
+                            > resources.remaining_operations()
+                        {
+                            return Err(limit("operations", resources.max_operations()));
+                        }
+                        if !args.is_empty() && node_depth + 1 > max_depth {
+                            return Err(limit("term depth", max_depth));
+                        }
                         for arg in args.iter().rev() {
                             stack.push(Frame::Enter(arg, node_depth + 1));
                             pending_enters = pending_enters.saturating_add(1);
@@ -328,19 +346,39 @@ fn measure_apply(
             }
         }
     }
-    Ok(TermShape { nodes, depth })
+    Ok(ApplicationMeasure {
+        shape: TermShape { nodes, depth },
+        identifier_bytes,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ApplicationMeasure {
+    pub(crate) shape: TermShape,
+    pub(crate) identifier_bytes: usize,
 }
 
 /// Apply a MATCHER substitution under the relation budget. The result shape
-/// is measured verbatim from matcher ranges and charged before any fragment
-/// is materialized.
+/// and output identifier bytes are charged before any fragment materializes.
+#[cfg(test)]
 pub(crate) fn apply_matcher_checked(
     substitution: &Substitution,
     term: &Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<Term> {
-    let shape = measure_matcher(substitution, term, resources)?;
-    resources.record_term(shape.nodes, shape.depth)?;
+    let measured = measure_matcher_detailed(substitution, term, resources)?;
+    apply_matcher_with_measure(substitution, term, measured, resources)
+}
+
+/// Build an already measured matcher application without traversing it again.
+pub(crate) fn apply_matcher_with_measure(
+    substitution: &Substitution,
+    term: &Term,
+    measured: ApplicationMeasure,
+    resources: &mut RelationResources,
+) -> RewriteResult<Term> {
+    resources.record_operations(measured.identifier_bytes)?;
+    resources.record_term(measured.shape.nodes, measured.shape.depth)?;
     Ok(substitution.apply_matcher(term))
 }
 
@@ -354,8 +392,9 @@ pub(crate) fn apply_checked(
     term: &Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<Term> {
-    let shape = measure_apply(substitution, term, resources)?;
-    resources.record_term(shape.nodes, shape.depth)?;
+    let measured = measure_apply_detailed(substitution, term, resources)?;
+    resources.record_operations(measured.identifier_bytes)?;
+    resources.record_term(measured.shape.nodes, measured.shape.depth)?;
     Ok(build_apply(substitution, term))
 }
 
@@ -411,17 +450,28 @@ fn build_apply(substitution: &Substitution, term: &Term) -> Term {
 /// re-resolves a variable inside a binding, so a range is measured as written
 /// and its internal variables are leaves. That is what makes the measurement
 /// finite for self-referential matcher bindings (`X |-> X`).
+#[cfg(test)]
 pub(crate) fn measure_matcher(
     substitution: &Substitution,
     term: &Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<TermShape> {
+    Ok(measure_matcher_detailed(substitution, term, resources)?.shape)
+}
+
+/// Measure output shape and identifier bytes for a matcher application.
+pub(crate) fn measure_matcher_detailed(
+    substitution: &Substitution,
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<ApplicationMeasure> {
     enum Frame<'a> {
         Enter(&'a Term, usize, bool),
     }
     let max_nodes = resources.max_term_nodes();
     let max_depth = resources.max_term_depth();
     let mut nodes = 0usize;
+    let mut identifier_bytes = 0usize;
     let mut depth = 1usize;
     let mut stack: Vec<Frame<'_>> = Vec::from([Frame::Enter(term, 1, true)]);
     while let Some(Frame::Enter(node, node_depth, resolve)) = stack.pop() {
@@ -431,8 +481,17 @@ pub(crate) fn measure_matcher(
             // is measured at the variable's own depth and WITHOUT further
             // resolution.
             Term::Var(variable) if resolve => match substitution.get_var(variable) {
-                Some(bound) => stack.push(Frame::Enter(bound, node_depth, false)),
+                Some(bound) => {
+                    if stack.len().saturating_add(1) > resources.remaining_operations() {
+                        return Err(limit("operations", resources.max_operations()));
+                    }
+                    if nodes.saturating_add(stack.len()).saturating_add(1) > max_nodes {
+                        return Err(limit("term nodes", max_nodes));
+                    }
+                    stack.push(Frame::Enter(bound, node_depth, false));
+                }
                 None => {
+                    identifier_bytes = identifier_bytes.saturating_add(variable.as_str().len());
                     nodes = nodes.saturating_add(1);
                     if nodes > max_nodes {
                         return Err(limit("term nodes", max_nodes));
@@ -443,7 +502,8 @@ pub(crate) fn measure_matcher(
                     depth = depth.max(node_depth);
                 }
             },
-            Term::Var(_) => {
+            Term::Var(variable) => {
+                identifier_bytes = identifier_bytes.saturating_add(variable.as_str().len());
                 nodes = nodes.saturating_add(1);
                 if nodes > max_nodes {
                     return Err(limit("term nodes", max_nodes));
@@ -453,7 +513,8 @@ pub(crate) fn measure_matcher(
                 }
                 depth = depth.max(node_depth);
             }
-            Term::Sym(_, args) => {
+            Term::Sym(symbol, args) => {
+                identifier_bytes = identifier_bytes.saturating_add(symbol.as_str().len());
                 nodes = nodes.saturating_add(1);
                 if nodes > max_nodes {
                     return Err(limit("term nodes", max_nodes));
@@ -466,13 +527,22 @@ pub(crate) fn measure_matcher(
                 if pending > max_nodes {
                     return Err(limit("term nodes", max_nodes));
                 }
+                if stack.len().saturating_add(args.len()) > resources.remaining_operations() {
+                    return Err(limit("operations", resources.max_operations()));
+                }
+                if !args.is_empty() && node_depth + 1 > max_depth {
+                    return Err(limit("term depth", max_depth));
+                }
                 for arg in args.iter().rev() {
                     stack.push(Frame::Enter(arg, node_depth + 1, resolve));
                 }
             }
         }
     }
-    Ok(TermShape { nodes, depth })
+    Ok(ApplicationMeasure {
+        shape: TermShape { nodes, depth },
+        identifier_bytes,
+    })
 }
 
 /// The shape of `term` after the subterm at `path` is replaced.
@@ -607,6 +677,65 @@ mod tests {
 
     fn budget() -> RelationResources {
         RelationResources::new(&RelationLimits::default())
+    }
+
+    #[test]
+    fn matcher_pending_children_are_rejected_before_queue_growth() {
+        let term = Term::sym("f", vec![Term::constant("a"); 1_024]);
+        let limits = RelationLimits::new(4_096, 64, 16, 2).expect("two operations");
+        let mut resources = RelationResources::new(&limits);
+        assert!(matches!(
+            measure_matcher_detailed(&Substitution::new(), &term, &mut resources),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn deep_binding_range_is_rejected_before_it_is_scheduled() {
+        let mut substitution = Substitution::new();
+        substitution.insert("X", Term::sym("f", vec![Term::constant("a"); 1_024]));
+        let limits = RelationLimits::new(4_096, 64, 16, 1).expect("one operation");
+        let mut resources = RelationResources::new(&limits);
+        assert!(matches!(
+            apply_checked(&substitution, &var("X"), &mut resources),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn matcher_output_identifier_bytes_have_an_exact_budget_boundary() {
+        let long = "N".repeat(1_000);
+        let mut substitution = Substitution::new();
+        substitution.insert("X", Term::constant(long));
+        let term = Term::sym("p", vec![var("X"), var("X")]);
+        let mut measuring = budget();
+        let measured = measure_matcher_detailed(&substitution, &term, &mut measuring)
+            .expect("measure repeated output occurrences");
+        let exact = measuring
+            .operations()
+            .saturating_add(measured.identifier_bytes);
+        let limits = RelationLimits::new(4_096, 64, 16, exact - 1).expect("one byte short");
+        let mut short = RelationResources::new(&limits);
+        assert!(matches!(
+            apply_matcher_checked(&substitution, &term, &mut short),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
+        let limits = RelationLimits::new(4_096, 64, 16, exact).expect("exact fit");
+        let mut fitted = RelationResources::new(&limits);
+        assert_eq!(
+            apply_matcher_checked(&substitution, &term, &mut fitted)
+                .expect("exactly funded application"),
+            substitution.apply_matcher(&term)
+        );
     }
 
     #[test]
