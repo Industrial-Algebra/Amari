@@ -16,6 +16,7 @@ use core::cmp::Ordering;
 use core::fmt;
 
 use crate::error::{RewriteError, RewriteResult};
+use crate::inverse::measure_borrowed;
 use crate::relation::digest::{encode_term, encode_term_metered};
 use crate::relation::{LogicVar, LogicVarNamespace, RelationResources, Sha256Digest};
 use crate::trs::{Rule, Substitution, Term};
@@ -251,6 +252,9 @@ impl BackwardClause {
         resources: &mut RelationResources,
         admitted_id: Option<RuleId>,
     ) -> RewriteResult<Self> {
+        // Bound candidate shape and pending width before any rule clone.
+        measure_borrowed(rule.lhs(), resources)?;
+        measure_borrowed(rule.rhs(), resources)?;
         let (lhs_nodes, lhs_vars) = metered_variable_names(rule.lhs(), resources)?;
         let (rhs_nodes, rhs_vars) = metered_variable_names(rule.rhs(), resources)?;
 

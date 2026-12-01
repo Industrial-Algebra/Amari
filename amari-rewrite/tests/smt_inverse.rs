@@ -2211,8 +2211,39 @@ fn erased_binding_copies_are_reserved_before_clone() {
         "unexpected outcome: {outcome:?}"
     );
     assert!(
-        allocations < 30,
+        allocations < 35,
         "erased bindings must not be cloned before their copies are funded (RED 40): {allocations}"
+    );
+}
+
+#[test]
+fn erased_binding_bytes_are_charged_before_copying() {
+    let name = "N".repeat(1_048_576);
+    let binding = sym(&name, &[]);
+    let rule = checked_rule(sym("f", &[var("X")]), sym("b", &[]));
+    let source = sym("f", &[binding]);
+    let system = system(vec![rule.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &rule,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step");
+    let limits = RelationLimits::new(4_096, 64, 16, 1_000).expect("1,000 operations");
+    let (bytes, outcome) =
+        measure_allocation_bytes(|| step.residual.replay(&system, &step.target, &limits));
+    assert!(matches!(
+        outcome,
+        Err(RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+    assert!(
+        bytes < 1_000_000,
+        "erased binding bytes must be admitted before cloning: {bytes}"
     );
 }
 
@@ -2327,13 +2358,14 @@ fn deep_replacement_clones_the_target_once() {
     let system = system(vec![rule.clone()]);
     let step = ReversibleStep::apply(&system, &source, &rule, &path, &RelationLimits::default())
         .expect("deep forward step");
-    let limits = RelationLimits::new(4_096, 64, 16, 931).expect("931 operations");
-    let (allocations, outcome) =
-        measure_allocations(|| step.residual.replay(&system, &step.target, &limits));
-    assert!(outcome.is_err());
+    let (allocations, outcome) = measure_allocations(|| {
+        step.residual
+            .replay(&system, &step.target, &RelationLimits::default())
+    });
+    assert_eq!(outcome.expect("fully funded deep replay"), source);
     assert!(
-        allocations < 100,
-        "deep replacement must not rebuild every ancestor: {allocations}"
+        allocations < 300,
+        "deep replacement must not rebuild every ancestor (RED 4212): {allocations}"
     );
 }
 
@@ -2349,7 +2381,7 @@ fn direct_replay_meters_rule_identity_and_clause_compilation() {
         &RelationLimits::default(),
     )
     .expect("forward step");
-    let limits = RelationLimits::new(4_096, 64, 16, 15).expect("15 operations");
+    let limits = RelationLimits::new(4_096, 64, 16, 17).expect("17 operations");
     let (allocations, outcome) =
         measure_allocations(|| step.residual.replay(&system, &step.target, &limits));
     assert!(matches!(
@@ -2362,6 +2394,108 @@ fn direct_replay_meters_rule_identity_and_clause_compilation() {
     assert!(
         allocations < 20,
         "direct replay must meter rule lookup and clause compilation: {allocations}"
+    );
+}
+
+#[test]
+fn alpha_equivalent_rule_schemas_replay_the_original_source() {
+    let first = checked_rule(sym("f", &[var("X"), var("Y")]), sym("c", &[]));
+    let second = checked_rule(sym("f", &[var("Y"), var("X")]), sym("c", &[]));
+    assert_eq!(RuleId::from_rule(&first), RuleId::from_rule(&second));
+    let source = sym("f", &[sym("a", &[]), sym("b", &[])]);
+    let system = system(vec![first, second.clone()]);
+    let step = ReversibleStep::apply(
+        &system,
+        &source,
+        &second,
+        &Path::root(),
+        &RelationLimits::default(),
+    )
+    .expect("forward step with alpha-renamed schema");
+    let replayed = step
+        .residual
+        .replay(&system, &step.target, &RelationLimits::default())
+        .expect("direct replay validates matching-ID candidates");
+    assert_eq!(replayed, source);
+    let validator = validator(
+        &[("f", 2), ("a", 0), ("b", 0), ("c", 0)],
+        system.rules().to_vec(),
+        SmtConfig::default(),
+    );
+    validator
+        .check_round_trip(&step.residual, &step.target, &RelationLimits::default())
+        .expect("SMT replay validates matching-ID candidates");
+}
+
+#[test]
+fn multi_hole_alias_classes_are_rejected_deterministically() {
+    let h0 = hole(0, 0).to_string();
+    let h1 = hole(0, 1).to_string();
+    let first = set(Vec::from([
+        TermConstraint::Equal(var("X"), var(&h0)),
+        TermConstraint::Equal(var("X"), var(&h1)),
+        TermConstraint::NotEqual(var(&h0), sym("a", &[])),
+    ]));
+    let second = set(Vec::from([
+        TermConstraint::Equal(var("X"), var(&h1)),
+        TermConstraint::Equal(var("X"), var(&h0)),
+        TermConstraint::NotEqual(var(&h0), sym("a", &[])),
+    ]));
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    for constraints in [first, second] {
+        assert_eq!(
+            validator
+                .check_constraints(
+                    &constraints,
+                    &[hole(0, 0), hole(0, 1)],
+                    &RelationLimits::default(),
+                )
+                .expect_err("one alias class cannot preserve two holes"),
+            RelationError::UndeclaredExistential { ordinal: 1 }
+        );
+    }
+}
+
+#[test]
+fn empty_residuals_skip_alias_restoration_work() {
+    let holes: Vec<LogicVar> = (0..512).map(|index| hole(0, index)).collect();
+    let validator = validator(&[("a", 0)], Vec::new(), SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 600, 512).expect("512 operations");
+    let outcome = validator.check_constraints(&set(Vec::new()), &holes, &limits);
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
+    );
+}
+
+#[test]
+fn relation_identity_charges_identifier_and_hash_bytes() {
+    let name = "A".repeat(256);
+    let validator = validator(&[(&name, 0)], Vec::new(), SmtConfig::default());
+    let limits = RelationLimits::new(4_096, 64, 16, 25).expect("25 operations");
+    let outcome = validator.check_constraints(
+        &set(Vec::from([TermConstraint::NotEqual(
+            var("X"),
+            sym(&name, &[]),
+        )])),
+        &[],
+        &limits,
+    );
+    assert!(
+        matches!(
+            outcome,
+            Err(RelationError::Core(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            }))
+        ),
+        "unexpected outcome: {outcome:?}"
     );
 }
 

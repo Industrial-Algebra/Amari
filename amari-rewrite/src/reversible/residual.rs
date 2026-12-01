@@ -64,6 +64,23 @@ pub(crate) fn canonical_term_metered(
     Ok(Sha256Digest::framed("amari.relation.term/v1", &encoding))
 }
 
+/// Charge borrowed identifier bytes before a term is cloned into a matcher.
+fn reserve_identifier_bytes(term: &Term, resources: &mut RelationResources) -> RewriteResult<()> {
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        match node {
+            Term::Var(variable) => {
+                resources.record_operations(variable.as_str().len())?;
+            }
+            Term::Sym(symbol, args) => {
+                resources.record_operations(symbol.as_str().len())?;
+                stack.extend(args.iter());
+            }
+        }
+    }
+    Ok(())
+}
+
 impl RewriteResidual {
     /// Deterministic authority digest of the residual itself.
     pub fn digest(&self) -> Sha256Digest {
@@ -130,30 +147,24 @@ impl RewriteResidual {
             return Err(mismatch("target hash does not match"));
         }
 
-        // Rule identity and clause compilation share the caller's meter and
-        // the matched identity, exactly as the SMT wrapper does.
-        let mut matched_rule = None;
+        // Every alpha-equivalent rule with the same identity is a candidate.
+        // Only a candidate whose reconstructed source matches the residual
+        // authority is accepted; all attempts share this operation meter.
+        let mut candidates = Vec::new();
         for rule in system.rules() {
             let rule_id = RuleId::from_rule_metered(rule, &mut resources)?;
             if rule_id == self.rule_id {
-                matched_rule = Some((rule, rule_id));
-                break;
+                candidates.push((rule, rule_id));
             }
         }
-        let (rule, rule_id) =
-            matched_rule.ok_or_else(|| mismatch("rule identity not present in system"))?;
-        let clause = BackwardClause::compile_with_id_metered(rule, rule_id, &mut resources)?;
+        if candidates.is_empty() {
+            return Err(mismatch("rule identity not present in system"));
+        }
 
-        // Position validity.
+        // Position validity and binding measurements are candidate-independent.
         let subterm = target
             .subterm(&self.position)
             .ok_or_else(|| mismatch("position is not valid in target"))?;
-
-        // Binding schema: count, key positions, uniqueness.
-        let erased = clause.erased_variables();
-        if self.erased_bindings.len() != erased.len() {
-            return Err(mismatch("binding schema length mismatch"));
-        }
         let mut erased_nodes = 0usize;
         for (index, (key, bound)) in self.erased_bindings.iter().enumerate() {
             if *key != LogicVar::new(0, index as u32) {
@@ -164,17 +175,32 @@ impl RewriteResidual {
             erased_nodes = erased_nodes.saturating_add(shape.nodes);
         }
 
-        self.replay_with_admitted_metadata(
-            rule,
-            &clause,
-            target,
-            subterm,
-            ReplayShapes {
-                target: target_shape,
-                erased_nodes,
-            },
-            &mut resources,
-        )
+        let mut last_mismatch = None;
+        for (rule, rule_id) in candidates {
+            let clause = BackwardClause::compile_with_id_metered(rule, rule_id, &mut resources)?;
+            if self.erased_bindings.len() != clause.erased_variables().len() {
+                last_mismatch = Some(mismatch("binding schema length mismatch"));
+                continue;
+            }
+            match self.replay_with_admitted_metadata(
+                rule,
+                &clause,
+                target,
+                subterm,
+                ReplayShapes {
+                    target: target_shape,
+                    erased_nodes,
+                },
+                &mut resources,
+            ) {
+                Ok(source) => return Ok(source),
+                Err(error @ RewriteError::ResidualMismatch { .. }) => {
+                    last_mismatch = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last_mismatch.unwrap_or_else(|| mismatch("rule identity not present in system")))
     }
 
     /// Reconstruct with metadata and borrowed shapes already admitted by the
@@ -203,6 +229,12 @@ impl RewriteResidual {
         // Reserve recovered and erased binding copies before constructing
         // the full substitution. The admitted sizes bound every clone.
         resources.record_operations(subterm_shape.nodes.saturating_add(shapes.erased_nodes))?;
+        for (_, term) in recovered.iter() {
+            reserve_identifier_bytes(term, resources)?;
+        }
+        for ((_, bound), _) in self.erased_bindings.iter().zip(erased.iter()) {
+            reserve_identifier_bytes(bound, resources)?;
+        }
         // Reconstruct privately: recovered RHS bindings ∪ erased.
         let mut full = Substitution::new();
         for (variable, term) in recovered.iter() {
