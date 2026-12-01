@@ -343,6 +343,8 @@ pub(crate) fn dedup_unordered_constraints<'a>(
         } else {
             (left_hash, right_hash)
         };
+        resources.record_operations(1)?;
+        resources.record_operations(retained.len().max(1))?;
         let bucket = retained.entry((equal, first, second)).or_default();
         let mut duplicate = false;
         for (_, other) in bucket.iter() {

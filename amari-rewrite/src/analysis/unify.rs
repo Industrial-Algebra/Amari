@@ -111,7 +111,7 @@ fn contains_variable<'a>(
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
     let comparisons = set.len().max(1);
-    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+    resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
     Ok(set.contains(variable))
 }
 
@@ -121,7 +121,7 @@ fn insert_variable<'a>(
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
     let comparisons = set.len().max(1);
-    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+    resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
     Ok(set.insert(variable))
 }
 
@@ -131,7 +131,7 @@ fn remove_variable<'a>(
     resources: &mut RelationResources,
 ) -> RewriteResult<bool> {
     let comparisons = set.len().max(1);
-    resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+    resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
     Ok(set.remove(variable))
 }
 

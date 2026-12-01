@@ -55,7 +55,7 @@ impl Substitution {
         resources: &mut crate::relation::RelationResources,
     ) -> crate::error::RewriteResult<Option<&Term>> {
         let comparisons = self.map.len().max(1);
-        resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+        resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
         Ok(self.map.get(variable))
     }
 
@@ -68,7 +68,7 @@ impl Substitution {
     ) -> crate::error::RewriteResult<Option<Term>> {
         let variable = variable.into();
         let comparisons = self.map.len().max(1);
-        resources.record_operations(variable.as_str().len().saturating_mul(comparisons))?;
+        resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
         Ok(self.map.insert(variable, term))
     }
 

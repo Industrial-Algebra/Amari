@@ -30,6 +30,10 @@ fn match_into_metered(
             if let Some(existing) = subst.get_var_metered(var, resources)? {
                 structural_eq_metered(existing, term, resources)
             } else {
+                let clone_bytes = var.as_str().len().saturating_add(
+                    crate::relation::digest::measure_literal_emission(term, resources)?,
+                );
+                resources.record_operations(clone_bytes)?;
                 subst.insert_metered(var.clone(), term.clone(), resources)?;
                 Ok(true)
             }
