@@ -17,9 +17,10 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use amari_discovery::{
-    CandidateRetriever, CapabilityId, CapabilityRecord, Catalog, DiscoveryError, GoalSpec,
-    GraphPath, PlanGenerator, PlanStep, PlanningContext, ProbeEngine, ProjectKind, ProjectSnapshot,
-    RankedCandidate, RankingComponents, SnapshotState, StabilityTier,
+    CandidateRetriever, CapabilityGraphExpander, CapabilityId, CapabilityRecord, Catalog,
+    DiscoveryError, GoalSpec, GraphConstraints, GraphLimits, GraphPath, PlanGenerator, PlanStep,
+    PlanningContext, ProbeEngine, ProjectKind, ProjectSnapshot, RankedCandidate, RankingComponents,
+    RelationCostPolicy, SnapshotState, StabilityTier,
 };
 use assert_cmd::Command;
 use serde_json::{json, Value};
@@ -35,6 +36,7 @@ const SMT_FEATURE: &str = "amari-rewrite:smt";
 const COMPLETION_FEATURE: &str = "amari-rewrite:completion";
 
 const RESIDUAL_REPLAY: &str = "amari:amari-rewrite:reversible:residual-replay";
+const SYMBOLIC_PREDECESSORS: &str = "amari:amari-rewrite:inverse:symbolic-predecessors";
 const COMPLETION: &str = "amari:amari-rewrite:completion:knuth-bendix";
 const SYNTHESIS: &str = "amari:amari-rewrite:synthesis:inverse";
 
@@ -189,6 +191,7 @@ fn required_symbols(id: &str) -> &'static [&'static str] {
             "amari_rewrite::smt::SynthesisIntegration",
             "amari_rewrite::smt::SynthesisEvidence",
             "amari_rewrite::smt::SolverSupport",
+            "amari_rewrite::synthesis::synthesize_inverse_with_provenance",
         ],
         other => panic!("unexpected solver capability {other}"),
     }
@@ -439,14 +442,18 @@ fn detail_exposes_smt_gate_and_truthful_boundaries() {
                 assert!(description.contains("unsatisfiable"));
             }
             CONSTRAINTS => {
-                assert!(description.contains("core normalization"));
+                assert!(description.contains("solver-satisfiable"));
+                assert!(description.contains("refuted"));
+                assert!(description.contains("unknown"));
+                assert!(description.contains("Core-only"));
                 assert!(description.contains("unsatisfiable"));
-                assert!(description.contains("unsupported"));
+                assert!(description.contains("unsupported-theory"));
+                assert!(description.contains("not equivalence evidence"));
             }
             ROUND_TRIP => {
-                assert!(description.contains("exactly"));
-                assert!(description.contains("theory-equal"));
-                assert!(description.contains("proved"));
+                assert!(description.contains("Exact replay precedes solver work"));
+                assert!(description.contains("additional theory-equality obligation"));
+                assert!(description.contains("Proved"));
             }
             COMPLETION_INTEGRATION => {
                 assert!(description.contains("original directed system"));
@@ -455,6 +462,8 @@ fn detail_exposes_smt_gate_and_truthful_boundaries() {
             }
             SYNTHESIS_INTEGRATION => {
                 assert!(description.contains("provenance-checked"));
+                assert!(description.contains("synthesize_inverse_with_provenance"));
+                assert!(description.contains("Base synthesize_inverse outcomes are rejected"));
                 assert!(description.contains("core replay"));
                 assert!(description.contains("never promotes"));
             }
@@ -470,25 +479,31 @@ fn detail_exposes_smt_gate_and_truthful_boundaries() {
 
 #[test]
 fn graph_carries_every_required_solver_relation() {
-    let expected = [
+    let expected: BTreeSet<(String, String, String)> = [
         (EQUIVALENCE, CONSTRAINTS, "supports"),
         (EQUIVALENCE, ROUND_TRIP, "supports"),
         (EQUIVALENCE, COMPLETION_INTEGRATION, "supports"),
         (EQUIVALENCE, SYNTHESIS_INTEGRATION, "supports"),
-        (RESIDUAL_REPLAY, CONSTRAINTS, "produces_input_for"),
+        (SYMBOLIC_PREDECESSORS, CONSTRAINTS, "produces_input_for"),
         (RESIDUAL_REPLAY, ROUND_TRIP, "produces_input_for"),
         (COMPLETION, COMPLETION_INTEGRATION, "produces_input_for"),
         (SYNTHESIS, SYNTHESIS_INTEGRATION, "produces_input_for"),
-    ];
-    for (from, to, kind) in expected {
-        let relations = graph_relations(&command_json(&["discover", "graph", from]));
-        assert!(
-            relations
-                .iter()
-                .any(|(source, target, actual)| source == from && target == to && actual == kind),
-            "graph for {from} must carry {kind} -> {to}: {relations:?}"
-        );
+    ]
+    .into_iter()
+    .map(|(from, to, kind)| (from.to_owned(), to.to_owned(), kind.to_owned()))
+    .collect();
+    let mut actual = BTreeSet::new();
+    for id in CAPABILITIES {
+        for (source, target, kind) in graph_relations(&command_json(&["discover", "graph", id])) {
+            if CAPABILITIES.contains(&source.as_str()) || CAPABILITIES.contains(&target.as_str()) {
+                actual.insert((source, target, kind));
+            }
+        }
     }
+    assert_eq!(
+        actual, expected,
+        "the complete SMT incident-relation set must match the curated data flow"
+    );
 }
 
 #[test]
@@ -583,7 +598,7 @@ fn recommendation_recalls_round_trip_and_completion_evidence() {
 }
 
 #[test]
-fn solver_only_plans_do_not_pull_completion_or_guidance_features() {
+fn direct_solver_only_plans_do_not_pull_completion_or_guidance_features() {
     let catalog = Catalog::embedded().unwrap();
     let context = plan_context(ProjectKind::RustCargo, "use solver evidence only");
     for id in [EQUIVALENCE, CONSTRAINTS, ROUND_TRIP, SYNTHESIS_INTEGRATION] {
@@ -596,6 +611,37 @@ fn solver_only_plans_do_not_pull_completion_or_guidance_features() {
             "{id} must pull only the smt feature"
         );
     }
+}
+
+#[test]
+fn graph_derived_equivalence_plan_may_include_completion() {
+    let catalog = Catalog::embedded().unwrap();
+    let expander =
+        CapabilityGraphExpander::new(GraphLimits::default(), RelationCostPolicy::default())
+            .unwrap();
+    let expansion = expander
+        .expand(
+            &catalog,
+            &[COMPLETION_INTEGRATION.parse().unwrap()],
+            &GraphConstraints::default(),
+        )
+        .unwrap();
+    let path = expansion
+        .paths
+        .into_iter()
+        .find(|path| path.target.to_string() == EQUIVALENCE)
+        .expect("completion support reaches equivalence");
+    let mut candidate = ranked_candidate(EQUIVALENCE);
+    candidate.path = path;
+    let context = plan_context(ProjectKind::RustCargo, "use graph-derived solver evidence");
+    let plan = PlanGenerator::default()
+        .generate(&catalog, &context, &candidate)
+        .expect("graph-derived plan generates");
+    assert_eq!(
+        feature_steps(&plan),
+        vec![completion_step(), smt_step(), smt_step()],
+        "graph nodes explicitly contribute completion and both smt feature steps"
+    );
 }
 
 #[test]
@@ -732,34 +778,62 @@ fn collect_manifest_strings(value: &toml::Value, output: &mut Vec<String>) {
     }
 }
 
-fn assert_no_smt_features(manifest: &str) {
-    let value: toml::Value = toml::from_str(manifest).expect("valid discovery manifest");
-    for (section, dependencies) in [
-        ("dependencies", value.get("dependencies")),
-        (
-            "workspace.dependencies",
-            value
-                .get("workspace")
-                .and_then(|workspace| workspace.get("dependencies")),
-        ),
-    ] {
-        let Some(rewrite) = dependencies
-            .and_then(|table| table.get("amari-rewrite"))
-            .and_then(toml::Value::as_table)
-        else {
+fn scan_dependencies(
+    dependencies: Option<&toml::Value>,
+    section: &str,
+    rewrite_aliases: &mut BTreeSet<String>,
+) {
+    let Some(dependencies) = dependencies.and_then(toml::Value::as_table) else {
+        return;
+    };
+    for (name, entry) in dependencies {
+        let Some(table) = entry.as_table() else {
             continue;
         };
+        let is_rewrite = name == "amari-rewrite"
+            || table.get("package").and_then(toml::Value::as_str) == Some("amari-rewrite");
+        if !is_rewrite {
+            continue;
+        }
+        rewrite_aliases.insert(name.clone());
+        let has_smt = table
+            .get("features")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|features| {
+                features
+                    .iter()
+                    .any(|feature| feature.as_str() == Some("smt"))
+            });
         assert!(
-            !rewrite
-                .get("features")
-                .and_then(toml::Value::as_array)
-                .is_some_and(|features| {
-                    features
-                        .iter()
-                        .any(|feature| feature.as_str() == Some("smt"))
-                }),
-            "the {section} amari-rewrite dependency must not enable smt"
+            !has_smt,
+            "the {section} {name} dependency must not enable smt"
         );
+    }
+}
+
+fn assert_no_smt_features(manifest: &str) {
+    let value: toml::Value = toml::from_str(manifest).expect("valid discovery manifest");
+    let mut rewrite_aliases = BTreeSet::new();
+    for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        scan_dependencies(value.get(kind), kind, &mut rewrite_aliases);
+    }
+    scan_dependencies(
+        value
+            .get("workspace")
+            .and_then(|workspace| workspace.get("dependencies")),
+        "workspace.dependencies",
+        &mut rewrite_aliases,
+    );
+    if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
+        for (target, configuration) in targets {
+            for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                scan_dependencies(
+                    configuration.get(kind),
+                    &format!("target.{target}.{kind}"),
+                    &mut rewrite_aliases,
+                );
+            }
+        }
     }
 
     let mut strings = Vec::new();
@@ -769,10 +843,12 @@ fn assert_no_smt_features(manifest: &str) {
         }
     }
     for reference in strings {
-        assert!(
-            reference != "amari-rewrite/smt",
-            "feature forwarding must not enable smt: {reference}"
-        );
+        if let Some((alias, feature)) = reference.split_once('/') {
+            assert!(
+                feature != "smt" || !rewrite_aliases.contains(alias.trim_end_matches('?')),
+                "feature forwarding must not enable smt: {reference}"
+            );
+        }
     }
 }
 
@@ -832,6 +908,47 @@ ai = ["amari-rewrite/smt"]
         .expect("a formatted feature rejection");
     assert!(
         message.contains("feature forwarding must not enable smt"),
+        "unexpected rejection: {message}"
+    );
+}
+
+#[test]
+fn manifest_guard_rejects_target_renamed_and_weak_smt_forwarding() {
+    let target = r#"
+[target.'cfg(unix)'.dependencies]
+amari-rewrite = { workspace = true, features = ["smt"] }
+"#;
+    let error = std::panic::catch_unwind(|| assert_no_smt_features(target))
+        .expect_err("target-specific smt activation must be rejected");
+    let message = error.downcast_ref::<String>().expect("target rejection");
+    assert!(
+        message.contains("target.cfg(unix).dependencies amari-rewrite dependency"),
+        "unexpected rejection: {message}"
+    );
+
+    let renamed = r#"
+[dependencies]
+rewrite = { package = "amari-rewrite", features = ["smt"] }
+"#;
+    let error = std::panic::catch_unwind(|| assert_no_smt_features(renamed))
+        .expect_err("renamed smt activation must be rejected");
+    let message = error.downcast_ref::<String>().expect("renamed rejection");
+    assert!(
+        message.contains("dependencies rewrite dependency must not enable smt"),
+        "unexpected rejection: {message}"
+    );
+
+    let weak = r#"
+[dependencies]
+rewrite = { package = "amari-rewrite" }
+[features]
+ai = ["rewrite?/smt"]
+"#;
+    let error = std::panic::catch_unwind(|| assert_no_smt_features(weak))
+        .expect_err("weak smt forwarding must be rejected");
+    let message = error.downcast_ref::<String>().expect("weak rejection");
+    assert!(
+        message.contains("feature forwarding must not enable smt: rewrite?/smt"),
         "unexpected rejection: {message}"
     );
 }

@@ -849,8 +849,9 @@ kind = "composes_with"
 # completion evidence capability additionally requires the `completion`
 # feature; the synthesis capability does not. Discovery curates metadata only:
 # no probe is declared, no solver adapter exists here, and `amari-discovery`
-# enables or forwards none of these features. The solver is reached only
-# through `amari-rewrite`'s own API; no probe DTO or CLI path can invoke it.
+# does not enable or forward `amari-rewrite`'s `smt` feature. The solver is
+# reached only through `amari-rewrite`'s own API; no probe DTO or CLI path can
+# invoke it.
 # Certificates expose counts, tags, and framed digests, never model text,
 # diagnostics, paths, or native build details.
 # ---------------------------------------------------------------------------
@@ -872,7 +873,7 @@ cost = "high"
 [[capabilities]]
 id = "amari:amari-rewrite:smt:constraints"
 name = "Solver-checked residual constraints"
-description = "Check normalized residual equality and disequality constraint sets with the same typed three-valued outcome as equivalence, while core normalization remains authoritative for unsatisfiable and unsupported theory verdicts."
+description = "Check normalized residual equality and disequality constraint sets, returning solver-satisfiable, refuted, or unknown evidence. Core-only unsatisfiable and unsupported-theory verdicts remain distinct; constraint satisfiability is not equivalence evidence."
 aliases = ["residual constraints", "constraint satisfiability", "solver constraint validation"]
 concepts = ["term rewriting system", "residual constraints", "solver validation"]
 crate_refs = ["amari-rewrite"]
@@ -886,7 +887,7 @@ cost = "moderate"
 [[capabilities]]
 id = "amari:amari-rewrite:smt:round-trip"
 name = "Solver-checked residual round trips"
-description = "Replay a typed residual exactly through the original system, then decide whether the reconstructed source is theory-equal to the step target. Only a proved obligation satisfies the residual round-trip law; refuted and unknown evidence never do."
+description = "Replay a typed residual exactly through the original system, then decide the additional theory-equality obligation for the reconstructed source. Exact replay precedes solver work; only Proved establishes that additional obligation, while refuted and unknown evidence do not."
 aliases = ["residual round trip", "round-trip law", "solver round-trip validation"]
 concepts = ["term rewriting system", "reversible computation", "round-trip validation"]
 crate_refs = ["amari-rewrite"]
@@ -914,12 +915,12 @@ cost = "high"
 [[capabilities]]
 id = "amari:amari-rewrite:smt:synthesis-integration"
 name = "Solver evidence for inverse synthesis"
-description = "Attach proved, refuted, or unknown solver evidence to a provenance-checked inverse synthesis outcome. Solver evidence never promotes a candidate that core replay did not already accept."
+description = "Attach proved, refuted, or unknown solver evidence to a provenance-checked inverse synthesis outcome from synthesize_inverse_with_provenance. Base synthesize_inverse outcomes are rejected for attachment. Solver evidence never promotes a candidate that core replay did not already accept."
 aliases = ["synthesis solver evidence", "candidate refutation", "synthesis validation"]
 concepts = ["program synthesis", "term rewriting", "solver validation"]
 crate_refs = ["amari-rewrite"]
 feature_refs = ["amari-rewrite:smt"]
-symbol_refs = ["amari_rewrite::smt::attach_synthesis_evidence", "amari_rewrite::smt::SynthesisIntegration", "amari_rewrite::smt::SynthesisEvidence", "amari_rewrite::smt::SolverSupport"]
+symbol_refs = ["amari_rewrite::smt::attach_synthesis_evidence", "amari_rewrite::smt::SynthesisIntegration", "amari_rewrite::smt::SynthesisEvidence", "amari_rewrite::smt::SolverSupport", "amari_rewrite::synthesis::synthesize_inverse_with_provenance"]
 example_refs = []
 probe_refs = []
 stability = "experimental"
@@ -946,7 +947,7 @@ to = "amari:amari-rewrite:smt:synthesis-integration"
 kind = "supports"
 
 [[relations]]
-from = "amari:amari-rewrite:reversible:residual-replay"
+from = "amari:amari-rewrite:inverse:symbolic-predecessors"
 to = "amari:amari-rewrite:smt:constraints"
 kind = "produces_input_for"
 
