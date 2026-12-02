@@ -915,7 +915,7 @@ cost = "high"
 [[capabilities]]
 id = "amari:amari-rewrite:smt:synthesis-integration"
 name = "Solver evidence for inverse synthesis"
-description = "Attach proved, refuted, or unknown solver evidence to a provenance-checked inverse synthesis outcome from synthesize_inverse_with_provenance. Base synthesize_inverse outcomes are rejected for attachment. Solver evidence never promotes a candidate that core replay did not already accept."
+description = "Attach proved, refuted, or unknown solver evidence to a provenance-checked inverse synthesis outcome from synthesize_inverse_with_provenance. Base candidates are rejected for attachment, while base Refuted and Unknown outcomes pass through without solver work. Solver evidence never promotes a candidate that core replay did not already accept."
 aliases = ["synthesis solver evidence", "candidate refutation", "synthesis validation"]
 concepts = ["program synthesis", "term rewriting", "solver validation"]
 crate_refs = ["amari-rewrite"]

@@ -463,7 +463,8 @@ fn detail_exposes_smt_gate_and_truthful_boundaries() {
             SYNTHESIS_INTEGRATION => {
                 assert!(description.contains("provenance-checked"));
                 assert!(description.contains("synthesize_inverse_with_provenance"));
-                assert!(description.contains("Base synthesize_inverse outcomes are rejected"));
+                assert!(description.contains("Base candidates are rejected"));
+                assert!(description.contains("Refuted and Unknown outcomes pass through"));
                 assert!(description.contains("core replay"));
                 assert!(description.contains("never promotes"));
             }
@@ -781,6 +782,7 @@ fn collect_manifest_strings(value: &toml::Value, output: &mut Vec<String>) {
 fn scan_dependencies(
     dependencies: Option<&toml::Value>,
     section: &str,
+    inherited_aliases: &BTreeSet<String>,
     rewrite_aliases: &mut BTreeSet<String>,
 ) {
     let Some(dependencies) = dependencies.and_then(toml::Value::as_table) else {
@@ -790,8 +792,13 @@ fn scan_dependencies(
         let Some(table) = entry.as_table() else {
             continue;
         };
+        let inherited = table
+            .get("workspace")
+            .and_then(toml::Value::as_bool)
+            .is_some_and(|workspace| workspace && inherited_aliases.contains(name));
         let is_rewrite = name == "amari-rewrite"
-            || table.get("package").and_then(toml::Value::as_str) == Some("amari-rewrite");
+            || table.get("package").and_then(toml::Value::as_str) == Some("amari-rewrite")
+            || inherited;
         if !is_rewrite {
             continue;
         }
@@ -812,24 +819,55 @@ fn scan_dependencies(
 }
 
 fn assert_no_smt_features(manifest: &str) {
+    assert_no_smt_features_with_workspace(manifest, None);
+}
+
+fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Option<&str>) {
+    const DEPENDENCY_KINDS: [&str; 5] = [
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+        "dev_dependencies",
+        "build_dependencies",
+    ];
     let value: toml::Value = toml::from_str(manifest).expect("valid discovery manifest");
-    let mut rewrite_aliases = BTreeSet::new();
-    for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
-        scan_dependencies(value.get(kind), kind, &mut rewrite_aliases);
+    let mut inherited_aliases = BTreeSet::new();
+    if let Some(workspace_manifest) = workspace_manifest {
+        let workspace: toml::Value =
+            toml::from_str(workspace_manifest).expect("valid workspace manifest");
+        scan_dependencies(
+            workspace
+                .get("workspace")
+                .and_then(|workspace| workspace.get("dependencies")),
+            "workspace.dependencies",
+            &BTreeSet::new(),
+            &mut inherited_aliases,
+        );
+    }
+    let mut rewrite_aliases = inherited_aliases.clone();
+    for kind in DEPENDENCY_KINDS {
+        scan_dependencies(
+            value.get(kind),
+            kind,
+            &inherited_aliases,
+            &mut rewrite_aliases,
+        );
     }
     scan_dependencies(
         value
             .get("workspace")
             .and_then(|workspace| workspace.get("dependencies")),
         "workspace.dependencies",
+        &inherited_aliases,
         &mut rewrite_aliases,
     );
     if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
         for (target, configuration) in targets {
-            for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            for kind in DEPENDENCY_KINDS {
                 scan_dependencies(
                     configuration.get(kind),
                     &format!("target.{target}.{kind}"),
+                    &inherited_aliases,
                     &mut rewrite_aliases,
                 );
             }
@@ -854,8 +892,9 @@ fn assert_no_smt_features(manifest: &str) {
 
 #[test]
 fn discovery_never_enables_or_forwards_rewrite_smt() {
-    assert_no_smt_features(include_str!("../Cargo.toml"));
-    assert_no_smt_features(include_str!("../../Cargo.toml"));
+    let workspace = include_str!("../../Cargo.toml");
+    assert_no_smt_features(workspace);
+    assert_no_smt_features_with_workspace(include_str!("../Cargo.toml"), Some(workspace));
     let manifest = include_str!("../Cargo.toml").to_ascii_lowercase();
     assert!(
         !manifest.contains("z3"),
@@ -951,6 +990,58 @@ ai = ["rewrite?/smt"]
         message.contains("feature forwarding must not enable smt: rewrite?/smt"),
         "unexpected rejection: {message}"
     );
+}
+
+#[test]
+fn manifest_guard_resolves_workspace_aliases_and_legacy_tables() {
+    let workspace = r#"
+[workspace.dependencies]
+amari_rewrite = { package = "amari-rewrite", path = "amari-rewrite", version = "0.24.1" }
+"#;
+    let inherited = r#"
+[dependencies]
+amari_rewrite = { workspace = true, features = ["completion", "smt"] }
+"#;
+    let error = std::panic::catch_unwind(|| {
+        assert_no_smt_features_with_workspace(inherited, Some(workspace))
+    })
+    .expect_err("inherited alias activation must be rejected");
+    let message = error.downcast_ref::<String>().expect("alias rejection");
+    assert!(
+        message.contains("dependencies amari_rewrite dependency must not enable smt"),
+        "unexpected rejection: {message}"
+    );
+
+    let forwarded = r#"
+[dependencies]
+amari_rewrite = { workspace = true, features = ["completion"] }
+[features]
+ai = ["amari_rewrite/smt"]
+"#;
+    let error = std::panic::catch_unwind(|| {
+        assert_no_smt_features_with_workspace(forwarded, Some(workspace))
+    })
+    .expect_err("inherited alias forwarding must be rejected");
+    let message = error.downcast_ref::<String>().expect("forward rejection");
+    assert!(
+        message.contains("feature forwarding must not enable smt: amari_rewrite/smt"),
+        "unexpected rejection: {message}"
+    );
+
+    for kind in ["dev_dependencies", "build_dependencies"] {
+        let manifest = format!(
+            "[{kind}]\namari-rewrite = {{ package = \"amari-rewrite\", features = [\"smt\"] }}\n"
+        );
+        let error = std::panic::catch_unwind(|| assert_no_smt_features(&manifest))
+            .expect_err("legacy dependency table must be rejected");
+        let message = error.downcast_ref::<String>().expect("legacy rejection");
+        assert!(
+            message.contains(&format!(
+                "{kind} amari-rewrite dependency must not enable smt"
+            )),
+            "unexpected rejection: {message}"
+        );
+    }
 }
 
 #[test]
