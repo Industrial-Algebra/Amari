@@ -1,0 +1,875 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Discovery surfacing and hard boundaries for solver-backed rewrite
+//! validation (0.25 Cohort 10, Task 53).
+//!
+//! The five capabilities are curated metadata only. `amari-discovery` never
+//! enables or forwards the `smt` feature, no solver probe descriptor or
+//! adapter exists, and no CLI/probe DTO can invoke a solver. Existing safe
+//! symbolic probes stay executable; the prohibition is specific.
+//!
+//! The test target is gated exactly like the other `rewrite_discovery_*`
+//! targets (`standard-probes`, the default).
+
+#![cfg(feature = "standard-probes")]
+
+use std::collections::BTreeSet;
+use std::fs;
+
+use amari_discovery::{
+    CandidateRetriever, CapabilityId, CapabilityRecord, Catalog, DiscoveryError, GoalSpec,
+    GraphPath, PlanGenerator, PlanStep, PlanningContext, ProbeEngine, ProjectKind, ProjectSnapshot,
+    RankedCandidate, RankingComponents, SnapshotState, StabilityTier,
+};
+use assert_cmd::Command;
+use serde_json::{json, Value};
+use tempfile::TempDir;
+
+const EQUIVALENCE: &str = "amari:amari-rewrite:smt:equivalence";
+const CONSTRAINTS: &str = "amari:amari-rewrite:smt:constraints";
+const ROUND_TRIP: &str = "amari:amari-rewrite:smt:round-trip";
+const COMPLETION_INTEGRATION: &str = "amari:amari-rewrite:smt:completion-integration";
+const SYNTHESIS_INTEGRATION: &str = "amari:amari-rewrite:smt:synthesis-integration";
+
+const SMT_FEATURE: &str = "amari-rewrite:smt";
+const COMPLETION_FEATURE: &str = "amari-rewrite:completion";
+
+const RESIDUAL_REPLAY: &str = "amari:amari-rewrite:reversible:residual-replay";
+const COMPLETION: &str = "amari:amari-rewrite:completion:knuth-bendix";
+const SYNTHESIS: &str = "amari:amari-rewrite:synthesis:inverse";
+
+const SAFE_REPLAY_PROBE: &str = "amari-probe:rewrite:residual-replay:v1";
+const SAFE_ANALYSIS_PROBE: &str = "amari-probe:rewrite:inverse-analysis:v1";
+const SAFE_SYMBOLIC_PROBE: &str = "amari-probe:rewrite:symbolic-predecessors:v1";
+const SOLVER_PROBE: &str = "amari-probe:rewrite:smt:v1";
+
+const CAPABILITIES: [&str; 5] = [
+    EQUIVALENCE,
+    CONSTRAINTS,
+    ROUND_TRIP,
+    COMPLETION_INTEGRATION,
+    SYNTHESIS_INTEGRATION,
+];
+
+/// Exact catalog probe descriptor set at the Task 49 base. Task 53 is
+/// metadata only and must not alter it.
+const BASE_PROBE_IDS: [&str; 25] = [
+    "amari-probe:cgt:nim-sum:v1",
+    "amari-probe:core:geometric-product:v1",
+    "amari-probe:dual:polynomial-derivative:v1",
+    "amari-probe:holographic:recall:v2",
+    "amari-probe:holographic:superposition:v1",
+    "amari-probe:network:shortest-path:v1",
+    "amari-probe:optimization:pareto-front:v1",
+    "amari-probe:rewrite:analysis:v1",
+    "amari-probe:rewrite:backward-search:v1",
+    "amari-probe:rewrite:bidirectional-search:v1",
+    "amari-probe:rewrite:completion:v1",
+    "amari-probe:rewrite:infer-rule:v1",
+    "amari-probe:rewrite:inverse-analysis:v1",
+    "amari-probe:rewrite:languages:v1",
+    "amari-probe:rewrite:normalize:v1",
+    "amari-probe:rewrite:predecessors:v1",
+    "amari-probe:rewrite:preimages:v1",
+    "amari-probe:rewrite:residual-replay:v1",
+    "amari-probe:rewrite:specialize:v1",
+    "amari-probe:rewrite:symbolic-predecessors:v1",
+    "amari-probe:rewrite:synthesize-inverse:v1",
+    "amari-probe:surcomplex:rational-division:v1",
+    "amari-probe:surreal:rational-arithmetic:v1",
+    "amari-probe:tropical:shortest-path:v1",
+    "amari-probe:tropical:viterbi:v1",
+];
+
+fn command_json(arguments: &[&str]) -> Value {
+    let output = Command::cargo_bin("amari")
+        .unwrap()
+        .args(arguments)
+        .arg("--json")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    serde_json::from_slice(&output).unwrap()
+}
+
+fn capability(id: &str) -> CapabilityRecord {
+    Catalog::embedded()
+        .unwrap()
+        .capabilities()
+        .iter()
+        .find(|capability| capability.id.to_string() == id)
+        .unwrap_or_else(|| panic!("missing capability {id}"))
+        .clone()
+}
+
+fn result_ids(value: &Value) -> Vec<String> {
+    value["data"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn graph_relations(value: &Value) -> Vec<(String, String, String)> {
+    value["data"]["relations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|relation| {
+            (
+                relation["from"].as_str().unwrap().to_string(),
+                relation["to"].as_str().unwrap().to_string(),
+                relation["kind"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn empty_snapshot(hash: &str) -> ProjectSnapshot {
+    ProjectSnapshot {
+        project_hash: hash.to_owned(),
+        project_kind: ProjectKind::Unknown,
+        signals: Vec::new(),
+        cargo: None,
+        rust: None,
+        platform: None,
+        npm: None,
+        typescript: None,
+        file_count: 0,
+        total_bytes: 0,
+        state: SnapshotState::Complete,
+        warnings: Vec::new(),
+        files: Vec::new(),
+    }
+}
+
+fn expected_feature_refs(id: &str) -> Vec<String> {
+    let features: &[&str] = match id {
+        EQUIVALENCE | CONSTRAINTS | ROUND_TRIP | SYNTHESIS_INTEGRATION => &[SMT_FEATURE],
+        COMPLETION_INTEGRATION => &[COMPLETION_FEATURE, SMT_FEATURE],
+        other => panic!("unexpected solver capability {other}"),
+    };
+    features
+        .iter()
+        .map(|feature| (*feature).to_owned())
+        .collect()
+}
+
+fn required_symbols(id: &str) -> &'static [&'static str] {
+    match id {
+        EQUIVALENCE => &[
+            "amari_rewrite::smt::Z3RewriteSolver",
+            "amari_rewrite::smt::Z3RewriteSolver::check_equivalence",
+            "amari_rewrite::smt::EquivalenceCertificate",
+            "amari_rewrite::smt::EquivalenceEvidence",
+        ],
+        CONSTRAINTS => &[
+            "amari_rewrite::smt::Z3RelationValidator",
+            "amari_rewrite::smt::Z3RelationValidator::check_constraints",
+            "amari_rewrite::smt::ConstraintCertificate",
+            "amari_rewrite::smt::ConstraintVerdict",
+        ],
+        ROUND_TRIP => &[
+            "amari_rewrite::smt::Z3RelationValidator::check_round_trip",
+            "amari_rewrite::smt::RoundTripCertificate",
+            "amari_rewrite::smt::RoundTripEvidence",
+        ],
+        COMPLETION_INTEGRATION => &[
+            "amari_rewrite::smt::integrate_completion_candidates",
+            "amari_rewrite::smt::check_completion_preservation",
+            "amari_rewrite::smt::CompletionCandidateVerdict",
+            "amari_rewrite::smt::CompletionPreservation",
+            "amari_rewrite::smt::SolverSupport",
+        ],
+        SYNTHESIS_INTEGRATION => &[
+            "amari_rewrite::smt::attach_synthesis_evidence",
+            "amari_rewrite::smt::SynthesisIntegration",
+            "amari_rewrite::smt::SynthesisEvidence",
+            "amari_rewrite::smt::SolverSupport",
+        ],
+        other => panic!("unexpected solver capability {other}"),
+    }
+}
+
+fn ranked_candidate(id: &str) -> RankedCandidate {
+    let target: CapabilityId = id.parse().unwrap();
+    RankedCandidate {
+        capability_id: target.clone(),
+        path: GraphPath {
+            target: target.clone(),
+            source_seed: target.clone(),
+            capabilities: vec![target],
+            steps: Vec::new(),
+            total_cost: 0.0,
+        },
+        components: RankingComponents {
+            applicability: 1.0,
+            evidence: 0.8,
+            effort: 0.2,
+            maturity: 1.0,
+            runtime: 0.2,
+            platform: 1.0,
+            verification: 0.5,
+            risk: 0.1,
+        },
+        objectives: [0.0, 0.2, 0.2, 0.0, 0.2, 0.0, 0.5, 0.1],
+        confidence: 0.8,
+        evidence: Vec::new(),
+        validated_assumptions: Vec::new(),
+    }
+}
+
+fn plan_context(project_kind: ProjectKind, statement: &str) -> PlanningContext {
+    PlanningContext {
+        snapshot: ProjectSnapshot {
+            project_kind,
+            ..empty_snapshot("solver-metadata-project")
+        },
+        goal: GoalSpec {
+            statement: statement.to_owned(),
+            constraints: Vec::new(),
+        },
+        probe_results: Vec::new(),
+    }
+}
+
+fn feature_steps(plan: &amari_discovery::CandidatePlan) -> Vec<(String, String)> {
+    plan.steps
+        .iter()
+        .filter_map(|step| match step {
+            PlanStep::Feature {
+                package, feature, ..
+            } => Some((package.clone(), feature.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn smt_step() -> (String, String) {
+    ("amari-rewrite".to_owned(), "smt".to_owned())
+}
+
+fn completion_step() -> (String, String) {
+    ("amari-rewrite".to_owned(), "completion".to_owned())
+}
+
+#[test]
+fn semantic_catalog_marks_solver_capabilities_experimental_and_probe_free() {
+    let catalog = Catalog::embedded().unwrap();
+    let known: BTreeSet<String> = catalog
+        .capabilities()
+        .iter()
+        .map(|capability| capability.id.to_string())
+        .collect();
+    for id in CAPABILITIES {
+        assert!(known.contains(id), "missing solver capability {id}");
+    }
+
+    for id in CAPABILITIES {
+        let record = capability(id);
+        assert_eq!(
+            record.stability,
+            StabilityTier::Experimental,
+            "{id} must carry the experimental designation"
+        );
+        assert_eq!(
+            record.crate_refs,
+            vec!["amari-rewrite".to_string()],
+            "{id} must name only the rewrite crate"
+        );
+        assert_eq!(
+            record.feature_refs,
+            expected_feature_refs(id),
+            "{id} must advertise exactly its documented feature gate"
+        );
+        assert!(
+            record.probe_refs.is_empty(),
+            "{id} must not claim a probe: solver validation is catalog-only"
+        );
+        assert!(
+            !record.symbol_refs.is_empty(),
+            "{id} must name the symbols it curates"
+        );
+        assert!(!record.aliases.is_empty(), "{id} must offer search aliases");
+        assert!(
+            !record.concepts.is_empty(),
+            "{id} must classify its concepts"
+        );
+    }
+}
+
+#[test]
+fn structural_catalog_resolves_every_solver_symbol_and_feature() {
+    let catalog = Catalog::embedded().unwrap();
+    let rewrite = catalog
+        .crates()
+        .iter()
+        .find(|record| record.name == "amari-rewrite")
+        .expect("amari-rewrite structural record");
+
+    let default = rewrite
+        .features
+        .iter()
+        .find(|feature| feature.name == "default")
+        .expect("default feature");
+    assert_eq!(
+        default.enables,
+        vec!["std".to_string()],
+        "the default feature must not enable smt"
+    );
+    let smt = rewrite
+        .features
+        .iter()
+        .find(|feature| feature.name == "smt")
+        .expect("the structural catalog must record the non-default smt feature");
+    assert!(
+        smt.enables.iter().any(|edge| edge == "dep:z3"),
+        "smt must enable the dependency-managed vendored solver: {:?}",
+        smt.enables
+    );
+    assert!(
+        smt.enables.iter().any(|edge| edge == "std"),
+        "smt must imply std: {:?}",
+        smt.enables
+    );
+    assert!(
+        !smt.enables.iter().any(|edge| edge == "completion"),
+        "smt must not imply completion"
+    );
+    assert!(
+        rewrite
+            .features
+            .iter()
+            .any(|feature| feature.name == "completion"),
+        "the structural catalog must record the completion feature"
+    );
+    assert!(
+        rewrite
+            .cfg_gates
+            .iter()
+            .any(|gate| gate.path == "amari_rewrite::smt" && gate.gate == "feature(\"smt\")"),
+        "the structural catalog must gate the smt module on feature(\"smt\")"
+    );
+
+    let item_paths: BTreeSet<&str> = rewrite
+        .items
+        .iter()
+        .map(|item| item.path.as_str())
+        .collect();
+    for id in CAPABILITIES {
+        let record = capability(id);
+        for symbol in required_symbols(id) {
+            assert!(
+                record
+                    .symbol_refs
+                    .iter()
+                    .any(|reference| reference == symbol),
+                "{id} must curate the required symbol {symbol}: {:?}",
+                record.symbol_refs
+            );
+            assert!(
+                item_paths.contains(symbol),
+                "{id} references {symbol}, which the structural catalog does not record"
+            );
+        }
+        for symbol in &record.symbol_refs {
+            assert!(
+                item_paths.contains(symbol.as_str()),
+                "{id} references {symbol}, which the structural catalog does not record"
+            );
+        }
+    }
+
+    assert!(
+        catalog
+            .crates()
+            .iter()
+            .all(|record| record.name != "amari-discovery"),
+        "amari-discovery must never index itself"
+    );
+}
+
+#[test]
+fn search_finds_each_solver_capability_by_stable_term() {
+    let queries = [
+        (EQUIVALENCE, "solver-backed equivalence"),
+        (CONSTRAINTS, "residual constraints"),
+        (ROUND_TRIP, "residual round trip"),
+        (COMPLETION_INTEGRATION, "completion solver evidence"),
+        (SYNTHESIS_INTEGRATION, "synthesis solver evidence"),
+    ];
+    for (id, query) in queries {
+        let ids = result_ids(&command_json(&["discover", "search", query]));
+        assert!(
+            ids.iter().any(|result| result == id),
+            "search for `{query}` should find {id}: {ids:?}"
+        );
+    }
+}
+
+#[test]
+fn detail_exposes_smt_gate_and_truthful_boundaries() {
+    for id in CAPABILITIES {
+        let value = command_json(&["discover", "detail", id]);
+        assert_eq!(value["data"]["id"], id);
+        assert_eq!(
+            value["data"]["stability"], "experimental",
+            "{id} must render the experimental tier"
+        );
+        let features: Vec<String> = value["data"]["feature_refs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|feature| feature.as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(
+            features,
+            expected_feature_refs(id),
+            "detail for {id} must expose its exact feature gate"
+        );
+        let description = value["data"]["description"].as_str().unwrap();
+        match id {
+            EQUIVALENCE => {
+                assert!(description.contains("proved"));
+                assert!(description.contains("refuted"));
+                assert!(description.contains("unknown"));
+                assert!(description.contains("unsatisfiable"));
+            }
+            CONSTRAINTS => {
+                assert!(description.contains("core normalization"));
+                assert!(description.contains("unsatisfiable"));
+                assert!(description.contains("unsupported"));
+            }
+            ROUND_TRIP => {
+                assert!(description.contains("exactly"));
+                assert!(description.contains("theory-equal"));
+                assert!(description.contains("proved"));
+            }
+            COMPLETION_INTEGRATION => {
+                assert!(description.contains("original directed system"));
+                assert!(description.contains("preservation"));
+                assert!(description.contains("solver support"));
+            }
+            SYNTHESIS_INTEGRATION => {
+                assert!(description.contains("provenance-checked"));
+                assert!(description.contains("core replay"));
+                assert!(description.contains("never promotes"));
+            }
+            other => panic!("unexpected solver capability {other}"),
+        }
+        let probes = value["data"]["probe_refs"].as_array().unwrap();
+        assert!(
+            probes.is_empty(),
+            "detail for {id} must not advertise a probe: {probes:?}"
+        );
+    }
+}
+
+#[test]
+fn graph_carries_every_required_solver_relation() {
+    let expected = [
+        (EQUIVALENCE, CONSTRAINTS, "supports"),
+        (EQUIVALENCE, ROUND_TRIP, "supports"),
+        (EQUIVALENCE, COMPLETION_INTEGRATION, "supports"),
+        (EQUIVALENCE, SYNTHESIS_INTEGRATION, "supports"),
+        (RESIDUAL_REPLAY, CONSTRAINTS, "produces_input_for"),
+        (RESIDUAL_REPLAY, ROUND_TRIP, "produces_input_for"),
+        (COMPLETION, COMPLETION_INTEGRATION, "produces_input_for"),
+        (SYNTHESIS, SYNTHESIS_INTEGRATION, "produces_input_for"),
+    ];
+    for (from, to, kind) in expected {
+        let relations = graph_relations(&command_json(&["discover", "graph", from]));
+        assert!(
+            relations
+                .iter()
+                .any(|(source, target, actual)| source == from && target == to && actual == kind),
+            "graph for {from} must carry {kind} -> {to}: {relations:?}"
+        );
+    }
+}
+
+#[test]
+fn recommendation_recalls_solver_equivalence_for_validation_goal() {
+    let catalog = Catalog::embedded().unwrap();
+    let retriever = CandidateRetriever::default();
+    let candidates = retriever
+        .retrieve(
+            &catalog,
+            &empty_snapshot("solver-equivalence-project"),
+            "solver-backed equivalence certificate for rewrite validation",
+        )
+        .unwrap();
+    let equivalence = candidates
+        .iter()
+        .find(|candidate| candidate.capability_id.to_string() == EQUIVALENCE)
+        .unwrap_or_else(|| {
+            panic!(
+                "recommendation recall must surface {EQUIVALENCE}: {:?}",
+                candidates
+                    .iter()
+                    .map(|candidate| candidate.capability_id.to_string())
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        equivalence.retrieval_score.is_finite() && equivalence.retrieval_score > 0.0,
+        "recalled equivalence must carry a finite positive retrieval score"
+    );
+    assert!(
+        equivalence
+            .matched_evidence
+            .iter()
+            .any(|term| term == "solver"),
+        "recalled equivalence must match on the solver evidence: {:?}",
+        equivalence.matched_evidence
+    );
+}
+
+#[test]
+fn recommendation_recalls_round_trip_and_completion_evidence() {
+    let catalog = Catalog::embedded().unwrap();
+    let retriever = CandidateRetriever::default();
+
+    let round_trip = retriever
+        .retrieve(
+            &catalog,
+            &empty_snapshot("round-trip-project"),
+            "residual round-trip law validation",
+        )
+        .unwrap();
+    let candidate = round_trip
+        .iter()
+        .find(|candidate| candidate.capability_id.to_string() == ROUND_TRIP)
+        .unwrap_or_else(|| {
+            panic!(
+                "recommendation recall must surface {ROUND_TRIP}: {:?}",
+                round_trip
+                    .iter()
+                    .map(|candidate| candidate.capability_id.to_string())
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        candidate.retrieval_score.is_finite() && candidate.retrieval_score > 0.0,
+        "recalled round-trip capability must carry a finite positive retrieval score"
+    );
+
+    let completion = retriever
+        .retrieve(
+            &catalog,
+            &empty_snapshot("completion-evidence-project"),
+            "completion preservation solver evidence",
+        )
+        .unwrap();
+    let candidate = completion
+        .iter()
+        .find(|candidate| candidate.capability_id.to_string() == COMPLETION_INTEGRATION)
+        .unwrap_or_else(|| {
+            panic!(
+                "recommendation recall must surface {COMPLETION_INTEGRATION}: {:?}",
+                completion
+                    .iter()
+                    .map(|candidate| candidate.capability_id.to_string())
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        candidate.retrieval_score.is_finite() && candidate.retrieval_score > 0.0,
+        "recalled completion capability must carry a finite positive retrieval score"
+    );
+}
+
+#[test]
+fn solver_only_plans_do_not_pull_completion_or_guidance_features() {
+    let catalog = Catalog::embedded().unwrap();
+    let context = plan_context(ProjectKind::RustCargo, "use solver evidence only");
+    for id in [EQUIVALENCE, CONSTRAINTS, ROUND_TRIP, SYNTHESIS_INTEGRATION] {
+        let plan = PlanGenerator::default()
+            .generate(&catalog, &context, &ranked_candidate(id))
+            .expect("solver-only plan generates");
+        assert_eq!(
+            feature_steps(&plan),
+            vec![smt_step()],
+            "{id} must pull only the smt feature"
+        );
+    }
+}
+
+#[test]
+fn completion_plan_pulls_exactly_completion_and_smt() {
+    let catalog = Catalog::embedded().unwrap();
+    let context = plan_context(ProjectKind::RustCargo, "validate completion candidates");
+    let plan = PlanGenerator::default()
+        .generate(
+            &catalog,
+            &context,
+            &ranked_candidate(COMPLETION_INTEGRATION),
+        )
+        .expect("completion evidence plan generates");
+    assert_eq!(
+        feature_steps(&plan),
+        vec![completion_step(), smt_step()],
+        "completion evidence must advertise completion and smt only"
+    );
+}
+
+#[test]
+fn catalog_probe_descriptor_set_is_unchanged_and_solver_free() {
+    let catalog = Catalog::embedded().unwrap();
+    let actual: BTreeSet<String> = catalog
+        .probes()
+        .iter()
+        .map(|probe| probe.id.to_string())
+        .collect();
+    let expected: BTreeSet<String> = BASE_PROBE_IDS.iter().map(|id| (*id).to_owned()).collect();
+    assert_eq!(
+        actual, expected,
+        "Task 53 is metadata only: the catalog probe descriptor set must equal the base set"
+    );
+    assert_eq!(catalog.probes().len(), BASE_PROBE_IDS.len());
+
+    for probe in catalog.probes() {
+        let id = probe.id.to_string();
+        let schema_text = format!("{} {}", probe.input_schema, probe.output_schema);
+        let capability = probe.capability_id.to_string();
+        for forbidden in ["smt", "solver", "z3"] {
+            assert!(
+                !id.to_ascii_lowercase().contains(forbidden),
+                "probe id `{id}` must not expose a solver probe"
+            );
+            assert!(
+                !capability.to_ascii_lowercase().contains(forbidden),
+                "probe `{id}` belongs to a solver capability"
+            );
+            assert!(
+                !schema_text.to_ascii_lowercase().contains(forbidden),
+                "probe `{id}` schema must not expose solver authority"
+            );
+        }
+    }
+
+    for id in CAPABILITIES {
+        assert!(
+            capability(id).probe_refs.is_empty(),
+            "{id} must remain catalog-only"
+        );
+    }
+}
+
+#[test]
+fn safe_symbolic_probes_remain_executable_and_solver_probe_is_unknown() {
+    let engine = ProbeEngine::new().unwrap();
+    for safe in [SAFE_REPLAY_PROBE, SAFE_ANALYSIS_PROBE, SAFE_SYMBOLIC_PROBE] {
+        let id = safe.parse().unwrap();
+        assert!(
+            engine.is_executable(&id),
+            "{safe} must stay executable; the solver prohibition is specific"
+        );
+    }
+
+    let solver = SOLVER_PROBE.parse().unwrap();
+    assert!(!engine.is_executable(&solver));
+    match engine.execute(&solver, &json!({})) {
+        Err(DiscoveryError::InvalidInput(message)) => assert_eq!(
+            message, "unknown probe `amari-probe:rewrite:smt:v1`",
+            "the library rejection payload must be exact"
+        ),
+        other => panic!("expected an unknown-probe rejection, got {other:?}"),
+    }
+}
+
+#[test]
+fn cli_rejects_solver_probe_with_exact_payload() {
+    let temporary = TempDir::new().unwrap();
+    let input = temporary.path().join("solver-probe.json");
+    fs::write(&input, b"{}").unwrap();
+
+    let output = Command::cargo_bin("amari")
+        .unwrap()
+        .args([
+            "probe",
+            "run",
+            SOLVER_PROBE,
+            "--input",
+            input.to_str().unwrap(),
+            "--json",
+        ])
+        .assert()
+        .failure()
+        .code(2)
+        .get_output()
+        .stderr
+        .clone();
+    let error: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(
+        error,
+        json!({
+            "details": {"exit_code": 2},
+            "kind": "invalid_input",
+            "message": "invalid input: unknown probe `amari-probe:rewrite:smt:v1`"
+        }),
+        "the CLI solver-probe rejection payload must be exact"
+    );
+}
+
+fn collect_manifest_strings(value: &toml::Value, output: &mut Vec<String>) {
+    match value {
+        toml::Value::String(text) => output.push(text.clone()),
+        toml::Value::Array(values) => {
+            for value in values {
+                collect_manifest_strings(value, output);
+            }
+        }
+        toml::Value::Table(table) => {
+            for value in table.values() {
+                collect_manifest_strings(value, output);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn assert_no_smt_features(manifest: &str) {
+    let value: toml::Value = toml::from_str(manifest).expect("valid discovery manifest");
+    for (section, dependencies) in [
+        ("dependencies", value.get("dependencies")),
+        (
+            "workspace.dependencies",
+            value
+                .get("workspace")
+                .and_then(|workspace| workspace.get("dependencies")),
+        ),
+    ] {
+        let Some(rewrite) = dependencies
+            .and_then(|table| table.get("amari-rewrite"))
+            .and_then(toml::Value::as_table)
+        else {
+            continue;
+        };
+        assert!(
+            !rewrite
+                .get("features")
+                .and_then(toml::Value::as_array)
+                .is_some_and(|features| {
+                    features
+                        .iter()
+                        .any(|feature| feature.as_str() == Some("smt"))
+                }),
+            "the {section} amari-rewrite dependency must not enable smt"
+        );
+    }
+
+    let mut strings = Vec::new();
+    if let Some(features) = value.get("features").and_then(toml::Value::as_table) {
+        for definition in features.values() {
+            collect_manifest_strings(definition, &mut strings);
+        }
+    }
+    for reference in strings {
+        assert!(
+            reference != "amari-rewrite/smt",
+            "feature forwarding must not enable smt: {reference}"
+        );
+    }
+}
+
+#[test]
+fn discovery_never_enables_or_forwards_rewrite_smt() {
+    assert_no_smt_features(include_str!("../Cargo.toml"));
+    assert_no_smt_features(include_str!("../../Cargo.toml"));
+    let manifest = include_str!("../Cargo.toml").to_ascii_lowercase();
+    assert!(
+        !manifest.contains("z3"),
+        "amari-discovery must not depend on, or textually forward, the solver"
+    );
+}
+
+#[test]
+fn manifest_guard_rejects_direct_and_nested_smt_forwarding() {
+    let direct = r#"
+[dependencies]
+amari-rewrite = { workspace = true, features = ["smt"] }
+"#;
+    let error = std::panic::catch_unwind(|| assert_no_smt_features(direct))
+        .expect_err("a direct smt feature must be rejected");
+    let message = error
+        .downcast_ref::<String>()
+        .expect("a formatted feature rejection");
+    assert!(
+        message.contains("the dependencies amari-rewrite dependency must not enable smt"),
+        "unexpected rejection: {message}"
+    );
+
+    let nested = r#"
+[workspace.dependencies]
+amari-rewrite = { path = "amari-rewrite", features = ["smt"] }
+[dependencies]
+amari-rewrite = { workspace = true, features = ["completion"] }
+"#;
+    let error = std::panic::catch_unwind(|| assert_no_smt_features(nested))
+        .expect_err("an inherited workspace smt feature must be rejected");
+    let message = error
+        .downcast_ref::<String>()
+        .expect("a formatted feature rejection");
+    assert!(
+        message.contains("workspace.dependencies amari-rewrite dependency must not enable smt"),
+        "unexpected rejection: {message}"
+    );
+
+    let forwarded = r#"
+[dependencies]
+amari-rewrite = { workspace = true, features = ["completion"] }
+[features]
+ai = ["amari-rewrite/smt"]
+"#;
+    let error = std::panic::catch_unwind(|| assert_no_smt_features(forwarded))
+        .expect_err("a feature forward must be rejected");
+    let message = error
+        .downcast_ref::<String>()
+        .expect("a formatted feature rejection");
+    assert!(
+        message.contains("feature forwarding must not enable smt"),
+        "unexpected rejection: {message}"
+    );
+}
+
+#[test]
+fn catalog_human_text_has_no_raw_solver_or_native_details() {
+    for id in CAPABILITIES {
+        let record = capability(id);
+        let mut text = format!(
+            "{} {} {} {}",
+            record.name,
+            record.description,
+            record.aliases.join(" "),
+            record.concepts.join(" ")
+        )
+        .to_ascii_lowercase();
+        text.push(' ');
+        for forbidden in [
+            "z3",
+            "z3-src",
+            "libz3",
+            "cmake",
+            "gh-release",
+            "target/",
+            "/home/",
+            "/tmp/",
+            "model text",
+            "diagnostic",
+            "native",
+            "dlopen",
+            "download",
+            "external process",
+            "executable",
+        ] {
+            assert!(
+                !text.contains(forbidden),
+                "{id} exposes raw solver/native detail `{forbidden}`: {text}"
+            );
+        }
+    }
+}

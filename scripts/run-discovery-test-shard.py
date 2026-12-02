@@ -95,6 +95,7 @@ SHARDS: dict[str, tuple[str, ...]] = {
         "rewrite_discovery_neural",
         "rewrite_discovery_preimages",
         "rewrite_discovery_relations",
+        "rewrite_discovery_smt",
         "rewrite_discovery_synthesis",
         "shell",
         "shell_agent_contract",
