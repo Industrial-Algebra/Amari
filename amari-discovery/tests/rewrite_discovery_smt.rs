@@ -999,9 +999,6 @@ fn parent_workspace_manifest(_member_manifest: &str) -> Result<Option<String>, S
         .join("Cargo.toml")
         .canonicalize()
         .map_err(|error| format!("cannot canonicalize workspace manifest: {error}"))?;
-    if workspace_manifest == current {
-        return Ok(None);
-    }
     let members = metadata
         .get("workspace_members")
         .and_then(Value::as_array)
@@ -1021,7 +1018,6 @@ fn parent_workspace_manifest(_member_manifest: &str) -> Result<Option<String>, S
             .map_err(|error| format!("cannot canonicalize package manifest {path}: {error}"))?;
         if canonical == current {
             member_package = Some(package);
-            break;
         }
     }
     let member_package = member_package.ok_or_else(|| {
@@ -1031,10 +1027,15 @@ fn parent_workspace_manifest(_member_manifest: &str) -> Result<Option<String>, S
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| String::from("Cargo member package omitted its id"))?;
-    if !members
+    let member_ids: BTreeSet<&str> = members
         .iter()
-        .any(|member| member.as_str() == Some(member_id))
-    {
+        .map(|member| {
+            member
+                .as_str()
+                .ok_or_else(|| String::from("Cargo workspace_members contained a non-string id"))
+        })
+        .collect::<Result<_, _>>()?;
+    if !member_ids.contains(member_id) {
         return Ok(None);
     }
     fs::read_to_string(workspace_manifest)
