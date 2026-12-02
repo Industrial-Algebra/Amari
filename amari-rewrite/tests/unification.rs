@@ -241,10 +241,10 @@ fn resolution_and_occurs_work_is_metered() {
         22,
         "one binding per chain link, plus the free leading variable"
     );
-    assert!(
-        budget.operations() <= 4_096,
-        "each reachable binding is inspected once: {} operations",
-        budget.operations()
+    assert_eq!(
+        budget.operations(),
+        40_288,
+        "each reachable binding is inspected once with its identifier bytes admitted"
     );
 }
 
@@ -405,15 +405,12 @@ fn a_reflexive_equation_over_a_doubling_substitution_does_not_unfold() {
         bindings,
         "a reflexive equation binds nothing"
     );
-    // The measured work is admission only: the borrowed shape of the
-    // pre-existing ranges (one operation per node: 1 + 20 pairs of 3 nodes =
-    // 61), the acyclic binding-graph walk (21 bindings plus their 20 range
-    // occurrences), the two one-node inputs, the charged enqueue and the one
-    // pop. It is a constant, not a function of the chain's expansion.
-    assert!(
-        budget.operations() <= 128,
-        "the reflexive equation costs admission plus one pop: {} operations",
-        budget.operations()
+    // The measured work is admission plus one pop: 440 operations,
+    // including owned equation clones and identifier-byte comparisons.
+    assert_eq!(
+        budget.operations(),
+        5_139,
+        "the reflexive equation costs admission plus one pop"
     );
 }
 

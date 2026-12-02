@@ -124,6 +124,18 @@ impl Term {
         <Self as Rewritable>::subterm(self, path)
     }
 
+    /// Borrow a mutable subterm by path for one in-place replacement.
+    pub(crate) fn subterm_mut(&mut self, path: &Path) -> Option<&mut Self> {
+        let mut current = self;
+        for &index in path.as_slice() {
+            let Self::Sym(_, args) = current else {
+                return None;
+            };
+            current = args.get_mut(index)?;
+        }
+        Some(current)
+    }
+
     /// Return a new term with a subterm replaced.
     pub fn replace_at(&self, path: &Path, replacement: Self) -> RewriteResult<Self> {
         <Self as Rewritable>::replace_at(self, path, replacement)

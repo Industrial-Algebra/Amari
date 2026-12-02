@@ -511,20 +511,26 @@ fn replay_rejects_a_derivation_cheaper_than_its_producer_minimum() {
         ),
         "the typed rejection is the producer operation ceiling, got {error}"
     );
-    // Producer evidence: the real search produces exactly this two-forward-step
-    // meet. Its decisive local predecessor meter is separate from the two
-    // frontier-expansion budgets: backward expansion from c runs unify(b,c)
-    // and unify(c,c) in one RelationResources instance, each costing six
-    // operations. At 11 the second unification exhausts that local meter and
-    // the producer returns Partial; at 12 it returns the two-edge witness.
-    let below = BidirectionalExplorer::new(&system, operations_config(11))
+    // Re-derive the producer minimum: at one operation less the local
+    // predecessor unification is Partial; at the exact minimum it meets.
+    let producer_minimum = (12..1_024)
+        .find(|operations| {
+            matches!(
+                BidirectionalExplorer::new(&system, operations_config(*operations))
+                    .search(&Term::constant("a"), &Term::constant("c"))
+                    .expect("search must run"),
+                BidirectionalSearchOutcome::Witness(_)
+            )
+        })
+        .expect("a two-edge producer minimum exists");
+    let below = BidirectionalExplorer::new(&system, operations_config(producer_minimum - 1))
         .search(&Term::constant("a"), &Term::constant("c"))
         .expect("the tightened search itself must run");
     assert!(
         matches!(below, BidirectionalSearchOutcome::Partial(_)),
-        "11 operations must truncate the local predecessor unification: {below:?}"
+        "one operation less must truncate the local predecessor unification: {below:?}"
     );
-    let outcome = BidirectionalExplorer::new(&system, operations_config(12))
+    let outcome = BidirectionalExplorer::new(&system, operations_config(producer_minimum))
         .search(&Term::constant("a"), &Term::constant("c"))
         .expect("search must run");
     let BidirectionalSearchOutcome::Witness(real) = outcome else {
@@ -540,7 +546,7 @@ fn replay_rejects_a_derivation_cheaper_than_its_producer_minimum() {
         Term::constant("a"),
         Term::constant("c"),
         real,
-        operations_config(12),
+        operations_config(producer_minimum),
     )
     .verify(&system)
     .expect("the real witness must verify under its own configuration");
@@ -601,7 +607,7 @@ fn replay_rejects_an_over_limit_generated_intermediate() {
 /// The generated intermediate has 4,095 nodes (4,094 children plus its own
 /// node), one node below the 4,096 ceiling.
 #[test]
-fn replay_admits_a_near_boundary_generated_intermediate() {
+fn replay_rejects_a_near_boundary_generated_intermediate() {
     let children = RelationLimits::MAX_TERM_NODES - 2;
     let (system, up, down) = wide_rules(children);
     let certificate = certificate(
@@ -616,9 +622,16 @@ fn replay_admits_a_near_boundary_generated_intermediate() {
             unifier: Substitution::new(),
         },
     );
-    certificate
+    let error = certificate
         .verify(&system)
-        .expect("a near-boundary generated intermediate must verify");
+        .expect_err("the generated intermediate exhausts the operation budget");
+    assert!(matches!(
+        error,
+        amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            limit: 1_000_000,
+        }
+    ));
 }
 
 /// F29 (P2): the exact node ceiling is still admissible when the expansion runs

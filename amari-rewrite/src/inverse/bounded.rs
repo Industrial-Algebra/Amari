@@ -69,6 +69,36 @@ fn limit(resource: &'static str, ceiling: usize) -> RewriteError {
     }
 }
 
+fn contains_variable<'a>(
+    set: &BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let comparisons = set.len().max(1);
+    resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
+    Ok(set.contains(variable))
+}
+
+fn insert_variable<'a>(
+    set: &mut BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let comparisons = set.len().max(1);
+    resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
+    Ok(set.insert(variable))
+}
+
+fn remove_variable<'a>(
+    set: &mut BTreeSet<&'a Variable>,
+    variable: &'a Variable,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let comparisons = set.len().max(1);
+    resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
+    Ok(set.remove(variable))
+}
+
 /// A borrowed measurement rejection with the observed value preserved.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BorrowedMeasurementError {
@@ -237,11 +267,11 @@ pub(crate) fn measure_borrowed_with_identifiers(
 /// inevitable, and pushed 4,000 further children before rejecting (F29, PR #384
 /// round 5). Counting every Enter frame is still a lower bound, so an expansion
 /// of exactly the ceiling stays admissible (F17).
-fn measure_apply(
+fn measure_apply_detailed(
     substitution: &Substitution,
     term: &Term,
     resources: &mut RelationResources,
-) -> RewriteResult<TermShape> {
+) -> RewriteResult<ApplicationMeasure> {
     enum Frame<'a> {
         Enter(&'a Term, usize),
         Leave(&'a Variable),
@@ -250,6 +280,7 @@ fn measure_apply(
     let max_depth = resources.max_term_depth();
     let mut visiting: BTreeSet<&Variable> = BTreeSet::new();
     let mut nodes = 0usize;
+    let mut identifier_bytes = 0usize;
     let mut depth = 1usize;
     let mut stack: Vec<Frame<'_>> = Vec::from([Frame::Enter(term, 1)]);
     // Pending Enter frames on the stack, each of which is guaranteed to
@@ -258,7 +289,7 @@ fn measure_apply(
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Leave(variable) => {
-                let _ = visiting.remove(variable);
+                let _ = remove_variable(&mut visiting, variable, resources)?;
             }
             Frame::Enter(node, node_depth) => {
                 pending_enters = pending_enters.saturating_sub(1);
@@ -268,15 +299,22 @@ fn measure_apply(
                     // contributes no node of its own and does not add depth.
                     // Re-entering a variable already being resolved is the
                     // fixed point: the variable is left in place.
-                    Term::Var(variable) if !visiting.contains(variable) => {
-                        match substitution.get_var(variable) {
+                    Term::Var(variable) if !contains_variable(&visiting, variable, resources)? => {
+                        match substitution.get_var_metered(variable, resources)? {
                             Some(bound) => {
-                                let _ = visiting.insert(variable);
+                                if pending_enters.saturating_add(1)
+                                    > resources.remaining_operations()
+                                {
+                                    return Err(limit("operations", resources.max_operations()));
+                                }
+                                let _ = insert_variable(&mut visiting, variable, resources)?;
                                 stack.push(Frame::Leave(variable));
                                 stack.push(Frame::Enter(bound, node_depth));
                                 pending_enters = pending_enters.saturating_add(1);
                             }
                             None => {
+                                identifier_bytes =
+                                    identifier_bytes.saturating_add(variable.as_str().len());
                                 nodes = nodes.saturating_add(1);
                                 if nodes > max_nodes {
                                     return Err(limit("term nodes", max_nodes));
@@ -288,7 +326,8 @@ fn measure_apply(
                             }
                         }
                     }
-                    Term::Var(_) => {
+                    Term::Var(variable) => {
+                        identifier_bytes = identifier_bytes.saturating_add(variable.as_str().len());
                         nodes = nodes.saturating_add(1);
                         if nodes > max_nodes {
                             return Err(limit("term nodes", max_nodes));
@@ -298,7 +337,8 @@ fn measure_apply(
                         }
                         depth = depth.max(node_depth);
                     }
-                    Term::Sym(_, args) => {
+                    Term::Sym(symbol, args) => {
+                        identifier_bytes = identifier_bytes.saturating_add(symbol.as_str().len());
                         nodes = nodes.saturating_add(1);
                         if nodes > max_nodes {
                             return Err(limit("term nodes", max_nodes));
@@ -319,6 +359,14 @@ fn measure_apply(
                         if pending > max_nodes {
                             return Err(limit("term nodes", max_nodes));
                         }
+                        if pending_enters.saturating_add(args.len())
+                            > resources.remaining_operations()
+                        {
+                            return Err(limit("operations", resources.max_operations()));
+                        }
+                        if !args.is_empty() && node_depth + 1 > max_depth {
+                            return Err(limit("term depth", max_depth));
+                        }
                         for arg in args.iter().rev() {
                             stack.push(Frame::Enter(arg, node_depth + 1));
                             pending_enters = pending_enters.saturating_add(1);
@@ -328,7 +376,40 @@ fn measure_apply(
             }
         }
     }
-    Ok(TermShape { nodes, depth })
+    Ok(ApplicationMeasure {
+        shape: TermShape { nodes, depth },
+        identifier_bytes,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ApplicationMeasure {
+    pub(crate) shape: TermShape,
+    pub(crate) identifier_bytes: usize,
+}
+
+/// Apply a MATCHER substitution under the relation budget. The result shape
+/// and output identifier bytes are charged before any fragment materializes.
+#[cfg(test)]
+pub(crate) fn apply_matcher_checked(
+    substitution: &Substitution,
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<Term> {
+    let measured = measure_matcher_detailed(substitution, term, resources)?;
+    apply_matcher_with_measure(substitution, term, measured, resources)
+}
+
+/// Build an already measured matcher application without traversing it again.
+pub(crate) fn apply_matcher_with_measure(
+    substitution: &Substitution,
+    term: &Term,
+    measured: ApplicationMeasure,
+    resources: &mut RelationResources,
+) -> RewriteResult<Term> {
+    resources.record_operations(measured.identifier_bytes)?;
+    resources.record_term(measured.shape.nodes, measured.shape.depth)?;
+    substitution.apply_matcher_metered(term, resources)
 }
 
 /// Apply a substitution to a term under the relation budget.
@@ -341,13 +422,18 @@ pub(crate) fn apply_checked(
     term: &Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<Term> {
-    let shape = measure_apply(substitution, term, resources)?;
-    resources.record_term(shape.nodes, shape.depth)?;
-    Ok(build_apply(substitution, term))
+    let measured = measure_apply_detailed(substitution, term, resources)?;
+    resources.record_operations(measured.identifier_bytes)?;
+    resources.record_term(measured.shape.nodes, measured.shape.depth)?;
+    build_apply(substitution, term, resources)
 }
 
 /// Materialize a substitution application that has already been preflighted.
-fn build_apply(substitution: &Substitution, term: &Term) -> Term {
+fn build_apply(
+    substitution: &Substitution,
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<Term> {
     enum Frame<'a> {
         Enter(&'a Term),
         Leave(&'a Variable),
@@ -359,7 +445,7 @@ fn build_apply(substitution: &Substitution, term: &Term) -> Term {
     while let Some(frame) = stack.pop() {
         match frame {
             Frame::Leave(variable) => {
-                let _ = visiting.remove(variable);
+                let _ = remove_variable(&mut visiting, variable, resources)?;
             }
             Frame::Build(symbol, arity) => {
                 let start = built.len() - arity;
@@ -367,10 +453,10 @@ fn build_apply(substitution: &Substitution, term: &Term) -> Term {
                 built.push(Term::Sym(symbol.clone(), args));
             }
             Frame::Enter(node) => match node {
-                Term::Var(variable) if !visiting.contains(variable) => {
-                    match substitution.get_var(variable) {
+                Term::Var(variable) if !contains_variable(&visiting, variable, resources)? => {
+                    match substitution.get_var_metered(variable, resources)? {
                         Some(bound) => {
-                            let _ = visiting.insert(variable);
+                            let _ = insert_variable(&mut visiting, variable, resources)?;
                             stack.push(Frame::Leave(variable));
                             stack.push(Frame::Enter(bound));
                         }
@@ -387,9 +473,9 @@ fn build_apply(substitution: &Substitution, term: &Term) -> Term {
             },
         }
     }
-    built
+    Ok(built
         .pop()
-        .expect("a preflighted application builds one term")
+        .expect("a preflighted application builds one term"))
 }
 
 /// Measure the shape `term` would have after a MATCHER substitution is applied.
@@ -398,17 +484,28 @@ fn build_apply(substitution: &Substitution, term: &Term) -> Term {
 /// re-resolves a variable inside a binding, so a range is measured as written
 /// and its internal variables are leaves. That is what makes the measurement
 /// finite for self-referential matcher bindings (`X |-> X`).
+#[cfg(test)]
 pub(crate) fn measure_matcher(
     substitution: &Substitution,
     term: &Term,
     resources: &mut RelationResources,
 ) -> RewriteResult<TermShape> {
+    Ok(measure_matcher_detailed(substitution, term, resources)?.shape)
+}
+
+/// Measure output shape and identifier bytes for a matcher application.
+pub(crate) fn measure_matcher_detailed(
+    substitution: &Substitution,
+    term: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<ApplicationMeasure> {
     enum Frame<'a> {
         Enter(&'a Term, usize, bool),
     }
     let max_nodes = resources.max_term_nodes();
     let max_depth = resources.max_term_depth();
     let mut nodes = 0usize;
+    let mut identifier_bytes = 0usize;
     let mut depth = 1usize;
     let mut stack: Vec<Frame<'_>> = Vec::from([Frame::Enter(term, 1, true)]);
     while let Some(Frame::Enter(node, node_depth, resolve)) = stack.pop() {
@@ -417,20 +514,32 @@ pub(crate) fn measure_matcher(
             // A resolving variable is replaced by its (verbatim) range, which
             // is measured at the variable's own depth and WITHOUT further
             // resolution.
-            Term::Var(variable) if resolve => match substitution.get_var(variable) {
-                Some(bound) => stack.push(Frame::Enter(bound, node_depth, false)),
-                None => {
-                    nodes = nodes.saturating_add(1);
-                    if nodes > max_nodes {
-                        return Err(limit("term nodes", max_nodes));
+            Term::Var(variable) if resolve => {
+                match substitution.get_var_metered(variable, resources)? {
+                    Some(bound) => {
+                        if stack.len().saturating_add(1) > resources.remaining_operations() {
+                            return Err(limit("operations", resources.max_operations()));
+                        }
+                        if nodes.saturating_add(stack.len()).saturating_add(1) > max_nodes {
+                            return Err(limit("term nodes", max_nodes));
+                        }
+                        stack.push(Frame::Enter(bound, node_depth, false));
                     }
-                    if node_depth > max_depth {
-                        return Err(limit("term depth", max_depth));
+                    None => {
+                        identifier_bytes = identifier_bytes.saturating_add(variable.as_str().len());
+                        nodes = nodes.saturating_add(1);
+                        if nodes > max_nodes {
+                            return Err(limit("term nodes", max_nodes));
+                        }
+                        if node_depth > max_depth {
+                            return Err(limit("term depth", max_depth));
+                        }
+                        depth = depth.max(node_depth);
                     }
-                    depth = depth.max(node_depth);
                 }
-            },
-            Term::Var(_) => {
+            }
+            Term::Var(variable) => {
+                identifier_bytes = identifier_bytes.saturating_add(variable.as_str().len());
                 nodes = nodes.saturating_add(1);
                 if nodes > max_nodes {
                     return Err(limit("term nodes", max_nodes));
@@ -440,7 +549,8 @@ pub(crate) fn measure_matcher(
                 }
                 depth = depth.max(node_depth);
             }
-            Term::Sym(_, args) => {
+            Term::Sym(symbol, args) => {
+                identifier_bytes = identifier_bytes.saturating_add(symbol.as_str().len());
                 nodes = nodes.saturating_add(1);
                 if nodes > max_nodes {
                     return Err(limit("term nodes", max_nodes));
@@ -453,13 +563,22 @@ pub(crate) fn measure_matcher(
                 if pending > max_nodes {
                     return Err(limit("term nodes", max_nodes));
                 }
+                if stack.len().saturating_add(args.len()) > resources.remaining_operations() {
+                    return Err(limit("operations", resources.max_operations()));
+                }
+                if !args.is_empty() && node_depth + 1 > max_depth {
+                    return Err(limit("term depth", max_depth));
+                }
                 for arg in args.iter().rev() {
                     stack.push(Frame::Enter(arg, node_depth + 1, resolve));
                 }
             }
         }
     }
-    Ok(TermShape { nodes, depth })
+    Ok(ApplicationMeasure {
+        shape: TermShape { nodes, depth },
+        identifier_bytes,
+    })
 }
 
 /// The shape of `term` after the subterm at `path` is replaced.
@@ -597,6 +716,66 @@ mod tests {
     }
 
     #[test]
+    fn matcher_pending_children_are_rejected_before_queue_growth() {
+        let term = Term::sym("f", vec![Term::constant("a"); 1_024]);
+        let limits = RelationLimits::new(4_096, 64, 16, 2).expect("two operations");
+        let mut resources = RelationResources::new(&limits);
+        assert!(matches!(
+            measure_matcher_detailed(&Substitution::new(), &term, &mut resources),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn deep_binding_range_is_rejected_before_it_is_scheduled() {
+        let mut substitution = Substitution::new();
+        substitution.insert("X", Term::sym("f", vec![Term::constant("a"); 1_024]));
+        let limits = RelationLimits::new(4_096, 64, 16, 1).expect("one operation");
+        let mut resources = RelationResources::new(&limits);
+        assert!(matches!(
+            apply_checked(&substitution, &var("X"), &mut resources),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn matcher_output_identifier_bytes_have_an_exact_budget_boundary() {
+        let long = "N".repeat(1_000);
+        let mut substitution = Substitution::new();
+        substitution.insert("X", Term::constant(long));
+        let term = Term::sym("p", vec![var("X"), var("X")]);
+        let exact = (1..=100_000)
+            .find(|operations| {
+                let limits = RelationLimits::new(4_096, 64, 16, *operations).expect("limits");
+                let mut resources = RelationResources::new(&limits);
+                apply_matcher_checked(&substitution, &term, &mut resources).is_ok()
+            })
+            .expect("an exactly funded application exists");
+        let limits = RelationLimits::new(4_096, 64, 16, exact - 1).expect("one byte short");
+        let mut short = RelationResources::new(&limits);
+        assert!(matches!(
+            apply_matcher_checked(&substitution, &term, &mut short),
+            Err(RewriteError::RelationLimitExceeded {
+                resource: "operations",
+                ..
+            })
+        ));
+        let limits = RelationLimits::new(4_096, 64, 16, exact).expect("exact fit");
+        let mut fitted = RelationResources::new(&limits);
+        assert_eq!(
+            apply_matcher_checked(&substitution, &term, &mut fitted)
+                .expect("exactly funded application"),
+            substitution.apply_matcher(&term)
+        );
+    }
+
+    #[test]
     fn checked_application_matches_deep_application() {
         // Chained bindings resolve fully.
         let mut chain = Substitution::new();
@@ -646,13 +825,14 @@ mod tests {
                 ..
             }
         ));
-        // The preflight abandoned the walk at the ceiling: the operation meter
-        // is bounded by the ceiling (one node charge per visited node, plus one
-        // charge per resolved variable), never by the expansion's full size.
-        assert!(
-            resources.operations() <= 2 * RelationLimits::MAX_TERM_NODES + 64,
-            "the preflight charges at most the ceiling, got {} operations",
-            resources.operations()
+        // The preflight abandoned the walk at the ceiling: operation charges
+        // include output identifier bytes as well as visited nodes and resolved
+        // variables. The measured ceiling is 143,155 operations, not the full
+        // expansion's size.
+        assert_eq!(
+            resources.operations(),
+            431_163,
+            "the preflight charges output bytes up to the ceiling"
         );
     }
 

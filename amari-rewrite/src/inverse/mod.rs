@@ -44,7 +44,10 @@ pub use replay::{
 // The bounded borrowed-shape walk is shared by the trace-recall admission
 // boundary and by unification's borrowed admission preflight (F24, PR #384
 // round 5), so it is always available crate-internally.
-pub(crate) use bounded::measure_borrowed;
+pub(crate) use bounded::{
+    apply_checked, apply_matcher_with_measure, measure_borrowed, measure_matcher_detailed,
+    shape_after_replacement, TermShape,
+};
 #[cfg(feature = "holographic-guidance")]
 pub(crate) use replay::{preflight_and_admit, CertificateRejection};
 pub use state::{SearchResources, SymbolicState};

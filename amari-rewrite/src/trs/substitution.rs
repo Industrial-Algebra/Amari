@@ -5,6 +5,8 @@ use alloc::{
     string::String,
 };
 
+use alloc::vec::Vec;
+
 use super::{Term, Variable};
 
 /// A variable-to-term substitution.
@@ -44,6 +46,51 @@ impl Substitution {
     /// Iterate bindings.
     pub fn iter(&self) -> impl Iterator<Item = (&Variable, &Term)> {
         self.map.iter()
+    }
+
+    /// Borrow a binding by typed variable after charging a bounded lookup.
+    pub(crate) fn get_var_metered(
+        &self,
+        variable: &Variable,
+        resources: &mut crate::relation::RelationResources,
+    ) -> crate::error::RewriteResult<Option<&Term>> {
+        let comparisons = self.map.len().max(1);
+        resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
+        Ok(self.map.get(variable))
+    }
+
+    /// Insert or replace a binding after charging a bounded map operation.
+    pub(crate) fn insert_metered(
+        &mut self,
+        variable: impl Into<Variable>,
+        term: Term,
+        resources: &mut crate::relation::RelationResources,
+    ) -> crate::error::RewriteResult<Option<Term>> {
+        let variable = variable.into();
+        let comparisons = self.map.len().max(1);
+        resources.record_operations(variable.as_str().len().max(1).saturating_mul(comparisons))?;
+        Ok(self.map.insert(variable, term))
+    }
+
+    /// Apply a MATCHER substitution with metered lookup access.
+    pub(crate) fn apply_matcher_metered(
+        &self,
+        term: &Term,
+        resources: &mut crate::relation::RelationResources,
+    ) -> crate::error::RewriteResult<Term> {
+        match term {
+            Term::Var(variable) => match self.get_var_metered(variable, resources)? {
+                Some(bound) => Ok(bound.clone()),
+                None => Ok(term.clone()),
+            },
+            Term::Sym(symbol, args) => {
+                let mut rebuilt = Vec::with_capacity(args.len());
+                for arg in args {
+                    rebuilt.push(self.apply_matcher_metered(arg, resources)?);
+                }
+                Ok(Term::Sym(symbol.clone(), rebuilt))
+            }
+        }
     }
 
     /// Apply this substitution recursively to `term`.

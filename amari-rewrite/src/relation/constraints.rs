@@ -8,15 +8,20 @@
 //! residuals. Canonical order and side order use the alpha-canonical
 //! encoding, so results are insertion-order- and name-independent.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use crate::analysis::unify_with;
 use crate::error::{RewriteError, RewriteResult};
+use crate::inverse::apply_checked;
+use crate::relation::digest::{
+    dedup_unordered_constraints, encode_term_metered, structural_eq_metered,
+};
 use crate::relation::{RelationLimits, RelationResources, Sha256Digest};
 use crate::trs::{Substitution, Term};
 
 /// A first-order term constraint.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
 pub enum TermConstraint {
     /// Two terms must be equal.
@@ -47,23 +52,96 @@ impl TermConstraint {
         Sha256Digest::framed("amari.relation.constraint/v1", &encoding)
     }
 
-    fn canonical_side_order(self) -> Self {
+    /// Metered side ordering with borrowed identifier-byte admission.
+    fn canonical_side_order_metered(
+        self,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<Self> {
         match self {
             Self::NotEqual(left, right) => {
+                let total = term_emission_len(&left, resources)?
+                    .saturating_add(term_emission_len(&right, resources)?);
+                resources.record_operations(total)?;
                 let mut variables = Vec::new();
-                let mut left_bytes = Vec::new();
-                crate::relation::digest::encode_term(&left, &mut variables, &mut left_bytes);
+                let mut indices = BTreeMap::new();
+                let mut left_bytes = Vec::with_capacity(total);
+                encode_term_metered(
+                    &left,
+                    &mut variables,
+                    &mut indices,
+                    &mut left_bytes,
+                    resources,
+                )?;
                 let mut variables = Vec::new();
+                let mut indices = BTreeMap::new();
                 let mut right_bytes = Vec::new();
-                crate::relation::digest::encode_term(&right, &mut variables, &mut right_bytes);
+                encode_term_metered(
+                    &right,
+                    &mut variables,
+                    &mut indices,
+                    &mut right_bytes,
+                    resources,
+                )?;
+                resources.record_operations(left_bytes.len().saturating_add(right_bytes.len()))?;
                 if right_bytes < left_bytes {
-                    Self::NotEqual(right, left)
+                    Ok(Self::NotEqual(right, left))
                 } else {
-                    Self::NotEqual(left, right)
+                    Ok(Self::NotEqual(left, right))
                 }
             }
-            other => other,
+            other => Ok(other),
         }
+    }
+
+    /// One metered canonical key, cached by the caller before sorting.
+    fn canonical_digest_metered(
+        &self,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<Sha256Digest> {
+        let total = match self {
+            Self::Equal(left, right) | Self::NotEqual(left, right) => 1usize
+                .saturating_add(term_emission_len(left, resources)?)
+                .saturating_add(term_emission_len(right, resources)?),
+        };
+        resources.record_operations(total)?;
+        let mut variables = Vec::new();
+        let mut indices = BTreeMap::new();
+        let mut encoding = Vec::with_capacity(total);
+        match self {
+            Self::Equal(left, right) => {
+                encoding.push(0x10);
+                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
+                encode_term_metered(
+                    right,
+                    &mut variables,
+                    &mut indices,
+                    &mut encoding,
+                    resources,
+                )?;
+            }
+            Self::NotEqual(left, right) => {
+                encoding.push(0x11);
+                encode_term_metered(left, &mut variables, &mut indices, &mut encoding, resources)?;
+                encode_term_metered(
+                    right,
+                    &mut variables,
+                    &mut indices,
+                    &mut encoding,
+                    resources,
+                )?;
+            }
+        }
+        debug_assert_eq!(encoding.len(), total);
+        resources.record_operations(
+            "amari.relation.constraint/v1"
+                .len()
+                .saturating_add(4)
+                .saturating_add(encoding.len()),
+        )?;
+        Ok(Sha256Digest::framed(
+            "amari.relation.constraint/v1",
+            &encoding,
+        ))
     }
 }
 
@@ -160,13 +238,22 @@ impl ConstraintSet {
     pub fn normalize(&self, limits: &RelationLimits) -> RewriteResult<ConstraintOutcome> {
         let mut resources = RelationResources::new(limits);
         resources.record_constraints(self.constraints.len())?;
+        self.normalize_with_resources(&mut resources)
+    }
 
+    /// Normalize with the caller's existing operation meter. Task 51 shares
+    /// one budget from borrowed admission through canonicalization and hash
+    /// preparation instead of restarting the allowance here.
+    pub(crate) fn normalize_with_resources(
+        &self,
+        resources: &mut RelationResources,
+    ) -> RewriteResult<ConstraintOutcome> {
         let mut substitution = Substitution::new();
-        let mut disequalities: Vec<(Term, Term)> = Vec::new();
+        let mut disequalities: Vec<(&Term, &Term)> = Vec::new();
         for constraint in &self.constraints {
             match constraint {
                 TermConstraint::Equal(left, right) => {
-                    match unify_with(&mut substitution, left, right, &mut resources) {
+                    match unify_with(&mut substitution, left, right, resources) {
                         Ok(()) => {}
                         Err(RewriteError::UnificationFailure { .. }) => {
                             return Ok(ConstraintOutcome::Unsatisfiable);
@@ -175,16 +262,16 @@ impl ConstraintSet {
                     }
                 }
                 TermConstraint::NotEqual(left, right) => {
-                    disequalities.push((left.clone(), right.clone()));
+                    disequalities.push((left, right));
                 }
             }
         }
 
         let mut residuals: Vec<TermConstraint> = Vec::new();
         for (left, right) in disequalities {
-            let left = substitution.apply(&left);
-            let right = substitution.apply(&right);
-            if left == right {
+            let left = apply_checked(&substitution, left, resources)?;
+            let right = apply_checked(&substitution, right, resources)?;
+            if structural_eq_metered(&left, &right, resources)? {
                 return Ok(ConstraintOutcome::Unsatisfiable);
             }
             // Structural tautology check: sides that can never unify
@@ -192,13 +279,32 @@ impl ConstraintSet {
             // make the disequality vacuously true. This is a
             // conservative syntactic check — it never binds variables
             // and never spends the operation budget on probes.
-            if definitely_distinct(&left, &right) {
+            if definitely_distinct(&left, &right, resources)? {
                 continue;
             }
-            residuals.push(TermConstraint::NotEqual(left, right).canonical_side_order());
+            residuals.push(
+                TermConstraint::NotEqual(left, right).canonical_side_order_metered(resources)?,
+            );
         }
-        residuals.sort_by_key(TermConstraint::canonical_digest);
-        residuals.dedup();
+        // Deduplicate exact unordered rows before decorating or sorting.
+        let retained = dedup_unordered_constraints(&residuals, true, resources)?;
+        let keep: BTreeSet<usize> = retained.into_iter().map(|(index, _)| index).collect();
+        let residuals: Vec<TermConstraint> = residuals
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| keep.contains(index))
+            .map(|(_, residual)| residual)
+            .collect();
+        // Admit one key encoding per residual, then sort the cached keys;
+        // `sort_by_key` may otherwise recompute a full digest per comparison.
+        resources.record_operations(residuals.len())?;
+        let mut digested: Vec<(Sha256Digest, TermConstraint)> = Vec::new();
+        for residual in residuals {
+            let digest = residual.canonical_digest_metered(resources)?;
+            digested.push((digest, residual));
+        }
+        digested.sort_by_key(|(digest, _)| *digest);
+        let residuals = digested.into_iter().map(|(_, residual)| residual).collect();
         Ok(ConstraintOutcome::Satisfiable {
             substitution,
             residuals,
@@ -206,19 +312,61 @@ impl ConstraintSet {
     }
 }
 
+fn term_emission_len(term: &Term, resources: &mut RelationResources) -> RewriteResult<usize> {
+    let mut bytes = 0usize;
+    let mut stack = Vec::from([term]);
+    while let Some(node) = stack.pop() {
+        resources.record_operations(1)?;
+        match node {
+            Term::Var(_) => bytes = bytes.saturating_add(5),
+            Term::Sym(symbol, args) => {
+                bytes = bytes
+                    .saturating_add(9)
+                    .saturating_add(symbol.as_str().len());
+                let pending = stack.len().saturating_add(args.len());
+                if pending > resources.remaining_operations() {
+                    return Err(RewriteError::RelationLimitExceeded {
+                        resource: "operations",
+                        limit: resources.max_operations(),
+                    });
+                }
+                stack.extend(args.iter().rev());
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 /// Conservative structural check: true when the terms can never unify
 /// (disjoint symbol heads or arities at a corresponding position).
 /// Either side being a variable means "not definitely distinct".
-fn definitely_distinct(left: &Term, right: &Term) -> bool {
-    match (left, right) {
-        (Term::Sym(f, f_args), Term::Sym(g, g_args)) => {
-            f != g
-                || f_args.len() != g_args.len()
-                || f_args
-                    .iter()
-                    .zip(g_args.iter())
-                    .any(|(f_arg, g_arg)| definitely_distinct(f_arg, g_arg))
+fn definitely_distinct(
+    left: &Term,
+    right: &Term,
+    resources: &mut RelationResources,
+) -> RewriteResult<bool> {
+    let mut stack = Vec::from([(left, right)]);
+    while let Some((left, right)) = stack.pop() {
+        resources.record_operations(1)?;
+        if let (Term::Sym(left, left_args), Term::Sym(right, right_args)) = (left, right) {
+            if left_args.len() != right_args.len()
+                || !crate::relation::digest::literal_name_eq_metered(
+                    left.as_str(),
+                    right.as_str(),
+                    resources,
+                )?
+            {
+                return Ok(true);
+            }
+            let pending = stack.len().saturating_add(left_args.len());
+            if pending > resources.remaining_operations() {
+                return Err(RewriteError::RelationLimitExceeded {
+                    resource: "operations",
+                    limit: resources.max_operations(),
+                });
+            }
+            stack.extend(left_args.iter().zip(right_args.iter()));
         }
-        _ => false,
     }
+    Ok(false)
 }
