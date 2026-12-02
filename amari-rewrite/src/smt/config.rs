@@ -280,7 +280,7 @@ pub struct SolverProfile;
 
 impl SolverProfile {
     /// Profile version tag, bound into every certificate.
-    pub const ID: &'static str = "amari.smt.profile/v11";
+    pub const ID: &'static str = "amari.smt.profile/v12";
     /// The one tactic this module ever instantiates.
     pub const TACTIC: &'static str = "smt";
     /// Automatic parameter derivation is disabled: the vector is fixed.
@@ -294,7 +294,7 @@ impl SolverProfile {
     /// Process-global values pinned by the caller's explicit initialization.
     /// Amari takes exclusive ownership of these settings until the process
     /// exits; later differences are typed setup rejections, not new profiles.
-    pub const GLOBAL_PROFILE: [(&'static str, &'static str); 39] = [
+    pub const GLOBAL_PROFILE: [(&'static str, &'static str); 80] = [
         ("solver.smtlib2_log", ""),
         ("solver.cancel_backup_file", ""),
         ("solver.proof.log", ""),
@@ -324,6 +324,47 @@ impl SolverProfile {
         ("smt.qi.profile", "false"),
         ("smt.mbqi.id", ""),
         ("smt.qi.max_instances", "4294967295"),
+        ("smt.restart.max", "4294967295"),
+        ("smt.qi.eager_threshold", "10"),
+        ("smt.qi.lazy_threshold", "20"),
+        ("smt.qi.max_multi_patterns", "0"),
+        ("smt.qi.quick_checker", "0"),
+        ("smt.mbqi.max_cexs", "1"),
+        ("smt.mbqi.max_cexs_incr", "0"),
+        ("smt.mbqi.force_template", "10"),
+        ("smt.logic", ""),
+        ("smt.random_seed", "0"),
+        ("smt.macro_finder", "false"),
+        ("smt.quasi_macros", "false"),
+        ("smt.restricted_quasi_macros", "false"),
+        ("smt.phase_caching_on", "400"),
+        ("smt.phase_caching_off", "100"),
+        ("smt.restart_factor", "1.1"),
+        ("smt.delay_units", "false"),
+        ("smt.delay_units_threshold", "32"),
+        ("smt.elim_unconstrained", "true"),
+        ("smt.solve_eqs", "true"),
+        ("smt.solve_eqs.non_ground", "true"),
+        ("smt.propagate_values", "true"),
+        ("smt.bound_simplifier", "true"),
+        ("smt.pull_nested_quantifiers", "false"),
+        ("smt.candidate_models", "false"),
+        ("smt.cube_depth", "1"),
+        ("smt.threads.max_conflicts", "400"),
+        ("smt.threads.cube_frequency", "2"),
+        ("smt.q.lift_ite", "0"),
+        ("smt.q.lite", "false"),
+        ("smt.induction", "false"),
+        ("smt.dack", "1"),
+        ("smt.dack.eq", "false"),
+        ("smt.dack.factor", "0.1"),
+        ("smt.dack.gc", "2000"),
+        ("smt.dack.gc_inv_decay", "0.8"),
+        ("smt.dack.threshold", "10"),
+        ("smt.theory_case_split", "false"),
+        ("smt.theory_aware_branching", "false"),
+        ("smt.lemma_gc_strategy", "0"),
+        ("smt.qsat_use_qel", "true"),
         ("smt.restart_strategy", "1"),
         ("memory_max_alloc_count", "0"),
         ("smt.mbqi.max_iterations", "1000"),

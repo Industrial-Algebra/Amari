@@ -516,6 +516,8 @@ mod tests {
         z3::set_global_param("smt.qi.profile", "true");
         z3::set_global_param("smt.mbqi.id", "not-amari");
         z3::set_global_param("smt.qi.max_instances", "0");
+        z3::set_global_param("smt.restart.max", "1");
+        z3::set_global_param("smt.qi.eager_threshold", "0");
         assert_eq!(
             solver
                 .check_equivalence_locked(&Term::var("x"), &Term::var("y"))
@@ -539,6 +541,14 @@ mod tests {
         assert_eq!(
             z3::get_global_param("smt.qi.max_instances").as_deref(),
             Some("4294967295")
+        );
+        assert_eq!(
+            z3::get_global_param("smt.restart.max").as_deref(),
+            Some("4294967295")
+        );
+        assert_eq!(
+            z3::get_global_param("smt.qi.eager_threshold").as_deref(),
+            Some("10")
         );
 
         for (name, rejected) in [
@@ -566,6 +576,47 @@ mod tests {
             ("smt.qi.profile", "true"),
             ("smt.mbqi.id", "not-amari"),
             ("smt.qi.max_instances", "0"),
+            ("smt.restart.max", "1"),
+            ("smt.qi.eager_threshold", "0"),
+            ("smt.qi.lazy_threshold", "0"),
+            ("smt.qi.max_multi_patterns", "1"),
+            ("smt.qi.quick_checker", "2"),
+            ("smt.mbqi.max_cexs", "0"),
+            ("smt.mbqi.max_cexs_incr", "1"),
+            ("smt.mbqi.force_template", "0"),
+            ("smt.logic", "UF"),
+            ("smt.random_seed", "1"),
+            ("smt.macro_finder", "true"),
+            ("smt.quasi_macros", "true"),
+            ("smt.restricted_quasi_macros", "true"),
+            ("smt.phase_caching_on", "0"),
+            ("smt.phase_caching_off", "0"),
+            ("smt.restart_factor", "2.0"),
+            ("smt.delay_units", "true"),
+            ("smt.delay_units_threshold", "0"),
+            ("smt.elim_unconstrained", "false"),
+            ("smt.solve_eqs", "false"),
+            ("smt.solve_eqs.non_ground", "false"),
+            ("smt.propagate_values", "false"),
+            ("smt.bound_simplifier", "false"),
+            ("smt.pull_nested_quantifiers", "true"),
+            ("smt.candidate_models", "true"),
+            ("smt.cube_depth", "0"),
+            ("smt.threads.max_conflicts", "0"),
+            ("smt.threads.cube_frequency", "0"),
+            ("smt.q.lift_ite", "2"),
+            ("smt.q.lite", "true"),
+            ("smt.induction", "true"),
+            ("smt.dack", "2"),
+            ("smt.dack.eq", "true"),
+            ("smt.dack.factor", "1.0"),
+            ("smt.dack.gc", "0"),
+            ("smt.dack.gc_inv_decay", "1.0"),
+            ("smt.dack.threshold", "0"),
+            ("smt.theory_case_split", "true"),
+            ("smt.theory_aware_branching", "true"),
+            ("smt.lemma_gc_strategy", "3"),
+            ("smt.qsat_use_qel", "false"),
             ("smt.restart_strategy", "5"),
             ("memory_max_alloc_count", "1"),
             ("smt.mbqi.max_iterations", "0"),
@@ -573,6 +624,7 @@ mod tests {
             ("verbose", "21"),
         ] {
             z3::set_global_param(name, rejected);
+            let drifted = z3::get_global_param(name);
             assert_eq!(
                 solver
                     .check_equivalence_locked(&Term::var("x"), &Term::var("y"))
@@ -591,7 +643,7 @@ mod tests {
             );
             assert_eq!(
                 z3::get_global_param(name).as_deref(),
-                Some(rejected),
+                drifted.as_deref(),
                 "rejected reinitialization must leave drift untouched: {name}"
             );
             let expected = SolverProfile::GLOBAL_PROFILE
