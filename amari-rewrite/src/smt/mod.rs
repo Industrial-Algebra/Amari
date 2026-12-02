@@ -34,9 +34,43 @@
 //! 3. `unknown` is never a proof either: it means the frozen profile
 //!    could not decide, and the honest answer is "no claim".
 //!
-//! Raw solver text is never public evidence. Model text, unknown-reason
+//! Raw model text is never public evidence. Model text, unknown-reason
 //! strings, statistics, and native build details stay inside this module;
 //! the public vocabulary is counts, static tags, and framed digests.
+//!
+//! # Integration evidence (0.25, Task 52)
+//!
+//! `integrate_completion_candidates`, `check_completion_preservation`, and
+//! [`attach_synthesis_evidence`] attach solver evidence to core completion and
+//! synthesis values. They are opt-in and they never act as an authority:
+//!
+//! | core value | integration role |
+//! | --- | --- |
+//! | `completion::inverse::GuidedSearchOutcome` | the required original-system derivation, unchanged |
+//! | `completion::inverse::CompletionGuidance` | candidate generation only (equational evidence) |
+//! | `synthesis::InverseSynthesisOutcome` | the promotion verdict, unchanged |
+//! | [`SolverSupport`] | supporting evidence: `Proved`, `Refuted(counts)`, `Unknown(tag)` |
+//!
+//! Three-valued discipline, exhaustively:
+//!
+//! 1. `Proved` (`unsat` of the disequality) is the only supporting proof.
+//! 2. `Refuted` (a separating model) is a **concrete** refutation and rejects
+//!    the specific candidate, rule, or clause it names. It never redefines a
+//!    core verdict and never rejects anything else.
+//! 3. `Unknown` never rejects and never promotes. A candidate whose solver
+//!    obligation is undecided is reported as visibility only.
+//!
+//! A solver proof of theory equality **never** substitutes for a required
+//! directed derivation: a completed-system candidate that is theory-equal to
+//! the target but cannot reach the target under the original directed rules is
+//! reported as `CompletionCandidateVerdict::TheoryEqualWithoutDerivation`,
+//! not as a witness: the missing directed derivation is candidate → target.
+//! Likewise a synthesis candidate whose equations separate the supplied
+//! negatives is still `Candidate` only through core replay.
+//!
+//! Raw model text, diagnostics, paths, and native build details never appear
+//! in any value here: the public vocabulary is counts, static tags, and framed
+//! digests.
 //!
 //! # Frozen profile
 //!
@@ -74,6 +108,7 @@
 
 mod certificate;
 mod config;
+mod integration;
 mod relation;
 mod signature;
 mod solver;
@@ -85,6 +120,17 @@ pub use certificate::{
     ResourceObservation, SolverIdentity, UnknownReason,
 };
 pub use config::{SmtConfig, SmtResources, SolverProfile};
+pub use integration::{
+    attach_synthesis_evidence, EvidenceKind, IntegrationLimits, SolverSupport, SynthesisEvidence,
+    SynthesisIntegration, SynthesisIntegrationCertificate,
+};
+#[cfg(feature = "completion")]
+pub use integration::{
+    check_completion_preservation, integrate_completion_candidates, CompletionCandidateVerdict,
+    CompletionIntegration, CompletionIntegrationCertificate, CompletionPreservation,
+    CompletionPreservationCertificate, PreservationDirection, PreservationOutcome,
+    RulePreservation,
+};
 pub use relation::{
     classify_constraint_outcome, encode_constraints, relation_hash, ConstraintCertificate,
     ConstraintClass, ConstraintEvidence, ConstraintObservation, ConstraintVerdict,

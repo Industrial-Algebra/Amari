@@ -60,9 +60,9 @@ use crate::{Path, RewriteError, RewriteResult};
 
 pub use config::CompletionConfig;
 pub use inverse::{
-    guided_predecessors, prepare_guidance, verify_equivalence, CandidateRejection,
-    CompletionGuidance, GuidedSearchOutcome, InconclusiveReason, RelationEquivalenceCertificate,
-    RuleDerivation,
+    guided_predecessors, guided_predecessors_with_candidates, prepare_guidance, verify_equivalence,
+    CandidateRejection, CandidateReplay, CompletionGuidance, GuidedCandidate, GuidedCandidates,
+    GuidedSearchOutcome, InconclusiveReason, RelationEquivalenceCertificate, RuleDerivation,
 };
 pub use trace::{CompletionTrace, TraceStep};
 

@@ -329,6 +329,12 @@ pub struct InverseEvidence {
     residual_roundtrips: usize,
     reversible_clauses: usize,
     residual_clauses: usize,
+    #[cfg(feature = "smt")]
+    positive_provenance: Option<crate::relation::Sha256Digest>,
+    #[cfg(feature = "smt")]
+    negative_provenance: Option<crate::relation::Sha256Digest>,
+    #[cfg(feature = "smt")]
+    candidate_provenance: Option<crate::relation::Sha256Digest>,
 }
 
 impl InverseEvidence {
@@ -370,6 +376,21 @@ impl InverseEvidence {
     /// Number of clauses that carry a non-empty residual schema.
     pub fn residual_clauses(&self) -> usize {
         self.residual_clauses
+    }
+
+    #[cfg(feature = "smt")]
+    pub(crate) fn positive_provenance(&self) -> Option<crate::relation::Sha256Digest> {
+        self.positive_provenance
+    }
+
+    #[cfg(feature = "smt")]
+    pub(crate) fn negative_provenance(&self) -> Option<crate::relation::Sha256Digest> {
+        self.negative_provenance
+    }
+
+    #[cfg(feature = "smt")]
+    pub(crate) fn candidate_provenance(&self) -> Option<crate::relation::Sha256Digest> {
+        self.candidate_provenance
     }
 }
 
@@ -472,6 +493,85 @@ pub enum InverseSynthesisOutcome {
     },
 }
 
+#[cfg(feature = "smt")]
+fn provenance_digest(
+    frame: &str,
+    payload: &[u8],
+    resources: &mut RelationResources,
+) -> RewriteResult<crate::relation::Sha256Digest> {
+    resources.record_operations(frame.len().saturating_add(4).saturating_add(payload.len()))?;
+    Ok(crate::relation::Sha256Digest::framed(frame, payload))
+}
+
+#[cfg(feature = "smt")]
+pub(crate) fn examples_provenance(
+    frame: &str,
+    examples: &[&(Term, Term)],
+    resources: &mut RelationResources,
+) -> RewriteResult<crate::relation::Sha256Digest> {
+    let mut payload = Vec::new();
+    for (lhs, rhs) in examples.iter().copied() {
+        for term in [lhs, rhs] {
+            let digest = crate::relation::digest::literal_term_metered(term, resources)?;
+            payload.extend_from_slice(digest.as_bytes());
+        }
+    }
+    provenance_digest(frame, &payload, resources)
+}
+
+#[cfg(feature = "smt")]
+pub(crate) fn candidate_provenance(
+    rules: &[Rule],
+    clauses: &[InverseClause],
+    resources: &mut RelationResources,
+) -> RewriteResult<crate::relation::Sha256Digest> {
+    let mut payload = Vec::new();
+    for (rule, clause) in rules.iter().zip(clauses) {
+        for term in [
+            rule.lhs(),
+            rule.rhs(),
+            clause.forward().lhs(),
+            clause.forward().rhs(),
+        ] {
+            let digest = crate::relation::digest::literal_term_metered(term, resources)?;
+            payload.extend_from_slice(digest.as_bytes());
+        }
+        resources.record_operations(1)?;
+        if let Some(reverse) = clause.reverse_rule() {
+            payload.push(1);
+            for term in [reverse.lhs(), reverse.rhs()] {
+                let digest = crate::relation::digest::literal_term_metered(term, resources)?;
+                payload.extend_from_slice(digest.as_bytes());
+            }
+        } else {
+            payload.push(0);
+        }
+        let bindings = clause.residual_schema().bindings();
+        resources.record_operations(8)?;
+        payload.extend_from_slice(
+            &u64::try_from(bindings.len())
+                .unwrap_or(u64::MAX)
+                .to_le_bytes(),
+        );
+        for (key, variable) in bindings {
+            resources.record_operations(16_usize.saturating_add(variable.as_str().len()))?;
+            payload.extend_from_slice(&key.scope().to_le_bytes());
+            payload.extend_from_slice(&key.index().to_le_bytes());
+            payload.extend_from_slice(
+                &u64::try_from(variable.as_str().len())
+                    .unwrap_or(u64::MAX)
+                    .to_le_bytes(),
+            );
+            payload.extend_from_slice(variable.as_str().as_bytes());
+        }
+    }
+    provenance_digest(
+        "amari.synthesis.candidate-provenance/v1",
+        &payload,
+        resources,
+    )
+}
+
 /// Synthesize inverse clauses from positive, negative, and residual
 /// examples.
 ///
@@ -505,6 +605,36 @@ pub fn synthesize_inverse(
     residuals: &[(Term, Term)],
     config: &InverseSynthesisConfig,
 ) -> RewriteResult<InverseSynthesisOutcome> {
+    synthesize_inverse_impl(positives, negatives, residuals, config, false)
+}
+
+/// Opt-in synthesis with exact, metered provenance for SMT attachment.
+///
+/// The mathematical outcome is the same as [`synthesize_inverse`], but
+/// successful candidates carry private literal digests of the canonical
+/// examples and ordered rule/clause payload. Those digests are charged to the
+/// same relation budget before emission. Use this entry point only when the
+/// outcome will be passed to SMT integration; the base entry point performs
+/// no provenance hashing and retains its established budget behavior.
+#[cfg(feature = "smt")]
+pub fn synthesize_inverse_with_provenance(
+    positives: &[(Term, Term)],
+    negatives: &[(Term, Term)],
+    residuals: &[(Term, Term)],
+    config: &InverseSynthesisConfig,
+) -> RewriteResult<InverseSynthesisOutcome> {
+    synthesize_inverse_impl(positives, negatives, residuals, config, true)
+}
+
+fn synthesize_inverse_impl(
+    positives: &[(Term, Term)],
+    negatives: &[(Term, Term)],
+    residuals: &[(Term, Term)],
+    config: &InverseSynthesisConfig,
+    emit_provenance: bool,
+) -> RewriteResult<InverseSynthesisOutcome> {
+    #[cfg(not(feature = "smt"))]
+    let _ = emit_provenance;
     // A config is a public value: revalidate it at the entry point.
     config.revalidate()?;
     if positives.is_empty() {
@@ -672,6 +802,32 @@ pub fn synthesize_inverse(
         residual_roundtrips,
         reversible_clauses,
         residual_clauses,
+        #[cfg(feature = "smt")]
+        positive_provenance: if emit_provenance {
+            Some(examples_provenance(
+                "amari.synthesis.positive-provenance/v1",
+                &positive_examples,
+                &mut resources,
+            )?)
+        } else {
+            None
+        },
+        #[cfg(feature = "smt")]
+        negative_provenance: if emit_provenance {
+            Some(examples_provenance(
+                "amari.synthesis.negative-provenance/v1",
+                &negative_examples,
+                &mut resources,
+            )?)
+        } else {
+            None
+        },
+        #[cfg(feature = "smt")]
+        candidate_provenance: if emit_provenance {
+            Some(candidate_provenance(&rules, &clauses, &mut resources)?)
+        } else {
+            None
+        },
     };
     Ok(InverseSynthesisOutcome::Candidate {
         rules,

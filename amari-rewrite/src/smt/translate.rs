@@ -285,6 +285,21 @@ impl EncodedRule {
     }
 }
 
+/// Admit one borrowed query term without constructing a two-sided query.
+///
+/// This is pure validation/encoding: no Z3 object is created, and the SMT node
+/// budget is spent on this term exactly once.
+#[cfg(feature = "completion")]
+pub(crate) fn admit_query_term(
+    signature: &Signature,
+    term: &Term,
+    resources: &mut SmtResources,
+) -> Result<(), SmtError> {
+    let mut free_variables = Variables::fresh();
+    encode_term(signature, term, &mut free_variables, resources, 0)?;
+    Ok(())
+}
+
 /// Validate and encode both sides under ONE free-variable namespace.
 pub fn encode_query(
     signature: &Signature,
