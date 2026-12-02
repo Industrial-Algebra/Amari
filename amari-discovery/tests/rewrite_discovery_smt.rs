@@ -967,6 +967,55 @@ fn manifest_requires_workspace(manifest: &str) -> bool {
         })
 }
 
+fn cargo_membership(metadata: &Value, current: &std::path::Path) -> Result<bool, String> {
+    let members = metadata
+        .get("workspace_members")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("Cargo metadata omitted workspace_members"))?;
+    let packages = metadata
+        .get("packages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("Cargo metadata omitted packages"))?;
+    let mut member_id = None;
+    for package in packages {
+        let path = package
+            .get("manifest_path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| String::from("Cargo package omitted manifest_path"))?;
+        let canonical = std::path::Path::new(path)
+            .canonicalize()
+            .map_err(|error| format!("cannot canonicalize package manifest {path}: {error}"))?;
+        if canonical == current {
+            let id = package
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| String::from("Cargo member package omitted its id"))?;
+            if let Some(existing) = member_id {
+                if existing != id {
+                    return Err(format!(
+                        "conflicting Cargo package ids for {}: {existing} and {id}",
+                        current.display()
+                    ));
+                }
+            } else {
+                member_id = Some(id);
+            }
+        }
+    }
+    let member_id = member_id.ok_or_else(|| {
+        String::from("Cargo metadata did not include the member package manifest")
+    })?;
+    let member_ids: BTreeSet<&str> = members
+        .iter()
+        .map(|member| {
+            member
+                .as_str()
+                .ok_or_else(|| String::from("Cargo workspace_members contained a non-string id"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(member_ids.contains(member_id))
+}
+
 fn parent_workspace_manifest(_member_manifest: &str) -> Result<Option<String>, String> {
     let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let current = manifest_path
@@ -999,43 +1048,7 @@ fn parent_workspace_manifest(_member_manifest: &str) -> Result<Option<String>, S
         .join("Cargo.toml")
         .canonicalize()
         .map_err(|error| format!("cannot canonicalize workspace manifest: {error}"))?;
-    let members = metadata
-        .get("workspace_members")
-        .and_then(Value::as_array)
-        .ok_or_else(|| String::from("Cargo metadata omitted workspace_members"))?;
-    let packages = metadata
-        .get("packages")
-        .and_then(Value::as_array)
-        .ok_or_else(|| String::from("Cargo metadata omitted packages"))?;
-    let mut member_package = None;
-    for package in packages {
-        let path = package
-            .get("manifest_path")
-            .and_then(Value::as_str)
-            .ok_or_else(|| String::from("Cargo package omitted manifest_path"))?;
-        let canonical = std::path::Path::new(path)
-            .canonicalize()
-            .map_err(|error| format!("cannot canonicalize package manifest {path}: {error}"))?;
-        if canonical == current {
-            member_package = Some(package);
-        }
-    }
-    let member_package = member_package.ok_or_else(|| {
-        String::from("Cargo metadata did not include the member package manifest")
-    })?;
-    let member_id = member_package
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| String::from("Cargo member package omitted its id"))?;
-    let member_ids: BTreeSet<&str> = members
-        .iter()
-        .map(|member| {
-            member
-                .as_str()
-                .ok_or_else(|| String::from("Cargo workspace_members contained a non-string id"))
-        })
-        .collect::<Result<_, _>>()?;
-    if !member_ids.contains(member_id) {
+    if !cargo_membership(&metadata, &current)? {
         return Ok(None);
     }
     fs::read_to_string(workspace_manifest)
@@ -1065,6 +1078,36 @@ fn discovery_never_enables_or_forwards_rewrite_smt() {
         !manifest.contains("z3"),
         "amari-discovery must not depend on, or textually forward, the solver"
     );
+}
+
+#[test]
+fn cargo_membership_rejects_conflicting_ids_in_either_order() {
+    let current = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("Cargo.toml")
+        .canonicalize()
+        .unwrap();
+    let path = current.to_string_lossy().to_string();
+    for packages in [
+        json!([
+            {"id": "member-a", "manifest_path": path},
+            {"id": "member-b", "manifest_path": path}
+        ]),
+        json!([
+            {"id": "member-b", "manifest_path": path},
+            {"id": "member-a", "manifest_path": path}
+        ]),
+    ] {
+        let metadata = json!({
+            "workspace_members": ["member-a"],
+            "packages": packages,
+        });
+        let error = cargo_membership(&metadata, &current)
+            .expect_err("conflicting package ids must be rejected in either order");
+        assert!(
+            error.contains("conflicting Cargo package ids"),
+            "unexpected metadata error: {error}"
+        );
+    }
 }
 
 #[test]
