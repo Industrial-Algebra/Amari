@@ -295,7 +295,7 @@ pub(crate) fn admit_query_term(
     resources: &mut SmtResources,
 ) -> Result<(), SmtError> {
     let mut free_variables = Variables::fresh();
-    encode_term(signature, term, &mut free_variables, resources, 1)?;
+    encode_term(signature, term, &mut free_variables, resources, 0)?;
     Ok(())
 }
 

@@ -1611,14 +1611,13 @@ pub fn attach_synthesis_evidence<'a>(
 ) -> Result<SynthesisIntegration<'a>, super::RelationError> {
     use crate::synthesis::InverseSynthesisOutcome;
 
-    let signature_hash = signature.digest();
-    let config_hash = config.digest();
-    let profile_hash = SolverProfile::digest(config.timeout_ms());
-
     let (candidate_rules, clauses, core_evidence) = match outcome {
         InverseSynthesisOutcome::Refuted { .. } | InverseSynthesisOutcome::Unknown { .. } => {
             // No core candidate, no solver work, no solver identity: the
             // certificate marks the empty-system hash and records nothing.
+            let signature_hash = signature.digest();
+            let config_hash = config.digest();
+            let profile_hash = SolverProfile::digest(config.timeout_ms());
             let certificate = SynthesisIntegrationCertificate {
                 solver: None,
                 signature_hash,
@@ -1656,6 +1655,10 @@ pub fn attach_synthesis_evidence<'a>(
             "synthesis candidate lacks opt-in integration provenance",
         ));
     }
+
+    let signature_hash = signature.digest();
+    let config_hash = config.digest();
+    let profile_hash = SolverProfile::digest(config.timeout_ms());
 
     // Admit every borrowed value before canonical comparison, hashing, or
     // recursive clone. The candidate's public enum fields are caller-editable,
@@ -2022,6 +2025,8 @@ mod tests {
     use crate::relation::{RelationLimits, RelationResources};
     use crate::smt::Z3RewriteSolver;
     #[cfg(feature = "completion")]
+    use crate::smt::Z3_BOUNDARY;
+    #[cfg(feature = "completion")]
     use crate::synthesis::{InverseSynthesisOutcome, InverseUnknownReason};
     use crate::trs::Rule;
 
@@ -2224,6 +2229,54 @@ mod tests {
         .expect("no solver work for a non-candidate outcome");
         assert!(integration.certificate().solver().is_none());
         assert_eq!(integration.certificate().obligations(), 0);
+    }
+
+    #[cfg(feature = "completion")]
+    #[test]
+    fn result_fingerprints_precede_the_solver_boundary() {
+        let base = validator(
+            &[("a", 0), ("b", 0)],
+            vec![checked_rule(sym("a", &[]), sym("b", &[]))],
+            SmtConfig::default(),
+        );
+        let guidance = CompletionGuidance {
+            completed: TermSystem::new(vec![checked_rule(sym("a", &[]), sym("b", &[]))]),
+            trace: CompletionTrace::default(),
+        };
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let guard = Z3_BOUNDARY
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let worker = std::thread::spawn(move || {
+            let result = integrate_completion_candidates(
+                &base,
+                &guidance,
+                &sym("b", &[]),
+                &search(2),
+                &mut RelationResources::new(
+                    &RelationLimits::new(4096, 64, 4096, 283).expect("283 operations"),
+                ),
+                &IntegrationLimits::new(8).expect("eight obligations"),
+            );
+            sender.send(result).expect("send integration result");
+        });
+
+        // The tested call does not hold the boundary lock. If it attempts a
+        // solve, it blocks here; fingerprint exhaustion returns immediately.
+        let received = receiver.recv_timeout(std::time::Duration::from_secs(5));
+        drop(guard);
+        let joined = worker.join();
+        let result = received.expect("worker entered the solver boundary instead of rejecting");
+        joined.expect("integration worker");
+        assert!(matches!(
+            result,
+            Err(super::super::RelationError::Core(
+                crate::RewriteError::RelationLimitExceeded {
+                    resource: "operations",
+                    ..
+                }
+            ))
+        ));
     }
 
     #[cfg(feature = "completion")]

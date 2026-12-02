@@ -577,6 +577,26 @@ fn target_admission_counts_one_term_at_the_exact_bound() {
 
 #[cfg(feature = "completion")]
 #[test]
+fn one_node_target_fits_standalone_admission() {
+    let original = validator(
+        &[("a", 0)],
+        vec![],
+        SmtConfig::default().with_term_nodes(1).expect("one node"),
+    );
+    let integration = integrate_completion_candidates(
+        &original,
+        &guidance(vec![]),
+        &sym("a", &[]),
+        &search(4, 64),
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect("a standalone one-node target uses the whole budget");
+    assert_eq!(integration.certificate().obligations(), 0);
+}
+
+#[cfg(feature = "completion")]
+#[test]
 fn literal_fingerprints_are_operation_bounded() {
     let run = |name: &str| {
         let original = validator(&[("a", 0), (name, 0)], vec![], SmtConfig::default());
@@ -594,34 +614,6 @@ fn literal_fingerprints_are_operation_bounded() {
     run("z").expect("the short-name fingerprint fits 400 operations");
     let large = "z".repeat(256);
     let error = run(&large).expect_err("the large-name fingerprint exceeds 400 operations");
-    assert!(matches!(
-        error,
-        RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
-            resource: "operations",
-            ..
-        })
-    ));
-}
-
-#[cfg(feature = "completion")]
-#[test]
-fn result_fingerprints_are_admitted_before_solver_work() {
-    let original = validator(
-        &[("a", 0), ("b", 0)],
-        vec![checked_rule(sym("a", &[]), sym("b", &[]))],
-        SmtConfig::default(),
-    );
-    let error = integrate_completion_candidates(
-        &original,
-        &guidance(vec![checked_rule(sym("a", &[]), sym("b", &[]))]),
-        &sym("b", &[]),
-        &search(2, 64),
-        &mut RelationResources::new(
-            &RelationLimits::new(4096, 64, 4096, 283).expect("283 operations"),
-        ),
-        &integration_limits(8),
-    )
-    .expect_err("all result fingerprints must be funded before solver entry");
     assert!(matches!(
         error,
         RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
