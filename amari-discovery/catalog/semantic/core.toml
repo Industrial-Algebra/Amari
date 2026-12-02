@@ -964,4 +964,4 @@ kind = "produces_input_for"
 [[relations]]
 from = "amari:amari-rewrite:synthesis:inverse"
 to = "amari:amari-rewrite:smt:synthesis-integration"
-kind = "produces_input_for"
+kind = "supports"

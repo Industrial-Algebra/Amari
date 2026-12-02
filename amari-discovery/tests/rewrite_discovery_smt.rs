@@ -464,7 +464,8 @@ fn detail_exposes_smt_gate_and_truthful_boundaries() {
                 assert!(description.contains("provenance-checked"));
                 assert!(description.contains("synthesize_inverse_with_provenance"));
                 assert!(description.contains("Base candidates are rejected"));
-                assert!(description.contains("Refuted and Unknown outcomes pass through"));
+                assert!(description
+                    .contains("Refuted and Unknown outcomes pass through without solver work"));
                 assert!(description.contains("core replay"));
                 assert!(description.contains("never promotes"));
             }
@@ -488,7 +489,7 @@ fn graph_carries_every_required_solver_relation() {
         (SYMBOLIC_PREDECESSORS, CONSTRAINTS, "produces_input_for"),
         (RESIDUAL_REPLAY, ROUND_TRIP, "produces_input_for"),
         (COMPLETION, COMPLETION_INTEGRATION, "produces_input_for"),
-        (SYNTHESIS, SYNTHESIS_INTEGRATION, "produces_input_for"),
+        (SYNTHESIS, SYNTHESIS_INTEGRATION, "supports"),
     ]
     .into_iter()
     .map(|(from, to, kind)| (from.to_owned(), to.to_owned(), kind.to_owned()))
@@ -844,7 +845,7 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
             &mut inherited_aliases,
         );
     }
-    let mut rewrite_aliases = inherited_aliases.clone();
+    let mut rewrite_aliases = BTreeSet::new();
     for kind in DEPENDENCY_KINDS {
         scan_dependencies(
             value.get(kind),
@@ -1027,6 +1028,18 @@ ai = ["amari_rewrite/smt"]
         message.contains("feature forwarding must not enable smt: amari_rewrite/smt"),
         "unexpected rejection: {message}"
     );
+
+    let locally_shadowed = r#"
+[dependencies]
+rw = { package = "another-crate", features = ["smt"] }
+[features]
+ai = ["rw/smt"]
+"#;
+    let shadow_workspace = r#"
+[workspace.dependencies]
+rw = { package = "amari-rewrite", path = "amari-rewrite" }
+"#;
+    assert_no_smt_features_with_workspace(locally_shadowed, Some(shadow_workspace));
 
     for kind in ["dev_dependencies", "build_dependencies"] {
         let manifest = format!(
