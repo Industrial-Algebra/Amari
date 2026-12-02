@@ -330,7 +330,10 @@ pub(super) fn enforce_process_global_boundary() -> Result<(), SmtError> {
     }
     for (name, expected) in SolverProfile::GLOBAL_PROFILE {
         let actual = z3::get_global_param(name);
-        if actual.as_deref() != Some(expected) {
+        let normalized_scientific = name == "sat.restart.emaslowglue"
+            && expected == "0.00001"
+            && actual.as_deref() == Some("1e-05");
+        if actual.as_deref() != Some(expected) && !normalized_scientific {
             return Err(SmtError::Backend {
                 kind: BackendFailureKind::AmbientConfiguration,
             });
@@ -518,6 +521,10 @@ mod tests {
         z3::set_global_param("smt.qi.max_instances", "0");
         z3::set_global_param("smt.restart.max", "1");
         z3::set_global_param("smt.qi.eager_threshold", "0");
+        z3::set_global_param("rewriter.max_steps", "0");
+        z3::set_global_param("pi.enabled", "false");
+        z3::set_global_param("sat.restart.max", "1");
+        z3::set_global_param("nnf.max_memory", "0");
         assert_eq!(
             solver
                 .check_equivalence_locked(&Term::var("x"), &Term::var("y"))
@@ -549,6 +556,19 @@ mod tests {
         assert_eq!(
             z3::get_global_param("smt.qi.eager_threshold").as_deref(),
             Some("10")
+        );
+        assert_eq!(
+            z3::get_global_param("rewriter.max_steps").as_deref(),
+            Some("4294967295")
+        );
+        assert_eq!(z3::get_global_param("pi.enabled").as_deref(), Some("true"));
+        assert_eq!(
+            z3::get_global_param("sat.restart.max").as_deref(),
+            Some("4294967295")
+        );
+        assert_eq!(
+            z3::get_global_param("nnf.max_memory").as_deref(),
+            Some("4294967295")
         );
 
         for (name, rejected) in [
@@ -617,6 +637,10 @@ mod tests {
             ("smt.theory_aware_branching", "true"),
             ("smt.lemma_gc_strategy", "3"),
             ("smt.qsat_use_qel", "false"),
+            ("rewriter.max_steps", "0"),
+            ("pi.enabled", "false"),
+            ("sat.restart.max", "1"),
+            ("nnf.max_memory", "0"),
             ("smt.restart_strategy", "5"),
             ("memory_max_alloc_count", "1"),
             ("smt.mbqi.max_iterations", "0"),
