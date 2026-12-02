@@ -2243,6 +2243,8 @@ mod tests {
             completed: TermSystem::new(vec![checked_rule(sym("a", &[]), sym("b", &[]))]),
             trace: CompletionTrace::default(),
         };
+        let success_base = base.clone();
+        let success_guidance = guidance.clone();
         let (sender, receiver) = std::sync::mpsc::channel();
         let guard = Z3_BOUNDARY
             .lock()
@@ -2254,7 +2256,7 @@ mod tests {
                 &sym("b", &[]),
                 &search(2),
                 &mut RelationResources::new(
-                    &RelationLimits::new(4096, 64, 4096, 283).expect("283 operations"),
+                    &RelationLimits::new(4096, 64, 4096, 568).expect("568 operations"),
                 ),
                 &IntegrationLimits::new(8).expect("eight obligations"),
             );
@@ -2277,6 +2279,19 @@ mod tests {
                 }
             ))
         ));
+
+        let success = integrate_completion_candidates(
+            &success_base,
+            &success_guidance,
+            &sym("b", &[]),
+            &search(2),
+            &mut RelationResources::new(
+                &RelationLimits::new(4096, 64, 4096, 569).expect("569 operations"),
+            ),
+            &IntegrationLimits::new(8).expect("eight obligations"),
+        )
+        .expect("569 operations fund both fingerprints and the solver");
+        assert!(success.promotes());
     }
 
     #[cfg(feature = "completion")]

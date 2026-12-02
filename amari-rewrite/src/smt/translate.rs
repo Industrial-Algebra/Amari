@@ -289,6 +289,7 @@ impl EncodedRule {
 ///
 /// This is pure validation/encoding: no Z3 object is created, and the SMT node
 /// budget is spent on this term exactly once.
+#[cfg(feature = "completion")]
 pub(crate) fn admit_query_term(
     signature: &Signature,
     term: &Term,
