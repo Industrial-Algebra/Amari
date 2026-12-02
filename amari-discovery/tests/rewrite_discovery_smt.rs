@@ -486,7 +486,7 @@ fn graph_carries_every_required_solver_relation() {
         (EQUIVALENCE, ROUND_TRIP, "supports"),
         (EQUIVALENCE, COMPLETION_INTEGRATION, "supports"),
         (EQUIVALENCE, SYNTHESIS_INTEGRATION, "supports"),
-        (SYMBOLIC_PREDECESSORS, CONSTRAINTS, "produces_input_for"),
+        (SYMBOLIC_PREDECESSORS, CONSTRAINTS, "supports"),
         (RESIDUAL_REPLAY, ROUND_TRIP, "produces_input_for"),
         (COMPLETION, COMPLETION_INTEGRATION, "produces_input_for"),
         (SYNTHESIS, SYNTHESIS_INTEGRATION, "supports"),

@@ -1591,15 +1591,17 @@ impl SynthesisIntegrationCertificate {
 
 /// Attach solver evidence to a synthesis outcome.
 ///
-/// `signature` must declare every symbol of the outcome's candidate rules and
-/// of the supplied examples. A core outcome that is not `Candidate` performs
-/// no solver work at all (`certificate().solver()` is `None`, zero
-/// obligations). The example slices must be the ones passed to
-/// [`synthesize_inverse_with_provenance`](crate::synthesis::synthesize_inverse_with_provenance):
-/// integration re-canonicalizes them with the same canonicalizer and checks
-/// the exact core-issued literal provenance before any solver construction.
-/// Outcomes from base `synthesize_inverse` have no provenance and are rejected
-/// as a typed mismatch rather than being promoted heuristically.
+/// For a `Candidate`, `signature` must declare every symbol of the candidate
+/// rules and supplied examples, and the example slices must be the ones passed
+/// to [`synthesize_inverse_with_provenance`](crate::synthesis::synthesize_inverse_with_provenance).
+/// Integration re-canonicalizes them with the same canonicalizer and checks
+/// exact core-issued literal provenance before any solver construction. A base
+/// `synthesize_inverse` candidate has no provenance and is rejected as a typed
+/// mismatch rather than being promoted heuristically.
+///
+/// A core `Refuted` or `Unknown` outcome passes through unchanged with no
+/// solver identity and zero obligations. On that early path the examples are
+/// not inspected and `signature` need not describe them.
 pub fn attach_synthesis_evidence<'a>(
     signature: Signature,
     config: SmtConfig,

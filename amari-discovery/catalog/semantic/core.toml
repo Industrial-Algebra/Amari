@@ -949,7 +949,7 @@ kind = "supports"
 [[relations]]
 from = "amari:amari-rewrite:inverse:symbolic-predecessors"
 to = "amari:amari-rewrite:smt:constraints"
-kind = "produces_input_for"
+kind = "supports"
 
 [[relations]]
 from = "amari:amari-rewrite:reversible:residual-replay"

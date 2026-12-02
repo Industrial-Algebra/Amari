@@ -512,6 +512,8 @@ mod tests {
             .expect("valid solver");
         z3::set_global_param("sat.euf", "true");
         z3::set_global_param("verbose", "21");
+        z3::set_global_param("smt.max_conflicts", "17");
+        z3::set_global_param("smt.qi.profile", "true");
         assert_eq!(
             solver
                 .check_equivalence_locked(&Term::var("x"), &Term::var("y"))
@@ -523,6 +525,14 @@ mod tests {
         Z3RewriteSolver::initialize_locked().expect("first initialization writes the baseline");
         assert_eq!(z3::get_global_param("sat.euf").as_deref(), Some("false"));
         assert_eq!(z3::get_global_param("verbose").as_deref(), Some("0"));
+        assert_eq!(
+            z3::get_global_param("smt.max_conflicts").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            z3::get_global_param("smt.qi.profile").as_deref(),
+            Some("false")
+        );
 
         for (name, rejected) in [
             ("solver.smtlib2_log", "default"),
@@ -545,6 +555,8 @@ mod tests {
             ("memory_high_watermark_mb", "1"),
             ("memory_max_size", "1"),
             ("smt.qi.profile_freq", "0"),
+            ("smt.max_conflicts", "1"),
+            ("smt.qi.profile", "true"),
             ("smt.restart_strategy", "5"),
             ("memory_max_alloc_count", "1"),
             ("smt.mbqi.max_iterations", "0"),
