@@ -16,6 +16,8 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use std::ffi::CString;
+use std::os::raw::{c_char, c_uint};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -84,7 +86,7 @@ impl Z3RewriteSolver {
         // Pin the supported baseline explicitly. No reset is attempted and no
         // later call writes or resets anything.
         for (name, value) in SolverProfile::GLOBAL_PROFILE {
-            z3::set_global_param(name, value);
+            set_profile_value(name, value);
         }
         INITIALIZED.store(true, Ordering::Release);
         enforce_process_global_boundary()
@@ -320,6 +322,82 @@ fn drop_term_stack_safe(root: Term) {
     }
 }
 
+unsafe extern "C" {
+    fn amari_z3_get_uint(module: *const c_char, name: *const c_char, fallback: c_uint) -> c_uint;
+    fn amari_z3_get_double(module: *const c_char, name: *const c_char, fallback: f64) -> f64;
+}
+
+const DOUBLE_PARAMS: [&str; 11] = [
+    "smt.restart_factor",
+    "smt.qi.eager_threshold",
+    "smt.qi.lazy_threshold",
+    "smt.dack.factor",
+    "smt.dack.gc_inv_decay",
+    "sat.reorder.itau",
+    "sat.restart.factor",
+    "sat.restart.margin",
+    "sat.restart.emafastglue",
+    "sat.restart.emaslowglue",
+    "sat.random_freq",
+];
+
+#[derive(Clone, Copy, Debug)]
+enum NativeParamKind {
+    Uint,
+    Double,
+    String,
+}
+
+fn native_param_kind(name: &str, expected: &str) -> NativeParamKind {
+    if DOUBLE_PARAMS.contains(&name) {
+        return NativeParamKind::Double;
+    }
+    if expected == "-1" || expected.parse::<u32>().is_ok() {
+        NativeParamKind::Uint
+    } else {
+        NativeParamKind::String
+    }
+}
+
+fn native_param_parts(name: &str) -> (CString, CString) {
+    let (module, parameter) = name.split_once('.').unwrap_or(("", name));
+    (
+        CString::new(module).expect("static module name"),
+        CString::new(parameter).expect("static parameter name"),
+    )
+}
+
+fn native_uint(name: &str) -> c_uint {
+    let (module, parameter) = native_param_parts(name);
+    // SAFETY: both strings are static profile names and remain alive for the call.
+    unsafe { amari_z3_get_uint(module.as_ptr(), parameter.as_ptr(), 0) }
+}
+
+fn native_double(name: &str) -> f64 {
+    let (module, parameter) = native_param_parts(name);
+    // SAFETY: both strings are static profile names and remain alive for the call.
+    unsafe { amari_z3_get_double(module.as_ptr(), parameter.as_ptr(), 0.0) }
+}
+
+fn expected_uint(expected: &str) -> c_uint {
+    if expected == "-1" {
+        c_uint::MAX
+    } else {
+        expected.parse().expect("static unsigned profile value")
+    }
+}
+
+fn expected_double(expected: &str) -> f64 {
+    expected.parse().expect("static double profile value")
+}
+
+fn set_profile_value(name: &str, value: &str) {
+    if cfg!(windows) && expected_uint(value) == c_uint::MAX {
+        return;
+    }
+    z3::set_global_param(name, value);
+}
+
 /// Reject host-global settings Z3 would otherwise read before Amari's local
 /// parameters take effect. No value is changed and no diagnostic text is kept.
 pub(super) fn enforce_process_global_boundary() -> Result<(), SmtError> {
@@ -329,11 +407,14 @@ pub(super) fn enforce_process_global_boundary() -> Result<(), SmtError> {
         });
     }
     for (name, expected) in SolverProfile::GLOBAL_PROFILE {
-        let actual = z3::get_global_param(name);
-        let normalized_scientific = name == "sat.restart.emaslowglue"
-            && expected == "0.00001"
-            && actual.as_deref() == Some("1e-05");
-        if actual.as_deref() != Some(expected) && !normalized_scientific {
+        let matches = match native_param_kind(name, expected) {
+            NativeParamKind::Uint => native_uint(name) == expected_uint(expected),
+            NativeParamKind::Double => {
+                native_double(name).to_bits() == expected_double(expected).to_bits()
+            }
+            NativeParamKind::String => z3::get_global_param(name).as_deref() == Some(expected),
+        };
+        if !matches {
             return Err(SmtError::Backend {
                 kind: BackendFailureKind::AmbientConfiguration,
             });
@@ -598,6 +679,7 @@ mod tests {
             ("smt.qi.max_instances", "0"),
             ("smt.restart.max", "1"),
             ("smt.qi.eager_threshold", "0"),
+            ("smt.qi.eager_threshold", "9.999999"),
             ("smt.qi.lazy_threshold", "0"),
             ("smt.qi.max_multi_patterns", "1"),
             ("smt.qi.quick_checker", "2"),
@@ -641,6 +723,7 @@ mod tests {
             ("pi.enabled", "false"),
             ("sat.restart.max", "1"),
             ("nnf.max_memory", "0"),
+            ("sat.restart.emaslowglue", "0.00001000001"),
             ("smt.restart_strategy", "5"),
             ("memory_max_alloc_count", "1"),
             ("smt.mbqi.max_iterations", "0"),
@@ -674,9 +757,53 @@ mod tests {
                 .iter()
                 .find_map(|(candidate, value)| (*candidate == name).then_some(*value))
                 .expect("drift fixture belongs to the profile");
-            z3::set_global_param(name, expected);
+            set_profile_value(name, expected);
             Z3RewriteSolver::initialize_locked().expect("restored profile verifies");
         }
+    }
+
+    #[test]
+    fn model_evaluator_limits_are_exact_and_drift_rejected() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        INITIALIZED.store(false, Ordering::Release);
+        z3::set_global_param("model_evaluator.max_memory", "0");
+        z3::set_global_param("model_evaluator.max_steps", "0");
+        Z3RewriteSolver::initialize_locked().expect("first initialization");
+        assert_eq!(native_uint("model_evaluator.max_memory"), c_uint::MAX);
+        assert_eq!(native_uint("model_evaluator.max_steps"), c_uint::MAX);
+
+        let signature = Signature::new(vec![RankedSymbol::new("a", 0), RankedSymbol::new("b", 0)])
+            .expect("valid signature");
+        let solver = Z3RewriteSolver::new(signature, TermSystem::default(), SmtConfig::default())
+            .expect("valid solver");
+        let lhs = Term::sym("a", Vec::new());
+        let rhs = Term::sym("b", Vec::new());
+        for name in ["model_evaluator.max_memory", "model_evaluator.max_steps"] {
+            z3::set_global_param(name, "0");
+            assert_eq!(
+                solver.check_equivalence_locked(&lhs, &rhs),
+                Err(SmtError::Backend {
+                    kind: BackendFailureKind::AmbientConfiguration,
+                }),
+                "evaluator drift must be rejected before model evaluation: {name}"
+            );
+            assert_eq!(
+                Z3RewriteSolver::initialize_locked(),
+                Err(SmtError::Backend {
+                    kind: BackendFailureKind::AmbientConfiguration,
+                })
+            );
+            assert_eq!(z3::get_global_param(name).as_deref(), Some("0"));
+            set_profile_value(name, "4294967295");
+            Z3RewriteSolver::initialize_locked().expect("restored evaluator baseline");
+        }
+        let certificate = solver
+            .check_equivalence_locked(&lhs, &rhs)
+            .expect("restored evaluator produces a separating model");
+        assert!(matches!(
+            certificate.evidence(),
+            EquivalenceEvidence::Refuted(_)
+        ));
     }
 
     #[test]

@@ -72,3 +72,6 @@ holographic-guidance = ["std", "dep:amari-holographic"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[build-dependencies]
+cc = "1.2"
