@@ -13,7 +13,7 @@
 
 #![cfg(feature = "standard-probes")]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
 use amari_discovery::{
@@ -783,7 +783,7 @@ fn collect_manifest_strings(value: &toml::Value, output: &mut Vec<String>) {
 fn scan_dependencies(
     dependencies: Option<&toml::Value>,
     section: &str,
-    inherited_aliases: &BTreeSet<String>,
+    inherited_packages: &BTreeMap<String, String>,
     rewrite_aliases: &mut BTreeSet<String>,
 ) {
     let Some(dependencies) = dependencies.and_then(toml::Value::as_table) else {
@@ -800,14 +800,22 @@ fn scan_dependencies(
             continue;
         };
         let package = table.get("package").and_then(toml::Value::as_str);
-        let inherited = table
+        let inherits_workspace = table
             .get("workspace")
             .and_then(toml::Value::as_bool)
-            .is_some_and(|workspace| workspace && inherited_aliases.contains(name));
-        let is_rewrite = inherited
-            || package.map_or(name == "amari-rewrite", |package| {
+            .unwrap_or(false);
+        let is_rewrite = if inherits_workspace {
+            let Some(package) = inherited_packages.get(name) else {
+                panic!(
+                    "the {section} {name} dependency must not enable smt without a workspace binding"
+                );
+            };
+            package == "amari-rewrite"
+        } else {
+            package.map_or(name == "amari-rewrite", |package| {
                 package == "amari-rewrite"
-            });
+            })
+        };
         if !is_rewrite {
             continue;
         }
@@ -827,6 +835,26 @@ fn scan_dependencies(
     }
 }
 
+fn workspace_package_bindings(value: &toml::Value) -> BTreeMap<String, String> {
+    let mut bindings = BTreeMap::new();
+    let Some(dependencies) = value
+        .get("workspace")
+        .and_then(|workspace| workspace.get("dependencies"))
+        .and_then(toml::Value::as_table)
+    else {
+        return bindings;
+    };
+    for (name, entry) in dependencies {
+        let package = entry
+            .as_table()
+            .and_then(|table| table.get("package"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(name);
+        bindings.insert(name.clone(), package.to_owned());
+    }
+    bindings
+}
+
 fn assert_no_smt_features(manifest: &str) {
     assert_no_smt_features_with_workspace(manifest, None);
 }
@@ -840,7 +868,7 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
         "build_dependencies",
     ];
     let value: toml::Value = toml::from_str(manifest).expect("valid discovery manifest");
-    let mut inherited_aliases = BTreeSet::new();
+    let mut inherited_packages = BTreeMap::new();
     if let Some(workspace_manifest) = workspace_manifest {
         let workspace: toml::Value =
             toml::from_str(workspace_manifest).expect("valid workspace manifest");
@@ -849,26 +877,26 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
                 .get("workspace")
                 .and_then(|workspace| workspace.get("dependencies")),
             "workspace.dependencies",
-            &BTreeSet::new(),
-            &mut inherited_aliases,
+            &BTreeMap::new(),
+            &mut BTreeSet::new(),
         );
+        inherited_packages.extend(workspace_package_bindings(&workspace));
     }
     let mut rewrite_aliases = BTreeSet::new();
-    let mut local_workspace_aliases = BTreeSet::new();
     scan_dependencies(
         value
             .get("workspace")
             .and_then(|workspace| workspace.get("dependencies")),
         "workspace.dependencies",
-        &inherited_aliases,
-        &mut local_workspace_aliases,
+        &inherited_packages,
+        &mut BTreeSet::new(),
     );
-    inherited_aliases.extend(local_workspace_aliases);
+    inherited_packages.extend(workspace_package_bindings(&value));
     for kind in DEPENDENCY_KINDS {
         scan_dependencies(
             value.get(kind),
             kind,
-            &inherited_aliases,
+            &inherited_packages,
             &mut rewrite_aliases,
         );
     }
@@ -878,7 +906,7 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
                 scan_dependencies(
                     configuration.get(kind),
                     &format!("target.{target}.{kind}"),
-                    &inherited_aliases,
+                    &inherited_packages,
                     &mut rewrite_aliases,
                 );
             }
@@ -902,37 +930,85 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
 }
 
 fn manifest_requires_workspace(manifest: &str) -> bool {
-    fn inherits(value: &toml::Value) -> bool {
-        match value {
-            toml::Value::Table(table) => {
-                table.get("workspace").and_then(toml::Value::as_bool) == Some(true)
-                    || table.values().any(inherits)
-            }
-            toml::Value::Array(values) => values.iter().any(inherits),
-            _ => false,
-        }
+    fn inherits(dependencies: Option<&toml::Value>) -> bool {
+        dependencies
+            .and_then(toml::Value::as_table)
+            .is_some_and(|dependencies| {
+                dependencies.values().any(|entry| {
+                    entry
+                        .as_table()
+                        .and_then(|table| table.get("workspace"))
+                        .and_then(toml::Value::as_bool)
+                        == Some(true)
+                })
+            })
     }
-    inherits(&toml::from_str(manifest).expect("valid member manifest"))
+
+    const KINDS: [&str; 5] = [
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+        "dev_dependencies",
+        "build_dependencies",
+    ];
+    let value: toml::Value = toml::from_str(manifest).expect("valid member manifest");
+    if KINDS.into_iter().any(|kind| inherits(value.get(kind))) {
+        return true;
+    }
+    value
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|targets| {
+            targets.values().any(|configuration| {
+                KINDS
+                    .into_iter()
+                    .any(|kind| inherits(configuration.get(kind)))
+            })
+        })
 }
 
-fn parent_workspace_manifest(member_manifest: &str) -> Option<String> {
-    let member: toml::Value = toml::from_str(member_manifest).expect("valid member manifest");
-    let package_name = member.get("package")?.get("name")?.as_str()?.to_owned();
-    let workspace_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("Cargo.toml");
-    let workspace_text = fs::read_to_string(workspace_path).ok()?;
-    let workspace: toml::Value = toml::from_str(&workspace_text).expect("valid parent manifest");
-    let members = workspace.get("workspace")?.get("members")?.as_array()?;
-    let is_member = members.iter().any(|entry| {
-        entry.as_str().is_some_and(|entry| {
-            std::path::Path::new(entry)
-                .file_name()
-                .and_then(|name| name.to_str())
-                == Some(package_name.as_str())
-        })
+fn parent_workspace_manifest(_member_manifest: &str) -> Option<String> {
+    let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let current = manifest_path.canonicalize().ok()?;
+    let output = std::process::Command::new("cargo")
+        .args([
+            "metadata",
+            "--no-deps",
+            "--format-version",
+            "1",
+            "--manifest-path",
+        ])
+        .arg(&manifest_path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
+    let workspace_root = metadata.get("workspace_root")?.as_str()?;
+    let workspace_manifest = std::path::Path::new(workspace_root)
+        .join("Cargo.toml")
+        .canonicalize()
+        .ok()?;
+    if workspace_manifest == current {
+        return None;
+    }
+    let members = metadata.get("workspace_members")?.as_array()?;
+    let is_member = metadata.get("packages")?.as_array()?.iter().any(|package| {
+        let manifest_matches = package
+            .get("manifest_path")
+            .and_then(Value::as_str)
+            .and_then(|path| std::path::Path::new(path).canonicalize().ok())
+            == Some(current.clone());
+        let id_matches = package
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| members.iter().any(|member| member.as_str() == Some(id)));
+        manifest_matches && id_matches
     });
-    is_member.then_some(workspace_text)
+    is_member
+        .then(|| fs::read_to_string(workspace_manifest).ok())
+        .flatten()
 }
 
 #[test]
@@ -989,7 +1065,7 @@ amari-rewrite = { workspace = true, features = ["completion"] }
 
     let forwarded = r#"
 [dependencies]
-amari-rewrite = { workspace = true, features = ["completion"] }
+amari-rewrite = { features = ["completion"] }
 [features]
 ai = ["amari-rewrite/smt"]
 "#;
@@ -1116,6 +1192,26 @@ ai = ["amari-rewrite/smt"]
     assert!(
         message.contains("feature forwarding must not enable smt: amari-rewrite/smt"),
         "unexpected rejection: {message}"
+    );
+
+    let inherited_shadow_workspace = r#"
+[workspace.dependencies]
+amari-rewrite = { package = "another-crate", path = "another-crate" }
+"#;
+    let inherited_shadow_member = r#"
+[dependencies]
+amari-rewrite = { workspace = true, features = ["smt"] }
+[features]
+ai = ["amari-rewrite/smt"]
+"#;
+    assert_no_smt_features_with_workspace(
+        inherited_shadow_member,
+        Some(inherited_shadow_workspace),
+    );
+
+    assert!(
+        !manifest_requires_workspace("[package.metadata]\nworkspace = true\n"),
+        "standalone metadata is not Cargo dependency inheritance"
     );
 
     for kind in ["dev_dependencies", "build_dependencies"] {
