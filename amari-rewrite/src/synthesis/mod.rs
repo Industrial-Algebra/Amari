@@ -22,4 +22,4 @@ pub use refinement::{
 /// indices `synthesize_inverse` reports, so it must not fork the
 /// ordering rule; the function itself stays private to the crate.
 #[cfg(feature = "smt")]
-pub(crate) use refinement::canonical_examples;
+pub(crate) use refinement::{admit_term, canonical_examples};

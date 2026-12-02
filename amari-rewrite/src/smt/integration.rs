@@ -10,8 +10,8 @@
 //! * a completed-system candidate is a WITNESS only through the original
 //!   system's replay; a solver proof of theory equality is supportive
 //!   evidence, and is reported as
-//!   [`CompletionCandidateVerdict::TheoryEqualWithoutDerivation`] when that
-//!   replay found nothing;
+//!   `CompletionCandidateVerdict::TheoryEqualWithoutDerivation` when that
+//!   replay found nothing, meaning the candidate → target derivation is absent;
 //! * a separating model refutes exactly the candidate, rule, or clause it
 //!   names and nothing else;
 //! * an undecided obligation ([`SolverSupport::Unknown`]) never rejects and
@@ -23,7 +23,10 @@
 //! solver object constructed. Nothing here re-derives a candidate, re-runs a
 //! replay, or relaxes a core gate.
 
+use alloc::string::String;
 use alloc::vec::Vec;
+
+use crate::error::RewriteError;
 
 use crate::relation::Sha256Digest;
 use crate::trs::{Term, TermSystem};
@@ -38,6 +41,8 @@ use super::{SolverIdentity, UnknownReason};
 
 /// Static resource name for every integration obligation ceiling.
 const OBLIGATIONS_RESOURCE: &str = "smt integration obligations";
+
+type AttributionAttempts = Vec<(usize, SolverSupport)>;
 
 // ---- fixed ceilings -----------------------------------------------------
 
@@ -117,7 +122,7 @@ impl SolverSupport {
 
 /// Frame label for the candidate-evidence digest.
 #[cfg(feature = "completion")]
-const CANDIDATES_FRAME: &str = "amari.smt.completion-candidates/v1";
+const CANDIDATES_FRAME: &str = "amari.smt.completion-candidates/v2";
 /// Frame label for the completion-integration digest.
 #[cfg(feature = "completion")]
 const INTEGRATION_FRAME: &str = "amari.smt.completion-integration/v1";
@@ -136,7 +141,7 @@ const PRESERVATION_RULES_FRAME: &str = "amari.smt.preservation-rules/v1";
 /// Frame label for the synthesis-integration digest.
 const SYNTHESIS_FRAME: &str = "amari.smt.synthesis-integration/v1";
 /// Frame label for the synthesis-evidence digest.
-const SYNTHESIS_EVIDENCE_FRAME: &str = "amari.smt.synthesis-evidence/v1";
+const SYNTHESIS_EVIDENCE_FRAME: &str = "amari.smt.synthesis-evidence/v2";
 
 /// Support tag for a proof.
 const SUPPORT_PROVED: u8 = 0;
@@ -192,6 +197,8 @@ const EVIDENCE_NEGATIVE_ENTAILED: u8 = 3;
 const EVIDENCE_REVERSIBLE_LAW_PROVED: u8 = 4;
 /// Evidence tag for an undecided obligation.
 const EVIDENCE_UNDECIDED: u8 = 5;
+/// Evidence tag for a refuted reversible-clause law.
+const EVIDENCE_REVERSIBLE_LAW_REFUTED: u8 = 6;
 /// Kind tag for a positive example.
 const KIND_POSITIVE: u8 = 0;
 /// Kind tag for a negative example.
@@ -208,6 +215,76 @@ fn support_of(evidence: &EquivalenceEvidence) -> SolverSupport {
         EquivalenceEvidence::Refuted(summary) => SolverSupport::Refuted(*summary),
         EquivalenceEvidence::Unknown(reason) => SolverSupport::Unknown(*reason),
     }
+}
+
+/// Admit a borrowed integration term before comparison, hashing, or clone.
+///
+/// The core iterative walker enforces node/depth ceilings. A second bounded
+/// walk applies the SMT identifier ceiling without changing core synthesis
+/// semantics for callers that do not opt into solver evidence.
+fn admit_integration_term(
+    term: &Term,
+    resources: &mut crate::relation::RelationResources,
+) -> Result<(), super::RelationError> {
+    let limits = crate::relation::RelationLimits::new(
+        resources.max_term_nodes(),
+        resources.max_term_depth(),
+        crate::relation::RelationLimits::MAX_CONSTRAINTS,
+        resources.max_operations(),
+    )
+    .map_err(super::RelationError::Core)?;
+    crate::synthesis::admit_term(term, &limits, resources).map_err(super::RelationError::Core)?;
+    let mut stack = alloc::vec![term];
+    while let Some(current) = stack.pop() {
+        resources
+            .record_operations(1)
+            .map_err(super::RelationError::Core)?;
+        let name = match current {
+            Term::Var(name) => name.as_str(),
+            Term::Sym(name, args) => {
+                stack.extend(args.iter());
+                name.as_str()
+            }
+        };
+        if name.len() > Signature::MAX_IDENTIFIER_BYTES {
+            return Err(super::RelationError::Smt(SmtError::LimitExceeded {
+                resource: "identifier bytes",
+                limit: Signature::MAX_IDENTIFIER_BYTES,
+            }));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "completion")]
+fn admit_completion_inputs(
+    validator: &Z3RelationValidator,
+    guidance: &crate::completion::inverse::CompletionGuidance,
+    target: &Term,
+    resources: &mut crate::relation::RelationResources,
+) -> Result<(), super::RelationError> {
+    let rules = guidance.completed.rules();
+    if rules.len() > validator.config().max_rules() {
+        return Err(super::RelationError::Smt(SmtError::LimitExceeded {
+            resource: "rules",
+            limit: validator.config().max_rules(),
+        }));
+    }
+    resources
+        .record_constraints(rules.len().saturating_add(1))
+        .map_err(super::RelationError::Core)?;
+    admit_integration_term(target, resources)?;
+    for rule in rules {
+        admit_integration_term(rule.lhs(), resources)?;
+        admit_integration_term(rule.rhs(), resources)?;
+    }
+    Ok(())
+}
+
+fn invalid_synthesis_provenance(message: &'static str) -> super::RelationError {
+    super::RelationError::Core(RewriteError::InvalidRule {
+        message: String::from(message),
+    })
 }
 
 /// Append a support tag, plus the reason tag when the support is undecided.
@@ -343,7 +420,7 @@ impl CompletionCandidateVerdict {
             Self::Witness { support, .. } | Self::Undecided { support, .. } => Some(*support),
             Self::Refuted { summary, .. } => Some(SolverSupport::Refuted(*summary)),
             Self::Unverified { reason, .. } => Some(SolverSupport::Unknown(*reason)),
-            Self::TheoryEqualWithoutDerivation { .. } => None,
+            Self::TheoryEqualWithoutDerivation { .. } => Some(SolverSupport::Proved),
         }
     }
 
@@ -576,6 +653,7 @@ pub fn integrate_completion_candidates(
     };
 
     let original = validator.system();
+    admit_completion_inputs(validator, guidance, target, resources)?;
     let scan = guided_predecessors_with_candidates(original, guidance, target, search, resources)
         .map_err(super::RelationError::Core)?;
     let records = scan.candidates();
@@ -630,8 +708,7 @@ pub fn integrate_completion_candidates(
 
     let mut evidence_payload = Vec::new();
     for verdict in &verdicts {
-        evidence_payload.push(verdict.tag());
-        evidence_payload.extend_from_slice(query_hash(verdict.predecessor(), target).as_bytes());
+        push_completion_record(&mut evidence_payload, verdict, target);
     }
     let evidence_hash = Sha256Digest::framed(CANDIDATES_FRAME, &evidence_payload);
     let core: GuidedSearchOutcome = scan.into_core_outcome();
@@ -1137,6 +1214,14 @@ pub enum SynthesisEvidence {
         /// Clause ordinal.
         clause: usize,
     },
+    /// A reversible clause's own axiom is separated from its claimed law.
+    /// This is contradictory evidence, not an invented unknown reason.
+    ReversibleLawRefuted {
+        /// Clause ordinal.
+        clause: usize,
+        /// Count-only model summary.
+        summary: RefutationSummary,
+    },
     /// The frozen profile did not decide this obligation: never a promotion,
     /// never a rejection.
     Undecided {
@@ -1157,6 +1242,7 @@ impl SynthesisEvidence {
             Self::NegativeSeparated { .. } => EVIDENCE_NEGATIVE_SEPARATED,
             Self::NegativeEntailed { .. } => EVIDENCE_NEGATIVE_ENTAILED,
             Self::ReversibleLawProved { .. } => EVIDENCE_REVERSIBLE_LAW_PROVED,
+            Self::ReversibleLawRefuted { .. } => EVIDENCE_REVERSIBLE_LAW_REFUTED,
             Self::Undecided { .. } => EVIDENCE_UNDECIDED,
         }
     }
@@ -1169,7 +1255,9 @@ impl SynthesisEvidence {
             Self::NegativeSeparated { negative, .. } | Self::NegativeEntailed { negative, .. } => {
                 *negative
             }
-            Self::ReversibleLawProved { clause } => *clause,
+            Self::ReversibleLawProved { clause } | Self::ReversibleLawRefuted { clause, .. } => {
+                *clause
+            }
             Self::Undecided { index, .. } => *index,
         }
     }
@@ -1179,9 +1267,9 @@ impl SynthesisEvidence {
             Self::PositiveProved { .. }
             | Self::NegativeEntailed { .. }
             | Self::ReversibleLawProved { .. } => SolverSupport::Proved,
-            Self::PositiveSeparated { summary, .. } | Self::NegativeSeparated { summary, .. } => {
-                SolverSupport::Refuted(*summary)
-            }
+            Self::PositiveSeparated { summary, .. }
+            | Self::NegativeSeparated { summary, .. }
+            | Self::ReversibleLawRefuted { summary, .. } => SolverSupport::Refuted(*summary),
             Self::Undecided { reason, .. } => SolverSupport::Unknown(*reason),
         }
     }
@@ -1207,16 +1295,23 @@ impl<'a> SynthesisIntegration<'a> {
         &self.evidence
     }
 
-    /// How many `NegativeEntailed` records the run produced.
+    /// How many records contradict the core candidate's claimed laws.
     pub fn contradictions(&self) -> usize {
         self.evidence
             .iter()
-            .filter(|record| matches!(record, SynthesisEvidence::NegativeEntailed { .. }))
+            .filter(|record| {
+                matches!(
+                    record,
+                    SynthesisEvidence::PositiveSeparated { .. }
+                        | SynthesisEvidence::NegativeEntailed { .. }
+                        | SynthesisEvidence::ReversibleLawRefuted { .. }
+                )
+            })
             .count()
     }
 
-    /// True only when the core outcome is `Candidate` AND no negative is
-    /// entailed by the candidate's equations.
+    /// True only when the core outcome is `Candidate` and no solver
+    /// obligation contradicts its positive, negative, or reversible laws.
     pub fn promotes(&self) -> bool {
         matches!(
             self.core,
@@ -1373,7 +1468,7 @@ pub fn attach_synthesis_evidence<'a>(
     let config_hash = config.digest();
     let profile_hash = SolverProfile::digest(config.timeout_ms());
 
-    let (candidate_rules, clauses) = match outcome {
+    let (candidate_rules, clauses, core_evidence) = match outcome {
         InverseSynthesisOutcome::Refuted { .. } | InverseSynthesisOutcome::Unknown { .. } => {
             // No core candidate, no solver work, no solver identity: the
             // certificate marks the empty-system hash and records nothing.
@@ -1399,8 +1494,50 @@ pub fn attach_synthesis_evidence<'a>(
                 certificate,
             });
         }
-        InverseSynthesisOutcome::Candidate { rules, clauses, .. } => (rules, clauses),
+        InverseSynthesisOutcome::Candidate {
+            rules,
+            clauses,
+            evidence,
+        } => (rules, clauses, evidence),
     };
+
+    // Admit every borrowed value before canonical comparison, hashing, or
+    // recursive clone. The candidate's public enum fields are caller-editable,
+    // so shape admission alone is not enough: the exact core bindings are
+    // checked below before any solver object is constructed.
+    if candidate_rules.len() != clauses.len() {
+        return Err(invalid_synthesis_provenance(
+            "synthesis candidate rules and clauses have different lengths",
+        ));
+    }
+    if candidate_rules.len() > config.max_rules() {
+        return Err(super::RelationError::Smt(SmtError::LimitExceeded {
+            resource: "rules",
+            limit: config.max_rules(),
+        }));
+    }
+    resources
+        .record_constraints(
+            candidate_rules
+                .len()
+                .saturating_add(positives.len())
+                .saturating_add(negatives.len()),
+        )
+        .map_err(super::RelationError::Core)?;
+    for example in positives.iter().chain(negatives) {
+        admit_integration_term(&example.0, resources)?;
+        admit_integration_term(&example.1, resources)?;
+    }
+    for (rule, clause) in candidate_rules.iter().zip(clauses) {
+        admit_integration_term(rule.lhs(), resources)?;
+        admit_integration_term(rule.rhs(), resources)?;
+        admit_integration_term(clause.forward().lhs(), resources)?;
+        admit_integration_term(clause.forward().rhs(), resources)?;
+        if let Some(reverse) = clause.reverse_rule() {
+            admit_integration_term(reverse.lhs(), resources)?;
+            admit_integration_term(reverse.rhs(), resources)?;
+        }
+    }
 
     // Canonicalize with the SAME canonicalizer core used, so evidence
     // indices equal core's canonical indices.
@@ -1412,6 +1549,21 @@ pub fn attach_synthesis_evidence<'a>(
         .iter()
         .filter(|clause| clause.is_reversible())
         .count();
+    if core_evidence.positives() != positive_examples.len()
+        || core_evidence.negatives() != negative_examples.len()
+        || core_evidence.reversible_clauses() != reversible_clauses
+        || core_evidence.residual_clauses() != clauses.len().saturating_sub(reversible_clauses)
+        || core_evidence.negative_rejections()
+            != negative_examples.len().saturating_mul(clauses.len())
+        || candidate_rules
+            .iter()
+            .zip(clauses)
+            .any(|(rule, clause)| rule != clause.forward())
+    {
+        return Err(invalid_synthesis_provenance(
+            "synthesis candidate does not match its core rules, clauses, or examples",
+        ));
+    }
     let fixed_obligations = positive_examples
         .len()
         .saturating_add(negative_examples.len())
@@ -1483,9 +1635,10 @@ pub fn attach_synthesis_evidence<'a>(
             &mut counts.refuted,
             &mut counts.unknown,
         );
+        let mut attribution = Vec::new();
         let record = match support {
             SolverSupport::Proved => {
-                let clause = attribute_negative(
+                let (clause, attempts) = attribute_negative(
                     &signature,
                     config,
                     clauses,
@@ -1495,6 +1648,7 @@ pub fn attach_synthesis_evidence<'a>(
                     &mut obligations,
                     &mut counts,
                 )?;
+                attribution = attempts;
                 SynthesisEvidence::NegativeEntailed {
                     negative: index,
                     clause,
@@ -1511,6 +1665,9 @@ pub fn attach_synthesis_evidence<'a>(
             },
         };
         push_synthesis_record(&mut evidence_payload, &record, lhs, rhs);
+        if matches!(record, SynthesisEvidence::NegativeEntailed { .. }) {
+            push_attribution(&mut evidence_payload, &attribution);
+        }
         evidence.push(record);
     }
 
@@ -1535,15 +1692,9 @@ pub fn attach_synthesis_evidence<'a>(
         );
         let record = match support {
             SolverSupport::Proved => SynthesisEvidence::ReversibleLawProved { clause: index },
-            // Defensive arms. The reverse law IS the clause's own forward
-            // equation, asserted as an axiom of the very validator that
-            // decides it, so neither arm is reachable for a candidate core
-            // already admitted. Neither may fabricate a proof or a
-            // rejection.
-            SolverSupport::Refuted(_) => SynthesisEvidence::Undecided {
-                kind: EvidenceKind::Clause,
-                index,
-                reason: UnknownReason::Incomplete,
+            SolverSupport::Refuted(summary) => SynthesisEvidence::ReversibleLawRefuted {
+                clause: index,
+                summary,
             },
             SolverSupport::Unknown(reason) => SynthesisEvidence::Undecided {
                 kind: EvidenceKind::Clause,
@@ -1578,6 +1729,30 @@ pub fn attach_synthesis_evidence<'a>(
     })
 }
 
+#[cfg(feature = "completion")]
+fn push_completion_record(
+    payload: &mut Vec<u8>,
+    verdict: &CompletionCandidateVerdict,
+    target: &Term,
+) {
+    payload.push(verdict.tag());
+    payload.extend_from_slice(query_hash(verdict.predecessor(), target).as_bytes());
+    push_support(
+        payload,
+        verdict
+            .support()
+            .expect("every completion verdict carries support"),
+    );
+}
+
+fn push_attribution(payload: &mut Vec<u8>, attribution: &[(usize, SolverSupport)]) {
+    payload.extend_from_slice(&count_u64(attribution.len()).to_le_bytes());
+    for (clause, support) in attribution {
+        payload.extend_from_slice(&count_u64(*clause).to_le_bytes());
+        push_support(payload, *support);
+    }
+}
+
 fn push_synthesis_record(
     payload: &mut Vec<u8>,
     record: &SynthesisEvidence,
@@ -1594,6 +1769,12 @@ fn push_synthesis_record(
     }
     payload.extend_from_slice(&count_u64(record.index()).to_le_bytes());
     payload.extend_from_slice(query_hash(lhs, rhs).as_bytes());
+    if let SynthesisEvidence::NegativeEntailed { clause, .. } = record {
+        payload.push(u8::from(clause.is_some()));
+        if let Some(clause) = clause {
+            payload.extend_from_slice(&count_u64(*clause).to_le_bytes());
+        }
+    }
     push_support(payload, record.support());
 }
 
@@ -1609,7 +1790,8 @@ fn attribute_negative(
     limits: &IntegrationLimits,
     obligations: &mut usize,
     counts: &mut Counts,
-) -> Result<Option<usize>, super::RelationError> {
+) -> Result<(Option<usize>, AttributionAttempts), super::RelationError> {
+    let mut attempts = Vec::new();
     for (index, clause) in clauses.iter().enumerate() {
         reserve_obligation(*obligations, limits)?;
         let validator = Z3RelationValidator::new(
@@ -1626,11 +1808,12 @@ fn attribute_negative(
             &mut counts.refuted,
             &mut counts.unknown,
         );
+        attempts.push((index, support));
         if support.is_proved() {
-            return Ok(Some(index));
+            return Ok((Some(index), attempts));
         }
     }
-    Ok(None)
+    Ok((None, attempts))
 }
 
 #[cfg(test)]
@@ -1646,8 +1829,6 @@ mod tests {
     #[cfg(feature = "completion")]
     use crate::relation::{RelationLimits, RelationResources};
     use crate::smt::Z3RewriteSolver;
-    #[cfg(feature = "completion")]
-    use crate::smt::Z3_BOUNDARY;
     #[cfg(feature = "completion")]
     use crate::synthesis::{InverseSynthesisOutcome, InverseUnknownReason};
     use crate::trs::Rule;
@@ -1819,14 +2000,8 @@ mod tests {
             reason: InverseUnknownReason::ResidualUnderdetermined { clause: 0 },
         };
 
-        let guard = Z3_BOUNDARY
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        z3::set_global_param("sat.euf", "true");
-
-        // A solve would surface the drifted global as
-        // `Backend { AmbientConfiguration }`; the limit fires instead, so the
-        // admission check provably precedes any solver work.
+        // No mutex is held here: accidental solver entry returns or errors
+        // normally instead of deadlocking on the solver's own boundary.
         let error = integrate_completion_candidates(
             &base,
             &guidance,
@@ -1844,8 +2019,7 @@ mod tests {
             })
         );
 
-        // A non-`Candidate` core outcome performs no solve at all, so it is
-        // never even aware of the drift.
+        // A non-`Candidate` core outcome performs no solve at all.
         let integration = attach_synthesis_evidence(
             signature(&[("k", 1), ("m", 1), ("a", 0)]),
             SmtConfig::default(),
@@ -1858,9 +2032,68 @@ mod tests {
         .expect("no solver work for a non-candidate outcome");
         assert!(integration.certificate().solver().is_none());
         assert_eq!(integration.certificate().obligations(), 0);
+    }
 
-        z3::set_global_param("sat.euf", "false");
-        drop(guard);
+    #[cfg(feature = "completion")]
+    #[test]
+    fn evidence_frames_bind_support_and_attribution() {
+        let target = sym("a", &[]);
+        let predecessor = sym("b", &[]);
+        let timeout = CompletionCandidateVerdict::Unverified {
+            predecessor: predecessor.clone(),
+            reason: UnknownReason::Timeout,
+        };
+        let incomplete = CompletionCandidateVerdict::Unverified {
+            predecessor: predecessor.clone(),
+            reason: UnknownReason::Incomplete,
+        };
+        let mut timeout_payload = Vec::new();
+        let mut incomplete_payload = Vec::new();
+        push_completion_record(&mut timeout_payload, &timeout, &target);
+        push_completion_record(&mut incomplete_payload, &incomplete, &target);
+        assert_ne!(timeout_payload, incomplete_payload);
+
+        let proved = CompletionCandidateVerdict::Undecided {
+            predecessor: predecessor.clone(),
+            support: SolverSupport::Proved,
+        };
+        let unknown = CompletionCandidateVerdict::Undecided {
+            predecessor,
+            support: SolverSupport::Unknown(UnknownReason::Timeout),
+        };
+        let mut proved_payload = Vec::new();
+        let mut unknown_payload = Vec::new();
+        push_completion_record(&mut proved_payload, &proved, &target);
+        push_completion_record(&mut unknown_payload, &unknown, &target);
+        assert_ne!(proved_payload, unknown_payload);
+
+        let lhs = sym("k", &[sym("a", &[])]);
+        let rhs = sym("m", &[sym("a", &[])]);
+        let first = SynthesisEvidence::NegativeEntailed {
+            negative: 0,
+            clause: Some(0),
+        };
+        let second = SynthesisEvidence::NegativeEntailed {
+            negative: 0,
+            clause: Some(1),
+        };
+        let mut first_payload = Vec::new();
+        let mut second_payload = Vec::new();
+        push_synthesis_record(&mut first_payload, &first, &lhs, &rhs);
+        push_synthesis_record(&mut second_payload, &second, &lhs, &rhs);
+        assert_ne!(first_payload, second_payload);
+
+        let mut first_attempts = Vec::new();
+        let mut second_attempts = Vec::new();
+        push_attribution(
+            &mut first_attempts,
+            &[(0, SolverSupport::Unknown(UnknownReason::Timeout))],
+        );
+        push_attribution(
+            &mut second_attempts,
+            &[(0, SolverSupport::Unknown(UnknownReason::Incomplete))],
+        );
+        assert_ne!(first_attempts, second_attempts);
     }
 
     #[cfg(feature = "completion")]

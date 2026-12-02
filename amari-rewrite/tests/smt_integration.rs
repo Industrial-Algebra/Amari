@@ -393,6 +393,7 @@ fn candidate_records_are_ordered_and_deduplicated() {
     )]);
     let guidance = guidance(vec![
         checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")])),
+        checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")])),
         checked_rule(sym("h", &[var("x")]), sym("g", &[var("x")])),
     ]);
     let target = sym("g", &[sym("a", &[])]);
@@ -436,30 +437,78 @@ fn candidate_records_keep_the_core_budget_behaviour() {
     )]);
     let target = sym("g", &[sym("a", &[])]);
     let config = search(4, 64);
-    // A tight operation budget: the records must not add a single charge,
-    // so both entry points succeed or fail together.
-    let limits = RelationLimits::new(4096, 64, 4096, 24).expect("tight limits");
+    // The source-traced baseline is exactly six operations: four backward
+    // rule attempts and two forward attempts. Pin both sides of the boundary.
+    for (operations, succeeds) in [(6, true), (5, false)] {
+        let limits = RelationLimits::new(4096, 64, 4096, operations).expect("tight limits");
 
-    let detailed = guided_predecessors_with_candidates(
-        &original,
-        &guidance,
-        &target,
-        &config,
-        &mut RelationResources::new(&limits),
-    );
-    let core = guided_predecessors(
-        &original,
-        &guidance,
-        &target,
-        &config,
-        &mut RelationResources::new(&limits),
-    );
+        let detailed = guided_predecessors_with_candidates(
+            &original,
+            &guidance,
+            &target,
+            &config,
+            &mut RelationResources::new(&limits),
+        );
+        let core = guided_predecessors(
+            &original,
+            &guidance,
+            &target,
+            &config,
+            &mut RelationResources::new(&limits),
+        );
 
-    assert_eq!(detailed.is_ok(), core.is_ok());
-    assert_eq!(
-        detailed.ok().map(|bundle| bundle.into_core_outcome()),
-        core.ok()
+        assert_eq!(detailed.is_ok(), succeeds);
+        assert_eq!(core.is_ok(), succeeds);
+        assert_eq!(
+            detailed.ok().map(|bundle| bundle.into_core_outcome()),
+            core.ok()
+        );
+    }
+}
+
+#[cfg(feature = "completion")]
+#[test]
+fn completion_admits_guidance_and_target_before_hashing() {
+    let original = validator(
+        &[("h", 1), ("a", 0), ("b", 0), ("c", 0)],
+        vec![],
+        SmtConfig::default(),
     );
+    let deep = (0..70).fold(sym("c", &[]), |term, _| sym("h", &[term]));
+    let bad_guidance = guidance(vec![checked_rule(sym("b", &[]), deep.clone())]);
+    let error = integrate_completion_candidates(
+        &original,
+        &bad_guidance,
+        &sym("a", &[]),
+        &search(4, 64),
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("deep guidance must be rejected before hashing");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "term depth",
+            ..
+        })
+    ));
+
+    let error = integrate_completion_candidates(
+        &original,
+        &guidance(vec![]),
+        &deep,
+        &search(4, 64),
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("a zero-candidate scan still admits the target first");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "term depth",
+            ..
+        })
+    ));
 }
 
 // ---- U3: completion candidate integration -------------------------------
@@ -557,14 +606,17 @@ fn theory_equal_candidate_without_derivation_is_not_a_witness() {
 #[test]
 fn separating_model_refutes_only_the_affected_candidate() {
     let original = validator(
-        &[("f", 1), ("g", 1), ("q", 1), ("a", 0)],
-        vec![checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")]))],
+        &[("f", 1), ("g", 1), ("q", 1), ("h", 1), ("a", 0)],
+        vec![
+            checked_rule(sym("f", &[var("x")]), sym("g", &[var("x")])),
+            checked_rule(sym("q", &[var("x")]), sym("h", &[var("x")])),
+        ],
         SmtConfig::default(),
     );
-    let guidance = guidance(vec![checked_rule(
-        sym("f", &[var("x")]),
-        sym("q", &[var("x")]),
-    )]);
+    let guidance = guidance(vec![
+        checked_rule(sym("f", &[var("x")]), sym("q", &[var("x")])),
+        checked_rule(sym("h", &[var("x")]), sym("q", &[var("x")])),
+    ]);
     let integration = integrate_completion_candidates(
         &original,
         &guidance,
@@ -575,20 +627,28 @@ fn separating_model_refutes_only_the_affected_candidate() {
     )
     .expect("completion integration");
 
-    let [verdict] = integration.candidates() else {
-        panic!("expected one candidate, got {:?}", integration.candidates());
-    };
-    let CompletionCandidateVerdict::Refuted {
-        predecessor,
-        summary,
-    } = verdict
-    else {
-        panic!("expected a concrete refutation, got {verdict:?}");
-    };
-    assert_eq!(predecessor, &sym("f", &[sym("a", &[])]));
-    assert_eq!(summary.free_variables(), 0);
+    assert_eq!(integration.candidates().len(), 2);
+    let refuted = integration
+        .candidates()
+        .iter()
+        .find_map(|verdict| match verdict {
+            CompletionCandidateVerdict::Refuted {
+                predecessor,
+                summary,
+            } => Some((predecessor, summary)),
+            _ => None,
+        })
+        .expect("one concrete refutation");
+    assert_eq!(refuted.0, &sym("f", &[sym("a", &[])]));
+    assert_eq!(refuted.1.free_variables(), 0);
+    assert!(integration.candidates().iter().any(|verdict| matches!(
+        verdict,
+        CompletionCandidateVerdict::TheoryEqualWithoutDerivation { predecessor }
+            if predecessor == &sym("h", &[sym("a", &[])])
+    )));
     assert!(!integration.promotes());
     assert_eq!(integration.refuted_candidates(), 1);
+    assert_eq!(integration.certificate().proved(), 1);
     // Core's own rejection list is untouched.
     assert_eq!(
         integration.core_outcome(),
@@ -596,6 +656,9 @@ fn separating_model_refutes_only_the_affected_candidate() {
             candidates_rejected: vec![
                 amari_rewrite::completion::inverse::CandidateRejection::NotAnOriginalPredecessor {
                     predecessor: sym("f", &[sym("a", &[])]),
+                },
+                amari_rewrite::completion::inverse::CandidateRejection::NotAnOriginalPredecessor {
+                    predecessor: sym("h", &[sym("a", &[])]),
                 },
             ],
         }
@@ -1328,6 +1391,97 @@ fn validated_candidate_keeps_its_core_outcome() {
 }
 
 #[test]
+fn synthesis_admits_examples_and_rules_before_comparison_or_clone() {
+    let positives = lossless_positives();
+    let outcome = candidate_outcome(&positives, &[], &[]);
+    let tight = RelationLimits::new(4096, 1, 4096, 1_000_000).expect("depth one");
+    let error = attach_synthesis_evidence(
+        signature(&LOSSLESS_SIGNATURE),
+        SmtConfig::default(),
+        &outcome,
+        &positives,
+        &[],
+        &mut RelationResources::new(&tight),
+        &integration_limits(8),
+    )
+    .expect_err("borrowed examples are admitted before canonical comparison");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "term depth",
+            ..
+        })
+    ));
+
+    let deep = (0..70).fold(sym("a", &[]), |term, _| sym("k", &[term]));
+    let mut forged = outcome;
+    let InverseSynthesisOutcome::Candidate { rules, .. } = &mut forged else {
+        panic!("expected candidate");
+    };
+    rules[0] = Rule::new_unchecked(deep, sym("a", &[]));
+    let error = attach_synthesis_evidence(
+        signature(&LOSSLESS_SIGNATURE),
+        SmtConfig::default(),
+        &forged,
+        &positives,
+        &[],
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("an unchecked deep public rule is rejected before clone");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "term depth",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn synthesis_rejects_unbound_candidate_rules_and_examples() {
+    let positives = lossless_positives();
+    let outcome = candidate_outcome(&positives, &[], &[]);
+    let mut forged = outcome;
+    let InverseSynthesisOutcome::Candidate { rules, .. } = &mut forged else {
+        panic!("expected candidate");
+    };
+    rules.clear();
+    let error = attach_synthesis_evidence(
+        signature(&LOSSLESS_SIGNATURE),
+        SmtConfig::default(),
+        &forged,
+        &positives,
+        &[],
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("cleared public rules cannot inherit core provenance");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::InvalidRule { .. })
+    ));
+
+    let positives = lossless_positives();
+    let negatives = vec![(sym("k", &[sym("a", &[])]), sym("m", &[sym("b", &[])]))];
+    let outcome = candidate_outcome(&positives, &negatives, &[]);
+    let error = attach_synthesis_evidence(
+        signature(&LOSSLESS_SIGNATURE),
+        SmtConfig::default(),
+        &outcome,
+        &positives,
+        &[],
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("omitting a core negative is a provenance mismatch");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::InvalidRule { .. })
+    ));
+}
+
+#[test]
 fn positive_examples_are_theory_consistent_after_forward_replay() {
     let positives = lossless_positives();
     let outcome = candidate_outcome(&positives, &[], &[]);
@@ -1563,12 +1717,14 @@ fn synthesis_integration_certificate_binds_candidate_system_and_profile() {
         &lossless,
         &[],
     );
+    let negatives = [(sym("k", &[sym("a", &[])]), sym("m", &[sym("b", &[])]))];
+    let negative_outcome = candidate_outcome(&lossless, &negatives, &[]);
     let other_negatives = attach(
         &FAMILY_SIGNATURE,
         SmtConfig::default(),
-        &single,
+        &negative_outcome,
         &lossless,
-        &[(sym("k", &[sym("a", &[])]), sym("m", &[sym("b", &[])]))],
+        &negatives,
     );
     let repeat = attach(
         &FAMILY_SIGNATURE,

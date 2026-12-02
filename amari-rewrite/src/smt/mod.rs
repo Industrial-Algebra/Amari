@@ -40,7 +40,7 @@
 //!
 //! # Integration evidence (0.25, Task 52)
 //!
-//! [`integrate_completion_candidates`], [`check_completion_preservation`], and
+//! `integrate_completion_candidates`, `check_completion_preservation`, and
 //! [`attach_synthesis_evidence`] attach solver evidence to core completion and
 //! synthesis values. They are opt-in and they never act as an authority:
 //!
@@ -63,8 +63,8 @@
 //! A solver proof of theory equality **never** substitutes for a required
 //! directed derivation: a completed-system candidate that is theory-equal to
 //! the target but not reachable from it under the original directed rules is
-//! reported as [`CompletionCandidateVerdict::TheoryEqualWithoutDerivation`],
-//! not as a witness. Likewise a synthesis candidate whose equations separate
+//! reported as `CompletionCandidateVerdict::TheoryEqualWithoutDerivation`,
+//! not as a witness: the missing directed derivation is candidate → target. Likewise a synthesis candidate whose equations separate
 //! the supplied negatives is still `Candidate` only through core replay.
 //!
 //! Raw model text, diagnostics, paths, and native build details never appear

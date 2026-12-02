@@ -240,7 +240,7 @@ pub fn guided_predecessors(
     resources: &mut RelationResources,
 ) -> RewriteResult<GuidedSearchOutcome> {
     Ok(
-        guided_predecessors_with_candidates(original, guidance, target, config, resources)?
+        guided_predecessors_impl(original, guidance, target, config, resources, false)?
             .into_core_outcome(),
     )
 }
@@ -259,6 +259,17 @@ pub fn guided_predecessors_with_candidates(
     target: &Term,
     config: &InverseSearchConfig,
     resources: &mut RelationResources,
+) -> RewriteResult<GuidedCandidates> {
+    guided_predecessors_impl(original, guidance, target, config, resources, true)
+}
+
+fn guided_predecessors_impl(
+    original: &TermSystem,
+    guidance: &CompletionGuidance,
+    target: &Term,
+    config: &InverseSearchConfig,
+    resources: &mut RelationResources,
+    collect_records: bool,
 ) -> RewriteResult<GuidedCandidates> {
     // A tampered or under-specified configuration must not run.
     config.validate()?;
@@ -314,23 +325,38 @@ pub fn guided_predecessors_with_candidates(
                 }
                 CandidateReplay::Witness
             }
-            DirectedPathOutcome::Exhausted => {
-                // Rejection evidence first, then the record: the
-                // clone exists for the rejection vector alone.
-                rejected.push(CandidateRejection::NotAnOriginalPredecessor {
-                    predecessor: candidate.term.clone(),
-                });
-                CandidateReplay::NotDerivable
-            }
+            DirectedPathOutcome::Exhausted => CandidateReplay::NotDerivable,
             DirectedPathOutcome::Cut => {
                 replay_cut = true;
                 CandidateReplay::Undecided
             }
         };
-        records.push(GuidedCandidate {
-            predecessor: candidate.term,
-            replay,
-        });
+        match replay {
+            CandidateReplay::NotDerivable if collect_records => {
+                rejected.push(CandidateRejection::NotAnOriginalPredecessor {
+                    predecessor: candidate.term.clone(),
+                });
+                records.push(GuidedCandidate {
+                    predecessor: candidate.term,
+                    replay,
+                });
+            }
+            CandidateReplay::NotDerivable => {
+                // Legacy symbolic callers retain only the rejection. Preserve
+                // the old move path instead of cloning a second record that
+                // would immediately be discarded.
+                rejected.push(CandidateRejection::NotAnOriginalPredecessor {
+                    predecessor: candidate.term,
+                });
+            }
+            CandidateReplay::Witness | CandidateReplay::Undecided if collect_records => {
+                records.push(GuidedCandidate {
+                    predecessor: candidate.term,
+                    replay,
+                });
+            }
+            CandidateReplay::Witness | CandidateReplay::Undecided => {}
+        }
     }
 
     let core = if let Some(path) = verified {
