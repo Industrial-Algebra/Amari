@@ -15,3 +15,11 @@ pub use refinement::{
     specialize_rules, CoverageReport, InconclusiveReason, RuleCoverage, SpecializationConfig,
     SpecializationOutcome,
 };
+
+/// Crate-internal reuse of the exact example canonicalization core uses.
+///
+/// `smt::integration` attaches solver evidence at the same canonical
+/// indices `synthesize_inverse` reports, so it must not fork the
+/// ordering rule; the function itself stays private to the crate.
+#[cfg(feature = "smt")]
+pub(crate) use refinement::canonical_examples;

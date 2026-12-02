@@ -172,6 +172,55 @@ pub struct RelationEquivalenceCertificate {
     pub b_derivations: Vec<RuleDerivation>,
 }
 
+/// What the ORIGINAL directed system established about one completed-system
+/// candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateReplay {
+    /// Original replay found the directed derivation to the target.
+    Witness,
+    /// The bounded original replay fully explored and did not reach the
+    /// target: a genuine bounded rejection.
+    NotDerivable,
+    /// The bounded original replay was cut by its step bound: undecided,
+    /// never a rejection.
+    Undecided,
+}
+
+/// One completed-system candidate predecessor with its original replay
+/// status, in canonical enumeration order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuidedCandidate {
+    /// The candidate predecessor term proposed by the completed system.
+    pub predecessor: Term,
+    /// The original-system replay verdict for this candidate.
+    pub replay: CandidateReplay,
+}
+
+/// The core guided-search outcome together with one record per candidate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuidedCandidates {
+    core: GuidedSearchOutcome,
+    candidates: Vec<GuidedCandidate>,
+}
+
+impl GuidedCandidates {
+    /// The unchanged core authority: exactly what [`guided_predecessors`]
+    /// returns for the same inputs and budget.
+    pub fn core_outcome(&self) -> &GuidedSearchOutcome {
+        &self.core
+    }
+
+    /// One record per enumerated candidate, in enumeration order.
+    pub fn candidates(&self) -> &[GuidedCandidate] {
+        &self.candidates
+    }
+
+    /// Consume the bundle, keeping only the core outcome.
+    pub fn into_core_outcome(self) -> GuidedSearchOutcome {
+        self.core
+    }
+}
+
 /// Search the completed system for candidate predecessors of
 /// `target`, then require every positive candidate to replay against
 /// the ORIGINAL system.
@@ -190,6 +239,27 @@ pub fn guided_predecessors(
     config: &InverseSearchConfig,
     resources: &mut RelationResources,
 ) -> RewriteResult<GuidedSearchOutcome> {
+    Ok(
+        guided_predecessors_with_candidates(original, guidance, target, config, resources)?
+            .into_core_outcome(),
+    )
+}
+
+/// [`guided_predecessors`] plus one [`GuidedCandidate`] record per candidate.
+///
+/// Behaviour is identical to [`guided_predecessors`] for the same inputs and
+/// budget: the records are bookkeeping views of the candidates the core scan
+/// already enumerated, and they are neither charged nor counted, so a budget
+/// that succeeds or fails for `guided_predecessors` succeeds or fails here
+/// too (the retained-record ceiling is the configured
+/// [`InverseSearchConfig::max_states`]).
+pub fn guided_predecessors_with_candidates(
+    original: &TermSystem,
+    guidance: &CompletionGuidance,
+    target: &Term,
+    config: &InverseSearchConfig,
+    resources: &mut RelationResources,
+) -> RewriteResult<GuidedCandidates> {
     // A tampered or under-specified configuration must not run.
     config.validate()?;
     let (completed_candidates, completed_cut) =
@@ -200,9 +270,12 @@ pub fn guided_predecessors(
         } else {
             InconclusiveReason::NoCandidatesGenerated
         };
-        return Ok(GuidedSearchOutcome::Inconclusive {
-            reason,
-            candidates_rejected: Vec::new(),
+        return Ok(GuidedCandidates {
+            core: GuidedSearchOutcome::Inconclusive {
+                reason,
+                candidates_rejected: Vec::new(),
+            },
+            candidates: Vec::new(),
         });
     }
 
@@ -216,12 +289,19 @@ pub fn guided_predecessors(
     let mut verified: Option<Vec<Term>> = None;
     let mut rejected: Vec<CandidateRejection> = Vec::new();
     let mut replay_cut = false;
+    // Bookkeeping views of the candidates the scan above already
+    // produced. Records are uncharged: charging the one `Term` clone
+    // an `Exhausted` candidate needs would flip tight-budget runs of
+    // the pre-existing `guided_predecessors` from success to a limit
+    // error, and the count is already bounded by the configured state
+    // cap (A2).
+    let mut records: Vec<GuidedCandidate> = Vec::new();
     for candidate in completed_candidates {
         // The replay respects the configured search depth (the
         // documented same-bound contract): a candidate derivable
         // only by LONGER derivations is truncated, not rejected
         // (PR #312 round 2).
-        match directed_path(
+        let replay = match directed_path(
             original,
             &candidate.term,
             target,
@@ -232,34 +312,49 @@ pub fn guided_predecessors(
                 if verified.is_none() {
                     verified = Some(path);
                 }
+                CandidateReplay::Witness
             }
             DirectedPathOutcome::Exhausted => {
+                // Rejection evidence first, then the record: the
+                // clone exists for the rejection vector alone.
                 rejected.push(CandidateRejection::NotAnOriginalPredecessor {
-                    predecessor: candidate.term,
+                    predecessor: candidate.term.clone(),
                 });
+                CandidateReplay::NotDerivable
             }
-            DirectedPathOutcome::Cut => replay_cut = true,
-        }
-    }
-
-    if let Some(path) = verified {
-        return Ok(GuidedSearchOutcome::VerifiedWitness {
-            path,
-            candidates_rejected: rejected,
+            DirectedPathOutcome::Cut => {
+                replay_cut = true;
+                CandidateReplay::Undecided
+            }
+        };
+        records.push(GuidedCandidate {
+            predecessor: candidate.term,
+            replay,
         });
     }
-    if completed_cut || replay_cut {
+
+    let core = if let Some(path) = verified {
+        GuidedSearchOutcome::VerifiedWitness {
+            path,
+            candidates_rejected: rejected,
+        }
+    } else if completed_cut || replay_cut {
         // The completed-system search or the original replay was
         // cut: candidates may be missing or undecided, so absence of
         // a verified witness is inconclusive, never a negative
         // claim.
-        return Ok(GuidedSearchOutcome::Inconclusive {
+        GuidedSearchOutcome::Inconclusive {
             reason: InconclusiveReason::BudgetCut,
             candidates_rejected: rejected,
-        });
-    }
-    Ok(GuidedSearchOutcome::NoVerifiedWitness {
-        candidates_rejected: rejected,
+        }
+    } else {
+        GuidedSearchOutcome::NoVerifiedWitness {
+            candidates_rejected: rejected,
+        }
+    };
+    Ok(GuidedCandidates {
+        core,
+        candidates: records,
     })
 }
 
