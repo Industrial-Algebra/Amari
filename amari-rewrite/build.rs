@@ -29,6 +29,9 @@ fn locked_z3_src_version(manifest_dir: &Path) -> Option<String> {
 
 fn package_version(source_dir: &Path) -> Option<String> {
     let manifest = fs::read_to_string(source_dir.join("Cargo.toml")).ok()?;
+    if !manifest.contains("name = \"z3-src\"") {
+        return None;
+    }
     manifest.lines().find_map(|line| {
         line.trim_start()
             .strip_prefix("version = \"")
@@ -38,13 +41,17 @@ fn package_version(source_dir: &Path) -> Option<String> {
 }
 
 fn source_in(root: PathBuf, version: Option<&str>) -> Option<PathBuf> {
+    if package_version(&root).as_deref() == version && root.join("z3/src/util/gparams.h").is_file()
+    {
+        return Some(root.join("z3"));
+    }
     if let Some(version) = version {
         let candidate = root.join(format!("z3-src-{version}")).join("z3");
         if candidate.join("src/util/gparams.h").is_file() {
             return Some(candidate);
         }
         let unversioned = root.join("z3-src").join("z3");
-        if package_version(&unversioned).as_deref() == Some(version)
+        if package_version(unversioned.parent()?).as_deref() == Some(version)
             && unversioned.join("src/util/gparams.h").is_file()
         {
             return Some(unversioned);
@@ -91,6 +98,28 @@ fn vendor_roots(manifest_dir: &Path) -> Vec<PathBuf> {
     roots
 }
 
+fn patch_roots(manifest_dir: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for ancestor in manifest_dir.ancestors() {
+        let config = ancestor.join(".cargo").join("config.toml");
+        let Ok(text) = fs::read_to_string(config) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if !line.starts_with("z3-src") || !line.contains("path") {
+                continue;
+            }
+            if let Some((_, path)) = line.split_once("path") {
+                if let Some(path) = path.split('"').nth(1) {
+                    roots.push(ancestor.join(path));
+                }
+            }
+        }
+    }
+    roots
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=src/smt/native_params.cpp");
     println!("cargo:rerun-if-env-changed=Z3_SRC_SOURCE_DIR");
@@ -100,23 +129,40 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let version = locked_z3_src_version(&manifest_dir);
-    let source_dir = env::var_os("Z3_SRC_SOURCE_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            vendor_roots(&manifest_dir)
-                .into_iter()
-                .find_map(|root| source_in(root, version.as_deref()))
-        })
-        .or_else(|| {
+    let patched = patch_roots(&manifest_dir);
+    let source_dir = if let Some(override_dir) = env::var_os("Z3_SRC_SOURCE_DIR") {
+        PathBuf::from(override_dir)
+    } else if !patched.is_empty() {
+        patched
+            .into_iter()
+            .find_map(|root| source_in(root, version.as_deref()))
+            .expect("patched z3-src source or matching version")
+    } else {
+        let vendored: Vec<PathBuf> = vendor_roots(&manifest_dir)
+            .into_iter()
+            .filter_map(|root| source_in(root, version.as_deref()))
+            .collect();
+        if vendored.len() > 1 {
+            panic!("ambiguous Cargo vendor z3-src sources; set Z3_SRC_SOURCE_DIR explicitly");
+        }
+        if vendored.len() == 1 {
+            vendored.into_iter().next().expect("one vendor source")
+        } else {
             let cargo_home = env::var_os("CARGO_HOME")
                 .map(PathBuf::from)
-                .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))?;
-            fs::read_dir(cargo_home.join("registry").join("src"))
-                .ok()?
+                .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
+                .expect("Cargo home for z3-src headers");
+            let matches: Vec<PathBuf> = fs::read_dir(cargo_home.join("registry").join("src"))
+                .expect("read Cargo registry sources")
                 .filter_map(|entry| source_in(entry.ok()?.path(), version.as_deref()))
-                .last()
-        })
-        .expect("dependency-managed z3-src headers");
+                .collect();
+            if matches.len() == 1 {
+                matches.into_iter().next().expect("one registry source")
+            } else {
+                panic!("ambiguous or missing z3-src sources; set Z3_SRC_SOURCE_DIR explicitly")
+            }
+        }
+    };
     if !source_dir.join("src/util/gparams.h").is_file() {
         panic!(
             "z3-src headers not found at {}: missing src/util/gparams.h",
