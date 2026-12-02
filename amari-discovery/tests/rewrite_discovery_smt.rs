@@ -967,10 +967,12 @@ fn manifest_requires_workspace(manifest: &str) -> bool {
         })
 }
 
-fn parent_workspace_manifest(_member_manifest: &str) -> Option<String> {
+fn parent_workspace_manifest(_member_manifest: &str) -> Result<Option<String>, String> {
     let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let current = manifest_path.canonicalize().ok()?;
-    let output = std::process::Command::new("cargo")
+    let current = manifest_path
+        .canonicalize()
+        .map_err(|error| format!("cannot canonicalize member manifest: {error}"))?;
+    let output = std::process::Command::new(env!("CARGO"))
         .args([
             "metadata",
             "--no-deps",
@@ -980,21 +982,35 @@ fn parent_workspace_manifest(_member_manifest: &str) -> Option<String> {
         ])
         .arg(&manifest_path)
         .output()
-        .ok()?;
+        .map_err(|error| format!("cannot execute Cargo metadata: {error}"))?;
     if !output.status.success() {
-        return None;
+        return Err(format!(
+            "Cargo metadata failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
     }
-    let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
-    let workspace_root = metadata.get("workspace_root")?.as_str()?;
+    let metadata: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("invalid Cargo metadata: {error}"))?;
+    let workspace_root = metadata
+        .get("workspace_root")
+        .and_then(Value::as_str)
+        .ok_or_else(|| String::from("Cargo metadata omitted workspace_root"))?;
     let workspace_manifest = std::path::Path::new(workspace_root)
         .join("Cargo.toml")
         .canonicalize()
-        .ok()?;
+        .map_err(|error| format!("cannot canonicalize workspace manifest: {error}"))?;
     if workspace_manifest == current {
-        return None;
+        return Ok(None);
     }
-    let members = metadata.get("workspace_members")?.as_array()?;
-    let is_member = metadata.get("packages")?.as_array()?.iter().any(|package| {
+    let members = metadata
+        .get("workspace_members")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("Cargo metadata omitted workspace_members"))?;
+    let packages = metadata
+        .get("packages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| String::from("Cargo metadata omitted packages"))?;
+    let is_member = packages.iter().any(|package| {
         let manifest_matches = package
             .get("manifest_path")
             .and_then(Value::as_str)
@@ -1006,23 +1022,30 @@ fn parent_workspace_manifest(_member_manifest: &str) -> Option<String> {
             .is_some_and(|id| members.iter().any(|member| member.as_str() == Some(id)));
         manifest_matches && id_matches
     });
-    is_member
-        .then(|| fs::read_to_string(workspace_manifest).ok())
-        .flatten()
+    if !is_member {
+        return Ok(None);
+    }
+    fs::read_to_string(workspace_manifest)
+        .map(Some)
+        .map_err(|error| format!("cannot read workspace manifest: {error}"))
 }
 
 #[test]
 fn discovery_never_enables_or_forwards_rewrite_smt() {
     let member = include_str!("../Cargo.toml");
-    if let Some(workspace) = parent_workspace_manifest(member) {
-        assert_no_smt_features(&workspace);
-        assert_no_smt_features_with_workspace(member, Some(&workspace));
-    } else {
-        assert!(
-            !manifest_requires_workspace(member),
-            "a standalone member with workspace inheritance requires its actual workspace manifest"
-        );
-        assert_no_smt_features(member);
+    match parent_workspace_manifest(member) {
+        Ok(Some(workspace)) => {
+            assert_no_smt_features(&workspace);
+            assert_no_smt_features_with_workspace(member, Some(&workspace));
+        }
+        Ok(None) => {
+            assert!(
+                !manifest_requires_workspace(member),
+                "a standalone member with workspace inheritance requires its actual workspace manifest"
+            );
+            assert_no_smt_features(member);
+        }
+        Err(error) => panic!("cannot determine the member's actual workspace: {error}"),
     }
     let manifest = include_str!("../Cargo.toml").to_ascii_lowercase();
     assert!(
@@ -1043,8 +1066,8 @@ amari-rewrite = { workspace = true, features = ["smt"] }
         .downcast_ref::<String>()
         .expect("a formatted feature rejection");
     assert!(
-        message.contains("the dependencies amari-rewrite dependency must not enable smt"),
-        "unexpected rejection: {message}"
+        message.contains("without a workspace binding"),
+        "missing bindings need their specific diagnostic: {message}"
     );
 
     let nested = r#"
@@ -1083,6 +1106,8 @@ ai = ["amari-rewrite/smt"]
 #[test]
 fn manifest_guard_rejects_target_renamed_and_weak_smt_forwarding() {
     let target = r#"
+[workspace.dependencies]
+amari-rewrite = { path = "amari-rewrite" }
 [target.'cfg(unix)'.dependencies]
 amari-rewrite = { workspace = true, features = ["smt"] }
 "#;
@@ -1090,8 +1115,10 @@ amari-rewrite = { workspace = true, features = ["smt"] }
         .expect_err("target-specific smt activation must be rejected");
     let message = error.downcast_ref::<String>().expect("target rejection");
     assert!(
-        message.contains("target.cfg(unix).dependencies amari-rewrite dependency"),
-        "unexpected rejection: {message}"
+        message
+            .contains("target.cfg(unix).dependencies amari-rewrite dependency must not enable smt")
+            && !message.contains("without a workspace binding"),
+        "a valid target binding must be rejected specifically for smt: {message}"
     );
 
     let renamed = r#"
