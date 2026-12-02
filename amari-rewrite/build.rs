@@ -27,12 +27,29 @@ fn locked_z3_src_version(manifest_dir: &Path) -> Option<String> {
     None
 }
 
+fn package_version(source_dir: &Path) -> Option<String> {
+    let manifest = fs::read_to_string(source_dir.join("Cargo.toml")).ok()?;
+    manifest.lines().find_map(|line| {
+        line.trim_start()
+            .strip_prefix("version = \"")
+            .and_then(|rest| rest.strip_suffix('"'))
+            .map(str::to_owned)
+    })
+}
+
 fn source_in(root: PathBuf, version: Option<&str>) -> Option<PathBuf> {
     if let Some(version) = version {
         let candidate = root.join(format!("z3-src-{version}")).join("z3");
         if candidate.join("src/util/gparams.h").is_file() {
             return Some(candidate);
         }
+        let unversioned = root.join("z3-src").join("z3");
+        if package_version(&unversioned).as_deref() == Some(version)
+            && unversioned.join("src/util/gparams.h").is_file()
+        {
+            return Some(unversioned);
+        }
+        return None;
     }
     let unversioned = root.join("z3-src").join("z3");
     if unversioned.join("src/util/gparams.h").is_file() {

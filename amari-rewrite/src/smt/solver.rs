@@ -767,7 +767,10 @@ mod tests {
                 .iter()
                 .find_map(|(candidate, value)| (*candidate == name).then_some(*value))
                 .expect("drift fixture belongs to the profile");
-            if LONG_IS_32_BIT && expected_uint(expected) == c_uint::MAX {
+            if LONG_IS_32_BIT
+                && matches!(native_param_kind(name, expected), NativeParamKind::Uint)
+                && expected_uint(expected) == c_uint::MAX
+            {
                 continue;
             }
             z3::set_global_param(name, rejected);
