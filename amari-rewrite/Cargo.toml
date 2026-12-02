@@ -75,3 +75,4 @@ serde_json = { workspace = true }
 
 [build-dependencies]
 cc = "1.2"
+toml = "1"

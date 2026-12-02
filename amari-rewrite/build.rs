@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -10,17 +11,15 @@ fn locked_z3_src_version(manifest_dir: &Path) -> Option<String> {
         let Ok(lock) = fs::read_to_string(ancestor.join("Cargo.lock")) else {
             continue;
         };
-        for package in lock.split("[[package]]") {
-            if !package.contains("name = \"z3-src\"") {
-                continue;
-            }
-            if let Some(version) = package.lines().find_map(|line| {
-                line.trim_start()
-                    .strip_prefix("version = \"")
-                    .and_then(|rest| rest.strip_suffix('"'))
-                    .map(str::to_owned)
-            }) {
-                return Some(version);
+        let lock: toml::Value = toml::from_str(&lock).expect("valid Cargo.lock");
+        for package in lock
+            .get("package")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if package["name"].as_str() == Some("z3-src") {
+                return package["version"].as_str().map(str::to_owned);
             }
         }
     }
@@ -28,16 +27,37 @@ fn locked_z3_src_version(manifest_dir: &Path) -> Option<String> {
 }
 
 fn package_version(source_dir: &Path) -> Option<String> {
-    let manifest = fs::read_to_string(source_dir.join("Cargo.toml")).ok()?;
-    if !manifest.contains("name = \"z3-src\"") {
+    let manifest: toml::Value =
+        toml::from_str(&fs::read_to_string(source_dir.join("Cargo.toml")).ok()?).ok()?;
+    let package = manifest["package"].as_table()?;
+    if package["name"].as_str() != Some("z3-src") {
         return None;
     }
-    manifest.lines().find_map(|line| {
-        line.trim_start()
-            .strip_prefix("version = \"")
-            .and_then(|rest| rest.strip_suffix('"'))
-            .map(str::to_owned)
-    })
+    if let Some(version) = package["version"].as_str() {
+        return Some(version.to_owned());
+    }
+    if package
+        .get("version")
+        .and_then(|version| version.get("workspace"))
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+    {
+        for ancestor in source_dir.ancestors() {
+            let Ok(workspace) = fs::read_to_string(ancestor.join("Cargo.toml")) else {
+                continue;
+            };
+            let workspace: toml::Value = toml::from_str(&workspace).ok()?;
+            if let Some(version) = workspace
+                .get("workspace")
+                .and_then(|workspace| workspace.get("package"))
+                .and_then(|package| package.get("version"))
+                .and_then(toml::Value::as_str)
+            {
+                return Some(version.to_owned());
+            }
+        }
+    }
+    None
 }
 
 fn source_in(root: PathBuf, version: Option<&str>) -> Option<PathBuf> {
@@ -79,45 +99,76 @@ fn source_in(root: PathBuf, version: Option<&str>) -> Option<PathBuf> {
 }
 
 fn vendor_roots(manifest_dir: &Path) -> Vec<PathBuf> {
-    let mut roots = Vec::new();
+    let mut roots = BTreeSet::new();
     for ancestor in manifest_dir.ancestors() {
-        roots.push(ancestor.join("vendor"));
+        roots.insert(
+            ancestor
+                .join("vendor")
+                .canonicalize()
+                .unwrap_or_else(|_| ancestor.join("vendor")),
+        );
         let config = ancestor.join(".cargo").join("config.toml");
         if let Ok(text) = fs::read_to_string(config) {
-            for line in text.lines() {
-                let Some((key, value)) = line.split_once('=') else {
-                    continue;
-                };
-                if key.trim() == "directory" {
-                    let directory = value.trim().trim_matches('"');
-                    roots.push(ancestor.join(directory));
+            let config: toml::Value = toml::from_str(&text).expect("valid Cargo config");
+            for (_, source) in config
+                .get("source")
+                .and_then(toml::Value::as_table)
+                .into_iter()
+                .flatten()
+            {
+                for (name, definition) in source.as_table().into_iter().flatten() {
+                    if name == "directory" {
+                        if let Some(directory) = definition.as_str() {
+                            roots.insert(
+                                ancestor
+                                    .join(directory)
+                                    .canonicalize()
+                                    .unwrap_or_else(|_| ancestor.join(directory)),
+                            );
+                        }
+                    }
                 }
             }
         }
     }
-    roots
+    roots.into_iter().collect()
 }
 
 fn patch_roots(manifest_dir: &Path) -> Vec<PathBuf> {
-    let mut roots = Vec::new();
+    let mut roots = BTreeSet::new();
     for ancestor in manifest_dir.ancestors() {
-        let config = ancestor.join(".cargo").join("config.toml");
-        let Ok(text) = fs::read_to_string(config) else {
-            continue;
-        };
-        for line in text.lines() {
-            let line = line.trim();
-            if !line.starts_with("z3-src") || !line.contains("path") {
+        for manifest in [
+            ancestor.join("Cargo.toml"),
+            ancestor.join(".cargo").join("config.toml"),
+        ] {
+            let Ok(text) = fs::read_to_string(manifest) else {
                 continue;
-            }
-            if let Some((_, path)) = line.split_once("path") {
-                if let Some(path) = path.split('"').nth(1) {
-                    roots.push(ancestor.join(path));
+            };
+            let manifest: toml::Value = toml::from_str(&text).expect("valid Cargo manifest");
+            for (_, patch) in manifest
+                .get("patch")
+                .and_then(toml::Value::as_table)
+                .into_iter()
+                .flatten()
+            {
+                for (_, replacement) in patch.as_table().into_iter().flatten() {
+                    if let Some(path) = replacement
+                        .get("z3-src")
+                        .and_then(|z3_src| z3_src.get("path"))
+                        .and_then(toml::Value::as_str)
+                    {
+                        roots.insert(
+                            ancestor
+                                .join(path)
+                                .canonicalize()
+                                .unwrap_or_else(|_| ancestor.join(path)),
+                        );
+                    }
                 }
             }
         }
     }
-    roots
+    roots.into_iter().collect()
 }
 
 fn main() {
