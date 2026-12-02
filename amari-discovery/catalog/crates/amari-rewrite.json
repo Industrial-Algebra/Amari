@@ -26519,6 +26519,25 @@
       ]
     },
     {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::target_fingerprint",
+      "kind": "method",
+      "signature": "pub fn target_fingerprint (& self) -> Sha256Digest",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "is_reexport": true,
+      "source_module": "amari_rewrite::smt::integration",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn target_fingerprint (& self) -> Sha256Digest",
+          "source_path": "amari-rewrite/src/smt/integration.rs",
+          "source_module": "amari_rewrite::smt::integration",
+          "is_reexport": true,
+          "declaration_module": "amari_rewrite::smt::integration",
+          "declaration_ident": "CompletionIntegrationCertificate::target_fingerprint"
+        }
+      ]
+    },
+    {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::target_hash",
       "kind": "method",
       "signature": "pub fn target_hash (& self) -> Sha256Digest",
@@ -34545,6 +34564,25 @@
           "is_reexport": true,
           "declaration_module": "amari_rewrite::synthesis::inverse",
           "declaration_ident": "synthesize_inverse"
+        }
+      ]
+    },
+    {
+      "path": "amari_rewrite::synthesis::synthesize_inverse_with_provenance",
+      "kind": "fn",
+      "signature": "pub fn synthesize_inverse_with_provenance (positives : & [(Term , Term)] , negatives : & [(Term , Term)] , residuals : & [(Term , Term)] , config : & InverseSynthesisConfig ,) -> RewriteResult < InverseSynthesisOutcome >",
+      "source_path": "amari-rewrite/src/synthesis/inverse.rs",
+      "is_reexport": true,
+      "source_module": "amari_rewrite::synthesis::inverse",
+      "variants": [
+        {
+          "kind": "fn",
+          "signature": "pub fn synthesize_inverse_with_provenance (positives : & [(Term , Term)] , negatives : & [(Term , Term)] , residuals : & [(Term , Term)] , config : & InverseSynthesisConfig ,) -> RewriteResult < InverseSynthesisOutcome >",
+          "source_path": "amari-rewrite/src/synthesis/inverse.rs",
+          "source_module": "amari_rewrite::synthesis::inverse",
+          "is_reexport": true,
+          "declaration_module": "amari_rewrite::synthesis::inverse",
+          "declaration_ident": "synthesize_inverse_with_provenance"
         }
       ]
     },
@@ -64921,7 +64959,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::candidates",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 11,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64953,7 +64991,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::digest",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 17,
+      "source_ordinal": 18,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64961,7 +64999,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::evidence_hash",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 10,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64977,7 +65015,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::max_depth",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 15,
+      "source_ordinal": 16,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64985,7 +65023,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::max_states",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 16,
+      "source_ordinal": 17,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64993,7 +65031,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::obligations",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 12,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -65009,7 +65047,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::proved",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 13,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -65017,7 +65055,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::refuted",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 13,
+      "source_ordinal": 14,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -65047,6 +65085,14 @@
       "surface_kind": "inherent_method"
     },
     {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::target_fingerprint",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 9,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::target_hash",
       "source_path": "amari-rewrite/src/smt/integration.rs",
       "source_ordinal": 8,
@@ -65057,7 +65103,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::unknown",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 14,
+      "source_ordinal": 15,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -67497,9 +67543,17 @@
     {
       "path": "amari_rewrite::synthesis::synthesize_inverse",
       "source_path": "amari-rewrite/src/synthesis/inverse.rs",
-      "source_ordinal": 17,
+      "source_ordinal": 18,
       "gate": "always",
       "status": "enabled",
+      "surface_kind": "top_level"
+    },
+    {
+      "path": "amari_rewrite::synthesis::synthesize_inverse_with_provenance",
+      "source_path": "amari-rewrite/src/synthesis/inverse.rs",
+      "source_ordinal": 19,
+      "gate": "all(feature(\"smt\"))",
+      "status": "disabled",
       "surface_kind": "top_level"
     },
     {

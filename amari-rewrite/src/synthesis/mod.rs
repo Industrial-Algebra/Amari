@@ -7,6 +7,8 @@ mod refinement;
 
 pub use anti_unify::{anti_unify, anti_unify_all, anti_unify_iter, VarGen};
 pub use inference::{infer_rule, infer_rules};
+#[cfg(feature = "smt")]
+pub use inverse::synthesize_inverse_with_provenance;
 pub use inverse::{
     synthesize_inverse, InverseClause, InverseEvidence, InverseRefutation, InverseSynthesisConfig,
     InverseSynthesisOutcome, InverseUnknownReason, InverseWitness, ResidualSchema,

@@ -23,7 +23,8 @@ use amari_rewrite::smt::{
     SynthesisIntegration, Z3RelationValidator, Z3RewriteSolver,
 };
 use amari_rewrite::synthesis::{
-    synthesize_inverse, InverseSynthesisConfig, InverseSynthesisOutcome, SpecializationConfig,
+    synthesize_inverse, synthesize_inverse_with_provenance, InverseSynthesisConfig,
+    InverseSynthesisOutcome, SpecializationConfig,
 };
 #[cfg(feature = "completion")]
 use amari_rewrite::trs::Symbol;
@@ -527,6 +528,48 @@ fn unused_guidance_still_requires_smt_admission() {
     assert!(matches!(
         error,
         RelationError::Smt(SmtError::UndeclaredSymbol { .. })
+    ));
+}
+
+#[cfg(feature = "completion")]
+#[test]
+fn zero_candidates_still_admit_the_target() {
+    let original = validator(&[("a", 0)], vec![], SmtConfig::default());
+    let error = integrate_completion_candidates(
+        &original,
+        &guidance(vec![]),
+        &sym("z", &[]),
+        &search(4, 64),
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("zero candidates do not bypass target admission");
+    assert!(matches!(
+        error,
+        RelationError::Smt(SmtError::UndeclaredSymbol { .. })
+    ));
+}
+
+#[cfg(feature = "completion")]
+#[test]
+fn literal_fingerprints_are_operation_bounded() {
+    let name = "z".repeat(256);
+    let original = validator(&[("a", 0), (&name, 0)], vec![], SmtConfig::default());
+    let error = integrate_completion_candidates(
+        &original,
+        &guidance(vec![checked_rule(sym(&name, &[]), sym(&name, &[]))]),
+        &sym("a", &[]),
+        &search(4, 64),
+        &mut RelationResources::new(&RelationLimits::new(4096, 64, 4096, 8).expect("eight")),
+        &integration_limits(8),
+    )
+    .expect_err("literal traversal and hashing must fit the operation budget");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
     ));
 }
 
@@ -1087,6 +1130,61 @@ fn completion_certificate_distinguishes_literal_guidance_and_budget_cut() {
     assert_ne!(first.certificate().digest(), second.certificate().digest());
 }
 
+#[cfg(feature = "completion")]
+#[test]
+fn completion_certificate_binds_literal_candidate_sharing() {
+    let original = validator(
+        &[("g", 2), ("k", 2), ("h", 1)],
+        vec![
+            checked_rule(sym("g", &[var("x"), var("y")]), sym("h", &[var("x")])),
+            checked_rule(sym("k", &[var("x"), var("y")]), sym("h", &[var("x")])),
+        ],
+        SmtConfig::default(),
+    );
+    let guidance = guidance(vec![
+        checked_rule(
+            sym("g", &[var("x"), var("E")]),
+            sym("g", &[var("x"), var("x")]),
+        ),
+        checked_rule(
+            sym("g", &[var("x"), var("F")]),
+            sym("g", &[var("x"), var("x")]),
+        ),
+        checked_rule(
+            sym("k", &[var("x"), var("F")]),
+            sym("g", &[var("x"), var("x")]),
+        ),
+    ]);
+    let run = |target: &Term| {
+        integrate_completion_candidates(
+            &original,
+            &guidance,
+            target,
+            &search(1, 64),
+            &mut RelationResources::new(&RelationLimits::default()),
+            &integration_limits(8),
+        )
+        .expect("literal candidate integration")
+    };
+    let first = run(&sym("g", &[var("E"), var("E")]));
+    let second = run(&sym("g", &[var("T"), var("T")]));
+
+    assert_ne!(
+        first.candidates(),
+        second.candidates(),
+        "the ordered candidate lists differ in literal variable sharing"
+    );
+    assert_ne!(
+        first.certificate().target_fingerprint(),
+        second.certificate().target_fingerprint()
+    );
+    assert_ne!(
+        first.certificate().evidence_hash(),
+        second.certificate().evidence_hash()
+    );
+    assert_ne!(first.certificate().digest(), second.certificate().digest());
+}
+
 // ---- U4: completion relation preservation -------------------------------
 
 #[cfg(feature = "completion")]
@@ -1442,8 +1540,9 @@ fn candidate_outcome(
     negatives: &[(Term, Term)],
     residuals: &[(Term, Term)],
 ) -> InverseSynthesisOutcome {
-    let outcome = synthesize_inverse(positives, negatives, residuals, &synthesis_config())
-        .expect("synthesis run");
+    let outcome =
+        synthesize_inverse_with_provenance(positives, negatives, residuals, &synthesis_config())
+            .expect("synthesis run");
     assert!(
         matches!(outcome, InverseSynthesisOutcome::Candidate { .. }),
         "expected a core candidate, got {outcome:?}"
@@ -1587,6 +1686,48 @@ fn synthesis_rejects_unbound_candidate_rules_and_examples() {
     assert!(matches!(
         error,
         RelationError::Core(amari_rewrite::RewriteError::InvalidRule { .. })
+    ));
+}
+
+#[test]
+fn base_synthesis_outcome_requires_opt_in_provenance() {
+    let positives = lossless_positives();
+    let outcome = synthesize_inverse(&positives, &[], &[], &synthesis_config())
+        .expect("base synthesis candidate");
+    let error = attach_synthesis_evidence(
+        signature(&LOSSLESS_SIGNATURE),
+        SmtConfig::default(),
+        &outcome,
+        &positives,
+        &[],
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("base outcomes do not carry integration provenance");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::InvalidRule { .. })
+    ));
+}
+
+#[test]
+fn synthesis_provenance_hashing_is_operation_bounded() {
+    let positives = [(sym("a", &[]), sym("b", &[]))];
+    let huge = sym(&"Z".repeat(1_000_001), &[]);
+    let negatives = [(sym("c", &[]), huge)];
+    let error = synthesize_inverse_with_provenance(
+        &positives,
+        &negatives,
+        &[],
+        &InverseSynthesisConfig::default(),
+    )
+    .expect_err("literal provenance cannot exceed the operation ceiling");
+    assert!(matches!(
+        error,
+        amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        }
     ));
 }
 
