@@ -799,13 +799,15 @@ fn scan_dependencies(
         let Some(table) = entry.as_table() else {
             continue;
         };
+        let package = table.get("package").and_then(toml::Value::as_str);
         let inherited = table
             .get("workspace")
             .and_then(toml::Value::as_bool)
             .is_some_and(|workspace| workspace && inherited_aliases.contains(name));
-        let is_rewrite = name == "amari-rewrite"
-            || table.get("package").and_then(toml::Value::as_str) == Some("amari-rewrite")
-            || inherited;
+        let is_rewrite = inherited
+            || package.map_or(name == "amari-rewrite", |package| {
+                package == "amari-rewrite"
+            });
         if !is_rewrite {
             continue;
         }
@@ -899,16 +901,51 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
     }
 }
 
-#[test]
-fn discovery_never_enables_or_forwards_rewrite_smt() {
-    let member = include_str!("../Cargo.toml");
+fn manifest_requires_workspace(manifest: &str) -> bool {
+    fn inherits(value: &toml::Value) -> bool {
+        match value {
+            toml::Value::Table(table) => {
+                table.get("workspace").and_then(toml::Value::as_bool) == Some(true)
+                    || table.values().any(inherits)
+            }
+            toml::Value::Array(values) => values.iter().any(inherits),
+            _ => false,
+        }
+    }
+    inherits(&toml::from_str(manifest).expect("valid member manifest"))
+}
+
+fn parent_workspace_manifest(member_manifest: &str) -> Option<String> {
+    let member: toml::Value = toml::from_str(member_manifest).expect("valid member manifest");
+    let package_name = member.get("package")?.get("name")?.as_str()?.to_owned();
     let workspace_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("Cargo.toml");
-    if let Ok(workspace) = fs::read_to_string(workspace_path) {
+    let workspace_text = fs::read_to_string(workspace_path).ok()?;
+    let workspace: toml::Value = toml::from_str(&workspace_text).expect("valid parent manifest");
+    let members = workspace.get("workspace")?.get("members")?.as_array()?;
+    let is_member = members.iter().any(|entry| {
+        entry.as_str().is_some_and(|entry| {
+            std::path::Path::new(entry)
+                .file_name()
+                .and_then(|name| name.to_str())
+                == Some(package_name.as_str())
+        })
+    });
+    is_member.then_some(workspace_text)
+}
+
+#[test]
+fn discovery_never_enables_or_forwards_rewrite_smt() {
+    let member = include_str!("../Cargo.toml");
+    if let Some(workspace) = parent_workspace_manifest(member) {
         assert_no_smt_features(&workspace);
         assert_no_smt_features_with_workspace(member, Some(&workspace));
     } else {
+        assert!(
+            !manifest_requires_workspace(member),
+            "a standalone member with workspace inheritance requires its actual workspace manifest"
+        );
         assert_no_smt_features(member);
     }
     let manifest = include_str!("../Cargo.toml").to_ascii_lowercase();
@@ -1056,6 +1093,16 @@ rw = { package = "amari-rewrite", path = "amari-rewrite" }
 "#;
     assert_no_smt_features_with_workspace(locally_shadowed, Some(shadow_workspace));
     assert_no_smt_features(&format!("{shadow_workspace}{locally_shadowed}"));
+
+    let canonical_shadow = r#"
+[workspace.dependencies]
+amari-rewrite = { package = "amari-rewrite", path = "amari-rewrite" }
+[dependencies]
+amari-rewrite = { package = "another-crate", features = ["smt"] }
+[features]
+ai = ["amari-rewrite/smt"]
+"#;
+    assert_no_smt_features(canonical_shadow);
 
     let shorthand = r#"
 [dependencies]
