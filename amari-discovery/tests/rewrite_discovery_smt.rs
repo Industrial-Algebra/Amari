@@ -1010,19 +1010,31 @@ fn parent_workspace_manifest(_member_manifest: &str) -> Result<Option<String>, S
         .get("packages")
         .and_then(Value::as_array)
         .ok_or_else(|| String::from("Cargo metadata omitted packages"))?;
-    let is_member = packages.iter().any(|package| {
-        let manifest_matches = package
+    let mut member_package = None;
+    for package in packages {
+        let path = package
             .get("manifest_path")
             .and_then(Value::as_str)
-            .and_then(|path| std::path::Path::new(path).canonicalize().ok())
-            == Some(current.clone());
-        let id_matches = package
-            .get("id")
-            .and_then(Value::as_str)
-            .is_some_and(|id| members.iter().any(|member| member.as_str() == Some(id)));
-        manifest_matches && id_matches
-    });
-    if !is_member {
+            .ok_or_else(|| String::from("Cargo package omitted manifest_path"))?;
+        let canonical = std::path::Path::new(path)
+            .canonicalize()
+            .map_err(|error| format!("cannot canonicalize package manifest {path}: {error}"))?;
+        if canonical == current {
+            member_package = Some(package);
+            break;
+        }
+    }
+    let member_package = member_package.ok_or_else(|| {
+        String::from("Cargo metadata did not include the member package manifest")
+    })?;
+    let member_id = member_package
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| String::from("Cargo member package omitted its id"))?;
+    if !members
+        .iter()
+        .any(|member| member.as_str() == Some(member_id))
+    {
         return Ok(None);
     }
     fs::read_to_string(workspace_manifest)
