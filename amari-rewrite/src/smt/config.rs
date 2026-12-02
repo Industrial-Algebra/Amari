@@ -280,7 +280,7 @@ pub struct SolverProfile;
 
 impl SolverProfile {
     /// Profile version tag, bound into every certificate.
-    pub const ID: &'static str = "amari.smt.profile/v14";
+    pub const ID: &'static str = "amari.smt.profile/v15";
     /// The one tactic this module ever instantiates.
     pub const TACTIC: &'static str = "smt";
     /// Automatic parameter derivation is disabled: the vector is fixed.
@@ -297,7 +297,7 @@ impl SolverProfile {
     /// On LLP64 targets, UINT_MAX is left at Z3's native default rather than
     /// written through strtol (which would clamp it). Clean initialization
     /// verifies the exact native value; drift is rejected instead of clamped.
-    pub const GLOBAL_PROFILE: [(&'static str, &'static str); 165] = [
+    pub const GLOBAL_PROFILE: [(&'static str, &'static str); 166] = [
         ("solver.smtlib2_log", ""),
         ("solver.cancel_backup_file", ""),
         ("solver.proof.log", ""),
@@ -453,6 +453,7 @@ impl SolverProfile {
         ("sat.pb.lemma_format", "cardinality"),
         ("model_evaluator.max_memory", "4294967295"),
         ("model_evaluator.max_steps", "4294967295"),
+        ("smt.clause_proof", "false"),
         ("smt.restart_strategy", "1"),
         ("memory_max_alloc_count", "0"),
         ("smt.mbqi.max_iterations", "1000"),

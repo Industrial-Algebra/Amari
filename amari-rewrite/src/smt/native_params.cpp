@@ -4,6 +4,13 @@
 
 extern "C" {
 
+bool amari_z3_has_param(char const* module, char const* name) {
+    if (module[0] == '\0') {
+        return gparams::get_ref().contains(name);
+    }
+    return gparams::get_module(module).contains(name);
+}
+
 unsigned int amari_z3_get_uint(
     char const* module,
     char const* name,

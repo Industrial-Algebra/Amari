@@ -323,6 +323,7 @@ fn drop_term_stack_safe(root: Term) {
 }
 
 unsafe extern "C" {
+    fn amari_z3_has_param(module: *const c_char, name: *const c_char) -> bool;
     fn amari_z3_get_uint(module: *const c_char, name: *const c_char, fallback: c_uint) -> c_uint;
     fn amari_z3_get_double(module: *const c_char, name: *const c_char, fallback: f64) -> f64;
 }
@@ -379,6 +380,12 @@ fn native_double(name: &str) -> f64 {
     unsafe { amari_z3_get_double(module.as_ptr(), parameter.as_ptr(), 0.0) }
 }
 
+fn native_has_param(name: &str) -> bool {
+    let (module, parameter) = native_param_parts(name);
+    // SAFETY: both strings are static profile names and remain alive for the call.
+    unsafe { amari_z3_has_param(module.as_ptr(), parameter.as_ptr()) }
+}
+
 fn expected_uint(expected: &str) -> c_uint {
     if expected == "-1" {
         c_uint::MAX
@@ -391,8 +398,17 @@ fn expected_double(expected: &str) -> f64 {
     expected.parse().expect("static double profile value")
 }
 
+fn native_default_double_matches(name: &str, expected: &str) -> bool {
+    z3::get_global_param(name)
+        .and_then(|value| value.parse::<f64>().ok())
+        .is_some_and(|value| value.to_bits() == expected_double(expected).to_bits())
+}
+
 fn set_profile_value(name: &str, value: &str) {
-    if cfg!(windows) && expected_uint(value) == c_uint::MAX {
+    if cfg!(windows)
+        && matches!(native_param_kind(name, value), NativeParamKind::Uint)
+        && expected_uint(value) == c_uint::MAX
+    {
         return;
     }
     z3::set_global_param(name, value);
@@ -408,9 +424,19 @@ pub(super) fn enforce_process_global_boundary() -> Result<(), SmtError> {
     }
     for (name, expected) in SolverProfile::GLOBAL_PROFILE {
         let matches = match native_param_kind(name, expected) {
-            NativeParamKind::Uint => native_uint(name) == expected_uint(expected),
+            NativeParamKind::Uint => {
+                if native_has_param(name) {
+                    native_uint(name) == expected_uint(expected)
+                } else {
+                    z3::get_global_param(name).as_deref() == Some(expected)
+                }
+            }
             NativeParamKind::Double => {
-                native_double(name).to_bits() == expected_double(expected).to_bits()
+                if native_has_param(name) {
+                    native_double(name).to_bits() == expected_double(expected).to_bits()
+                } else {
+                    native_default_double_matches(name, expected)
+                }
             }
             NativeParamKind::String => z3::get_global_param(name).as_deref() == Some(expected),
         };
@@ -724,6 +750,7 @@ mod tests {
             ("sat.restart.max", "1"),
             ("nnf.max_memory", "0"),
             ("sat.restart.emaslowglue", "0.00001000001"),
+            ("smt.clause_proof", "true"),
             ("smt.restart_strategy", "5"),
             ("memory_max_alloc_count", "1"),
             ("smt.mbqi.max_iterations", "0"),
@@ -762,13 +789,36 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_clean_initialization_succeeds() {
+        let _guard = Z3_BOUNDARY.lock().expect("global test lock");
+        INITIALIZED.store(false, Ordering::Release);
+        z3::reset_all_global_params();
+        Z3RewriteSolver::initialize_locked().expect("clean Windows initialization");
+    }
+
     #[test]
     fn model_evaluator_limits_are_exact_and_drift_rejected() {
         let _guard = Z3_BOUNDARY.lock().expect("global test lock");
         INITIALIZED.store(false, Ordering::Release);
         z3::set_global_param("model_evaluator.max_memory", "0");
         z3::set_global_param("model_evaluator.max_steps", "0");
-        Z3RewriteSolver::initialize_locked().expect("first initialization");
+        let first = Z3RewriteSolver::initialize_locked();
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                first,
+                Err(SmtError::Backend {
+                    kind: BackendFailureKind::AmbientConfiguration,
+                }),
+                "Windows pre-init contamination must be rejected, not overwritten"
+            );
+            z3::reset_all_global_params();
+            Z3RewriteSolver::initialize_locked().expect("clean Windows baseline");
+        }
+        #[cfg(not(windows))]
+        first.expect("first initialization");
         assert_eq!(native_uint("model_evaluator.max_memory"), c_uint::MAX);
         assert_eq!(native_uint("model_evaluator.max_steps"), c_uint::MAX);
 
@@ -795,6 +845,8 @@ mod tests {
             );
             assert_eq!(z3::get_global_param(name).as_deref(), Some("0"));
             set_profile_value(name, "4294967295");
+            #[cfg(windows)]
+            z3::reset_all_global_params();
             Z3RewriteSolver::initialize_locked().expect("restored evaluator baseline");
         }
         let certificate = solver
