@@ -62,10 +62,11 @@
 //!
 //! A solver proof of theory equality **never** substitutes for a required
 //! directed derivation: a completed-system candidate that is theory-equal to
-//! the target but not reachable from it under the original directed rules is
+//! the target but cannot reach the target under the original directed rules is
 //! reported as `CompletionCandidateVerdict::TheoryEqualWithoutDerivation`,
-//! not as a witness: the missing directed derivation is candidate → target. Likewise a synthesis candidate whose equations separate
-//! the supplied negatives is still `Candidate` only through core replay.
+//! not as a witness: the missing directed derivation is candidate → target.
+//! Likewise a synthesis candidate whose equations separate the supplied
+//! negatives is still `Candidate` only through core replay.
 //!
 //! Raw model text, diagnostics, paths, and native build details never appear
 //! in any value here: the public vocabulary is counts, static tags, and framed
