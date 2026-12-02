@@ -66975,7 +66975,7 @@
     {
       "path": "amari_rewrite::smt::encode_query",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 21,
+      "source_ordinal": 22,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -66983,7 +66983,7 @@
     {
       "path": "amari_rewrite::smt::encode_rule",
       "source_path": "amari-rewrite/src/smt/translate.rs",
-      "source_ordinal": 22,
+      "source_ordinal": 23,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"

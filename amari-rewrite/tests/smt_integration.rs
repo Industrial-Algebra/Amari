@@ -552,18 +552,76 @@ fn zero_candidates_still_admit_the_target() {
 
 #[cfg(feature = "completion")]
 #[test]
-fn literal_fingerprints_are_operation_bounded() {
-    let name = "z".repeat(256);
-    let original = validator(&[("a", 0), (&name, 0)], vec![], SmtConfig::default());
-    let error = integrate_completion_candidates(
+fn target_admission_counts_one_term_at_the_exact_bound() {
+    let original = validator(
+        &[("a", 0), ("b", 0), ("f", 1)],
+        vec![checked_rule(sym("a", &[]), sym("f", &[sym("b", &[])]))],
+        SmtConfig::default()
+            .with_term_nodes(3)
+            .expect("three nodes"),
+    );
+    let integration = integrate_completion_candidates(
         &original,
-        &guidance(vec![checked_rule(sym(&name, &[]), sym(&name, &[]))]),
-        &sym("a", &[]),
+        &guidance(vec![checked_rule(
+            sym("a", &[]),
+            sym("f", &[sym("b", &[])]),
+        )]),
+        &sym("f", &[sym("b", &[])]),
         &search(4, 64),
-        &mut RelationResources::new(&RelationLimits::new(4096, 64, 4096, 8).expect("eight")),
+        &mut RelationResources::new(&RelationLimits::default()),
         &integration_limits(8),
     )
-    .expect_err("literal traversal and hashing must fit the operation budget");
+    .expect("one target term and the real query both fit three nodes");
+    assert!(integration.promotes());
+}
+
+#[cfg(feature = "completion")]
+#[test]
+fn literal_fingerprints_are_operation_bounded() {
+    let run = |name: &str| {
+        let original = validator(&[("a", 0), (name, 0)], vec![], SmtConfig::default());
+        integrate_completion_candidates(
+            &original,
+            &guidance(vec![checked_rule(sym(name, &[]), sym(name, &[]))]),
+            &sym("a", &[]),
+            &search(4, 64),
+            &mut RelationResources::new(
+                &RelationLimits::new(4096, 64, 4096, 400).expect("400 operations"),
+            ),
+            &integration_limits(8),
+        )
+    };
+    run("z").expect("the short-name fingerprint fits 400 operations");
+    let large = "z".repeat(256);
+    let error = run(&large).expect_err("the large-name fingerprint exceeds 400 operations");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
+            resource: "operations",
+            ..
+        })
+    ));
+}
+
+#[cfg(feature = "completion")]
+#[test]
+fn result_fingerprints_are_admitted_before_solver_work() {
+    let original = validator(
+        &[("a", 0), ("b", 0)],
+        vec![checked_rule(sym("a", &[]), sym("b", &[]))],
+        SmtConfig::default(),
+    );
+    let error = integrate_completion_candidates(
+        &original,
+        &guidance(vec![checked_rule(sym("a", &[]), sym("b", &[]))]),
+        &sym("b", &[]),
+        &search(2, 64),
+        &mut RelationResources::new(
+            &RelationLimits::new(4096, 64, 4096, 283).expect("283 operations"),
+        ),
+        &integration_limits(8),
+    )
+    .expect_err("all result fingerprints must be funded before solver entry");
     assert!(matches!(
         error,
         RelationError::Core(amari_rewrite::RewriteError::RelationLimitExceeded {
@@ -1700,7 +1758,9 @@ fn base_synthesis_outcome_requires_opt_in_provenance() {
         &outcome,
         &positives,
         &[],
-        &mut RelationResources::new(&RelationLimits::default()),
+        &mut RelationResources::new(
+            &RelationLimits::new(4096, 64, 4096, 100).expect("100 operations"),
+        ),
         &integration_limits(8),
     )
     .expect_err("base outcomes do not carry integration provenance");

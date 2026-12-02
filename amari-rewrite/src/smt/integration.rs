@@ -779,7 +779,7 @@ pub fn integrate_completion_candidates(
         }));
     }
     let mut target_smt = super::SmtResources::new(validator.config());
-    super::encode_query(validator.signature(), target, target, &mut target_smt)?;
+    super::translate::admit_query_term(validator.signature(), target, &mut target_smt)?;
     let target_fingerprint = crate::relation::digest::literal_term_metered(target, resources)
         .map_err(super::RelationError::Core)?;
     resources
@@ -795,6 +795,16 @@ pub fn integrate_completion_candidates(
         completed_validator.system(),
     );
     let guidance_fingerprint = guidance_fingerprint(completed_validator.system(), resources)?;
+    let mut literal_predecessors = Vec::with_capacity(records.len());
+    for record in records {
+        literal_predecessors.push(
+            crate::relation::digest::literal_term_metered(&record.predecessor, resources)
+                .map_err(super::RelationError::Core)?,
+        );
+    }
+    // All result fingerprints are admitted before native solver work. The
+    // core value is still borrowed through the scan at this point.
+    let core_hash = core_outcome_fingerprint(scan.core_outcome(), resources)?;
 
     let mut verdicts: Vec<CompletionCandidateVerdict> = Vec::with_capacity(records.len());
     let mut proved = 0usize;
@@ -839,15 +849,11 @@ pub fn integrate_completion_candidates(
     }
 
     let mut evidence_payload = Vec::new();
-    for verdict in &verdicts {
-        let literal =
-            crate::relation::digest::literal_term_metered(verdict.predecessor(), resources)
-                .map_err(super::RelationError::Core)?;
+    for (verdict, literal) in verdicts.iter().zip(literal_predecessors) {
         push_completion_record(&mut evidence_payload, verdict, target, literal);
     }
     let evidence_hash = Sha256Digest::framed(CANDIDATES_FRAME, &evidence_payload);
     let core: GuidedSearchOutcome = scan.into_core_outcome();
-    let core_hash = core_outcome_fingerprint(&core, resources)?;
 
     let identity = validator_identity(validator);
     let certificate = CompletionIntegrationCertificate {
@@ -1641,6 +1647,15 @@ pub fn attach_synthesis_evidence<'a>(
             evidence,
         } => (rules, clauses, evidence),
     };
+
+    if core_evidence.positive_provenance().is_none()
+        || core_evidence.negative_provenance().is_none()
+        || core_evidence.candidate_provenance().is_none()
+    {
+        return Err(invalid_synthesis_provenance(
+            "synthesis candidate lacks opt-in integration provenance",
+        ));
+    }
 
     // Admit every borrowed value before canonical comparison, hashing, or
     // recursive clone. The candidate's public enum fields are caller-editable,
