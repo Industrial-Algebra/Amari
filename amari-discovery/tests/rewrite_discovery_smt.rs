@@ -790,6 +790,12 @@ fn scan_dependencies(
         return;
     };
     for (name, entry) in dependencies {
+        if entry.as_str().is_some() {
+            if name == "amari-rewrite" {
+                rewrite_aliases.insert(name.clone());
+            }
+            continue;
+        }
         let Some(table) = entry.as_table() else {
             continue;
         };
@@ -846,6 +852,16 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
         );
     }
     let mut rewrite_aliases = BTreeSet::new();
+    let mut local_workspace_aliases = BTreeSet::new();
+    scan_dependencies(
+        value
+            .get("workspace")
+            .and_then(|workspace| workspace.get("dependencies")),
+        "workspace.dependencies",
+        &inherited_aliases,
+        &mut local_workspace_aliases,
+    );
+    inherited_aliases.extend(local_workspace_aliases);
     for kind in DEPENDENCY_KINDS {
         scan_dependencies(
             value.get(kind),
@@ -854,14 +870,6 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
             &mut rewrite_aliases,
         );
     }
-    scan_dependencies(
-        value
-            .get("workspace")
-            .and_then(|workspace| workspace.get("dependencies")),
-        "workspace.dependencies",
-        &inherited_aliases,
-        &mut rewrite_aliases,
-    );
     if let Some(targets) = value.get("target").and_then(toml::Value::as_table) {
         for (target, configuration) in targets {
             for kind in DEPENDENCY_KINDS {
@@ -893,9 +901,16 @@ fn assert_no_smt_features_with_workspace(manifest: &str, workspace_manifest: Opt
 
 #[test]
 fn discovery_never_enables_or_forwards_rewrite_smt() {
-    let workspace = include_str!("../../Cargo.toml");
-    assert_no_smt_features(workspace);
-    assert_no_smt_features_with_workspace(include_str!("../Cargo.toml"), Some(workspace));
+    let member = include_str!("../Cargo.toml");
+    let workspace_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("Cargo.toml");
+    if let Ok(workspace) = fs::read_to_string(workspace_path) {
+        assert_no_smt_features(&workspace);
+        assert_no_smt_features_with_workspace(member, Some(&workspace));
+    } else {
+        assert_no_smt_features(member);
+    }
     let manifest = include_str!("../Cargo.toml").to_ascii_lowercase();
     assert!(
         !manifest.contains("z3"),
@@ -1040,6 +1055,21 @@ ai = ["rw/smt"]
 rw = { package = "amari-rewrite", path = "amari-rewrite" }
 "#;
     assert_no_smt_features_with_workspace(locally_shadowed, Some(shadow_workspace));
+    assert_no_smt_features(&format!("{shadow_workspace}{locally_shadowed}"));
+
+    let shorthand = r#"
+[dependencies]
+amari-rewrite = "0.24.1"
+[features]
+ai = ["amari-rewrite/smt"]
+"#;
+    let error = std::panic::catch_unwind(|| assert_no_smt_features(shorthand))
+        .expect_err("string shorthand must bind the forwarding alias");
+    let message = error.downcast_ref::<String>().expect("shorthand rejection");
+    assert!(
+        message.contains("feature forwarding must not enable smt: amari-rewrite/smt"),
+        "unexpected rejection: {message}"
+    );
 
     for kind in ["dev_dependencies", "build_dependencies"] {
         let manifest = format!(
