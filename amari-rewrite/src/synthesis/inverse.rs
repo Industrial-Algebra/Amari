@@ -329,6 +329,12 @@ pub struct InverseEvidence {
     residual_roundtrips: usize,
     reversible_clauses: usize,
     residual_clauses: usize,
+    #[cfg(feature = "smt")]
+    positive_provenance: crate::relation::Sha256Digest,
+    #[cfg(feature = "smt")]
+    negative_provenance: crate::relation::Sha256Digest,
+    #[cfg(feature = "smt")]
+    candidate_provenance: crate::relation::Sha256Digest,
 }
 
 impl InverseEvidence {
@@ -370,6 +376,21 @@ impl InverseEvidence {
     /// Number of clauses that carry a non-empty residual schema.
     pub fn residual_clauses(&self) -> usize {
         self.residual_clauses
+    }
+
+    #[cfg(feature = "smt")]
+    pub(crate) fn positive_provenance(&self) -> crate::relation::Sha256Digest {
+        self.positive_provenance
+    }
+
+    #[cfg(feature = "smt")]
+    pub(crate) fn negative_provenance(&self) -> crate::relation::Sha256Digest {
+        self.negative_provenance
+    }
+
+    #[cfg(feature = "smt")]
+    pub(crate) fn candidate_provenance(&self) -> crate::relation::Sha256Digest {
+        self.candidate_provenance
     }
 }
 
@@ -470,6 +491,61 @@ pub enum InverseSynthesisOutcome {
         /// Why the search stopped.
         reason: InverseUnknownReason,
     },
+}
+
+#[cfg(feature = "smt")]
+pub(crate) fn examples_provenance(
+    frame: &str,
+    examples: &[&(Term, Term)],
+) -> crate::relation::Sha256Digest {
+    let mut payload = Vec::new();
+    for (lhs, rhs) in examples.iter().copied() {
+        crate::relation::digest::emit_literal_term(lhs, &mut payload);
+        crate::relation::digest::emit_literal_term(rhs, &mut payload);
+    }
+    crate::relation::Sha256Digest::framed(frame, &payload)
+}
+
+#[cfg(feature = "smt")]
+pub(crate) fn candidate_provenance(
+    rules: &[Rule],
+    clauses: &[InverseClause],
+) -> crate::relation::Sha256Digest {
+    let mut payload = Vec::new();
+    for (rule, clause) in rules.iter().zip(clauses) {
+        for term in [
+            rule.lhs(),
+            rule.rhs(),
+            clause.forward().lhs(),
+            clause.forward().rhs(),
+        ] {
+            crate::relation::digest::emit_literal_term(term, &mut payload);
+        }
+        if let Some(reverse) = clause.reverse_rule() {
+            payload.push(1);
+            crate::relation::digest::emit_literal_term(reverse.lhs(), &mut payload);
+            crate::relation::digest::emit_literal_term(reverse.rhs(), &mut payload);
+        } else {
+            payload.push(0);
+        }
+        let bindings = clause.residual_schema().bindings();
+        payload.extend_from_slice(
+            &u64::try_from(bindings.len())
+                .unwrap_or(u64::MAX)
+                .to_le_bytes(),
+        );
+        for (key, variable) in bindings {
+            payload.extend_from_slice(&key.scope().to_le_bytes());
+            payload.extend_from_slice(&key.index().to_le_bytes());
+            payload.extend_from_slice(
+                &u64::try_from(variable.as_str().len())
+                    .unwrap_or(u64::MAX)
+                    .to_le_bytes(),
+            );
+            payload.extend_from_slice(variable.as_str().as_bytes());
+        }
+    }
+    crate::relation::Sha256Digest::framed("amari.synthesis.candidate-provenance/v1", &payload)
 }
 
 /// Synthesize inverse clauses from positive, negative, and residual
@@ -672,6 +748,18 @@ pub fn synthesize_inverse(
         residual_roundtrips,
         reversible_clauses,
         residual_clauses,
+        #[cfg(feature = "smt")]
+        positive_provenance: examples_provenance(
+            "amari.synthesis.positive-provenance/v1",
+            &positive_examples,
+        ),
+        #[cfg(feature = "smt")]
+        negative_provenance: examples_provenance(
+            "amari.synthesis.negative-provenance/v1",
+            &negative_examples,
+        ),
+        #[cfg(feature = "smt")]
+        candidate_provenance: candidate_provenance(&rules, &clauses),
     };
     Ok(InverseSynthesisOutcome::Candidate {
         rules,

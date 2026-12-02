@@ -281,6 +281,68 @@ fn admit_completion_inputs(
     Ok(())
 }
 
+#[cfg(feature = "completion")]
+fn guidance_fingerprint(system: &TermSystem) -> Sha256Digest {
+    let mut payload = Vec::new();
+    for rule in system.rules() {
+        crate::relation::digest::emit_literal_term(rule.lhs(), &mut payload);
+        crate::relation::digest::emit_literal_term(rule.rhs(), &mut payload);
+    }
+    Sha256Digest::framed("amari.smt.completion-guidance-literal/v1", &payload)
+}
+
+#[cfg(feature = "completion")]
+fn core_outcome_fingerprint(
+    outcome: &crate::completion::inverse::GuidedSearchOutcome,
+) -> Sha256Digest {
+    use crate::completion::inverse::{CandidateRejection, GuidedSearchOutcome, InconclusiveReason};
+
+    fn push_rejections(payload: &mut Vec<u8>, rejections: &[CandidateRejection]) {
+        payload.extend_from_slice(&count_u64(rejections.len()).to_le_bytes());
+        for rejection in rejections {
+            match rejection {
+                CandidateRejection::NotAnOriginalPredecessor { predecessor } => {
+                    payload.push(0);
+                    crate::relation::digest::emit_literal_term(predecessor, payload);
+                }
+            }
+        }
+    }
+
+    let mut payload = Vec::new();
+    match outcome {
+        GuidedSearchOutcome::VerifiedWitness {
+            path,
+            candidates_rejected,
+        } => {
+            payload.push(0);
+            payload.extend_from_slice(&count_u64(path.len()).to_le_bytes());
+            for term in path {
+                crate::relation::digest::emit_literal_term(term, &mut payload);
+            }
+            push_rejections(&mut payload, candidates_rejected);
+        }
+        GuidedSearchOutcome::NoVerifiedWitness {
+            candidates_rejected,
+        } => {
+            payload.push(1);
+            push_rejections(&mut payload, candidates_rejected);
+        }
+        GuidedSearchOutcome::Inconclusive {
+            reason,
+            candidates_rejected,
+        } => {
+            payload.push(2);
+            payload.push(match reason {
+                InconclusiveReason::NoCandidatesGenerated => 0,
+                InconclusiveReason::BudgetCut => 1,
+            });
+            push_rejections(&mut payload, candidates_rejected);
+        }
+    }
+    Sha256Digest::framed("amari.smt.completion-core-outcome/v1", &payload)
+}
+
 fn invalid_synthesis_provenance(message: &'static str) -> super::RelationError {
     super::RelationError::Core(RewriteError::InvalidRule {
         message: String::from(message),
@@ -506,6 +568,8 @@ pub struct CompletionIntegrationCertificate {
     signature_hash: Sha256Digest,
     system_hash: Sha256Digest,
     completed_hash: Sha256Digest,
+    guidance_fingerprint: Sha256Digest,
+    core_hash: Sha256Digest,
     config_hash: Sha256Digest,
     profile_hash: Sha256Digest,
     target_hash: Sha256Digest,
@@ -539,6 +603,16 @@ impl CompletionIntegrationCertificate {
     /// The completed (candidate-generation) rule-system identity.
     pub fn completed_hash(&self) -> Sha256Digest {
         self.completed_hash
+    }
+
+    /// Name-sensitive identity of the guidance used by the search.
+    pub fn guidance_fingerprint(&self) -> Sha256Digest {
+        self.guidance_fingerprint
+    }
+
+    /// Full core outcome identity, including cut reason and replay evidence.
+    pub fn core_hash(&self) -> Sha256Digest {
+        self.core_hash
     }
 
     /// Configuration identity.
@@ -606,6 +680,8 @@ impl CompletionIntegrationCertificate {
             self.signature_hash,
             self.system_hash,
             self.completed_hash,
+            self.guidance_fingerprint,
+            self.core_hash,
             self.config_hash,
             self.profile_hash,
             self.target_hash,
@@ -663,6 +739,19 @@ pub fn integrate_completion_candidates(
             limit: limits.max_obligations(),
         }));
     }
+    resources
+        .record_operations(guidance.completed.rules().len())
+        .map_err(super::RelationError::Core)?;
+    let completed_validator = Z3RelationValidator::new(
+        validator.signature().clone(),
+        guidance.completed.clone(),
+        *validator.config(),
+    )?;
+    let completed_hash = system_hash(
+        completed_validator.signature(),
+        completed_validator.system(),
+    );
+    let guidance_fingerprint = guidance_fingerprint(completed_validator.system());
 
     let mut verdicts: Vec<CompletionCandidateVerdict> = Vec::with_capacity(records.len());
     let mut proved = 0usize;
@@ -712,13 +801,16 @@ pub fn integrate_completion_candidates(
     }
     let evidence_hash = Sha256Digest::framed(CANDIDATES_FRAME, &evidence_payload);
     let core: GuidedSearchOutcome = scan.into_core_outcome();
+    let core_hash = core_outcome_fingerprint(&core);
 
     let identity = validator_identity(validator);
     let certificate = CompletionIntegrationCertificate {
         solver: SolverIdentity::fixed(),
         signature_hash: identity.signature,
         system_hash: identity.system,
-        completed_hash: system_hash(validator.signature(), &guidance.completed),
+        completed_hash,
+        guidance_fingerprint,
+        core_hash,
         config_hash: identity.config,
         profile_hash: identity.profile,
         target_hash: Sha256Digest::canonical_term(TARGET_FRAME, target),
@@ -1555,6 +1647,18 @@ pub fn attach_synthesis_evidence<'a>(
         || core_evidence.residual_clauses() != clauses.len().saturating_sub(reversible_clauses)
         || core_evidence.negative_rejections()
             != negative_examples.len().saturating_mul(clauses.len())
+        || core_evidence.positive_provenance()
+            != crate::synthesis::examples_provenance(
+                "amari.synthesis.positive-provenance/v1",
+                &positive_examples,
+            )
+        || core_evidence.negative_provenance()
+            != crate::synthesis::examples_provenance(
+                "amari.synthesis.negative-provenance/v1",
+                &negative_examples,
+            )
+        || core_evidence.candidate_provenance()
+            != crate::synthesis::candidate_provenance(candidate_rules, clauses)
         || candidate_rules
             .iter()
             .zip(clauses)
@@ -1618,7 +1722,7 @@ pub fn attach_synthesis_evidence<'a>(
                 reason,
             },
         };
-        push_synthesis_record(&mut evidence_payload, &record, lhs, rhs);
+        push_synthesis_evidence_entry(&mut evidence_payload, &record, lhs, rhs, &[]);
         evidence.push(record);
     }
 
@@ -1664,10 +1768,7 @@ pub fn attach_synthesis_evidence<'a>(
                 reason,
             },
         };
-        push_synthesis_record(&mut evidence_payload, &record, lhs, rhs);
-        if matches!(record, SynthesisEvidence::NegativeEntailed { .. }) {
-            push_attribution(&mut evidence_payload, &attribution);
-        }
+        push_synthesis_evidence_entry(&mut evidence_payload, &record, lhs, rhs, &attribution);
         evidence.push(record);
     }
 
@@ -1702,7 +1803,13 @@ pub fn attach_synthesis_evidence<'a>(
                 reason,
             },
         };
-        push_synthesis_record(&mut evidence_payload, &record, reverse.lhs(), reverse.rhs());
+        push_synthesis_evidence_entry(
+            &mut evidence_payload,
+            &record,
+            reverse.lhs(),
+            reverse.rhs(),
+            &[],
+        );
         evidence.push(record);
     }
 
@@ -1750,6 +1857,19 @@ fn push_attribution(payload: &mut Vec<u8>, attribution: &[(usize, SolverSupport)
     for (clause, support) in attribution {
         payload.extend_from_slice(&count_u64(*clause).to_le_bytes());
         push_support(payload, *support);
+    }
+}
+
+fn push_synthesis_evidence_entry(
+    payload: &mut Vec<u8>,
+    record: &SynthesisEvidence,
+    lhs: &Term,
+    rhs: &Term,
+    attribution: &[(usize, SolverSupport)],
+) {
+    push_synthesis_record(payload, record, lhs, rhs);
+    if matches!(record, SynthesisEvidence::NegativeEntailed { .. }) {
+        push_attribution(payload, attribution);
     }
 }
 
@@ -2077,23 +2197,23 @@ mod tests {
             negative: 0,
             clause: Some(1),
         };
+        let first_attempts = [(0, SolverSupport::Unknown(UnknownReason::Timeout))];
+        let second_attempts = [(0, SolverSupport::Unknown(UnknownReason::Incomplete))];
         let mut first_payload = Vec::new();
         let mut second_payload = Vec::new();
-        push_synthesis_record(&mut first_payload, &first, &lhs, &rhs);
-        push_synthesis_record(&mut second_payload, &second, &lhs, &rhs);
+        push_synthesis_evidence_entry(&mut first_payload, &first, &lhs, &rhs, &first_attempts);
+        push_synthesis_evidence_entry(&mut second_payload, &second, &lhs, &rhs, &first_attempts);
         assert_ne!(first_payload, second_payload);
 
-        let mut first_attempts = Vec::new();
-        let mut second_attempts = Vec::new();
-        push_attribution(
-            &mut first_attempts,
-            &[(0, SolverSupport::Unknown(UnknownReason::Timeout))],
+        let mut second_attempts_payload = Vec::new();
+        push_synthesis_evidence_entry(
+            &mut second_attempts_payload,
+            &first,
+            &lhs,
+            &rhs,
+            &second_attempts,
         );
-        push_attribution(
-            &mut second_attempts,
-            &[(0, SolverSupport::Unknown(UnknownReason::Incomplete))],
-        );
-        assert_ne!(first_attempts, second_attempts);
+        assert_ne!(first_payload, second_attempts_payload);
     }
 
     #[cfg(feature = "completion")]

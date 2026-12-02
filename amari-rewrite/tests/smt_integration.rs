@@ -511,6 +511,25 @@ fn completion_admits_guidance_and_target_before_hashing() {
     ));
 }
 
+#[cfg(feature = "completion")]
+#[test]
+fn unused_guidance_still_requires_smt_admission() {
+    let original = validator(&[("a", 0)], vec![], SmtConfig::default());
+    let error = integrate_completion_candidates(
+        &original,
+        &guidance(vec![checked_rule(sym("z", &[]), sym("z", &[]))]),
+        &sym("a", &[]),
+        &search(4, 64),
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("undeclared guidance cannot receive a certificate hash");
+    assert!(matches!(
+        error,
+        RelationError::Smt(SmtError::UndeclaredSymbol { .. })
+    ));
+}
+
 // ---- U3: completion candidate integration -------------------------------
 
 #[cfg(feature = "completion")]
@@ -1002,6 +1021,72 @@ fn undeclared_candidate_symbols_are_a_typed_setup_error() {
     );
 }
 
+#[cfg(feature = "completion")]
+#[test]
+fn completion_certificate_distinguishes_literal_guidance_and_budget_cut() {
+    let original = validator(
+        &[("f", 2), ("g", 2), ("h", 1)],
+        vec![
+            checked_rule(sym("f", &[var("x"), var("y")]), sym("h", &[var("x")])),
+            checked_rule(sym("g", &[var("x"), var("y")]), sym("h", &[var("x")])),
+        ],
+        SmtConfig::default(),
+    );
+    let make_guidance = |erased: &str| {
+        guidance(vec![
+            checked_rule(
+                sym("f", &[var("x"), var("y")]),
+                sym("g", &[var("x"), var("y")]),
+            ),
+            checked_rule(
+                sym("f", &[var("x"), var(erased)]),
+                sym("g", &[var("x"), var("x")]),
+            ),
+            checked_rule(sym("g", &[var("x"), var("y")]), sym("h", &[var("x")])),
+        ])
+    };
+    let target = sym("g", &[var("V"), var("V")]);
+    let first = integrate_completion_candidates(
+        &original,
+        &make_guidance("V"),
+        &target,
+        &search(2, 1),
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect("first guidance");
+    let second = integrate_completion_candidates(
+        &original,
+        &make_guidance("W"),
+        &target,
+        &search(2, 1),
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect("renamed guidance");
+
+    assert!(matches!(
+        first.core_outcome(),
+        GuidedSearchOutcome::NoVerifiedWitness { .. }
+    ));
+    assert!(matches!(
+        second.core_outcome(),
+        GuidedSearchOutcome::Inconclusive {
+            reason: InconclusiveReason::BudgetCut,
+            ..
+        }
+    ));
+    assert_ne!(
+        first.certificate().guidance_fingerprint(),
+        second.certificate().guidance_fingerprint()
+    );
+    assert_ne!(
+        first.certificate().core_hash(),
+        second.certificate().core_hash()
+    );
+    assert_ne!(first.certificate().digest(), second.certificate().digest());
+}
+
 // ---- U4: completion relation preservation -------------------------------
 
 #[cfg(feature = "completion")]
@@ -1475,6 +1560,30 @@ fn synthesis_rejects_unbound_candidate_rules_and_examples() {
         &integration_limits(8),
     )
     .expect_err("omitting a core negative is a provenance mismatch");
+    assert!(matches!(
+        error,
+        RelationError::Core(amari_rewrite::RewriteError::InvalidRule { .. })
+    ));
+
+    let family_positives = vec![
+        (sym("k", &[sym("a", &[])]), sym("m", &[sym("a", &[])])),
+        (sym("k", &[sym("b", &[])]), sym("m", &[sym("b", &[])])),
+        (sym("p", &[sym("a2", &[])]), sym("q", &[sym("a2", &[])])),
+        (sym("p", &[sym("b2", &[])]), sym("q", &[sym("b2", &[])])),
+    ];
+    let original_negatives = [(sym("m", &[sym("a", &[])]), sym("k", &[sym("a", &[])]))];
+    let outcome = candidate_outcome(&family_positives, &original_negatives, &[]);
+    let substituted = [(sym("k", &[sym("a", &[])]), sym("m", &[sym("b", &[])]))];
+    let error = attach_synthesis_evidence(
+        signature(&FAMILY_SIGNATURE),
+        SmtConfig::default(),
+        &outcome,
+        &family_positives,
+        &substituted,
+        &mut RelationResources::new(&RelationLimits::default()),
+        &integration_limits(8),
+    )
+    .expect_err("same-count negative substitution changes core provenance");
     assert!(matches!(
         error,
         RelationError::Core(amari_rewrite::RewriteError::InvalidRule { .. })

@@ -26272,6 +26272,25 @@
       ]
     },
     {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::core_hash",
+      "kind": "method",
+      "signature": "pub fn core_hash (& self) -> Sha256Digest",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "is_reexport": true,
+      "source_module": "amari_rewrite::smt::integration",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn core_hash (& self) -> Sha256Digest",
+          "source_path": "amari-rewrite/src/smt/integration.rs",
+          "source_module": "amari_rewrite::smt::integration",
+          "is_reexport": true,
+          "declaration_module": "amari_rewrite::smt::integration",
+          "declaration_ident": "CompletionIntegrationCertificate::core_hash"
+        }
+      ]
+    },
+    {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::digest",
       "kind": "method",
       "signature": "pub fn digest (& self) -> Sha256Digest",
@@ -26306,6 +26325,25 @@
           "is_reexport": true,
           "declaration_module": "amari_rewrite::smt::integration",
           "declaration_ident": "CompletionIntegrationCertificate::evidence_hash"
+        }
+      ]
+    },
+    {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::guidance_fingerprint",
+      "kind": "method",
+      "signature": "pub fn guidance_fingerprint (& self) -> Sha256Digest",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "is_reexport": true,
+      "source_module": "amari_rewrite::smt::integration",
+      "variants": [
+        {
+          "kind": "method",
+          "signature": "pub fn guidance_fingerprint (& self) -> Sha256Digest",
+          "source_path": "amari-rewrite/src/smt/integration.rs",
+          "source_module": "amari_rewrite::smt::integration",
+          "is_reexport": true,
+          "declaration_module": "amari_rewrite::smt::integration",
+          "declaration_ident": "CompletionIntegrationCertificate::guidance_fingerprint"
         }
       ]
     },
@@ -39264,7 +39302,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::CompletionCandidateVerdict",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 52,
+      "source_ordinal": 54,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39282,7 +39320,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 54,
+      "source_ordinal": 56,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39300,7 +39338,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 56,
+      "source_ordinal": 58,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39318,7 +39356,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39336,7 +39374,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39570,7 +39608,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::EvidenceKind",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 71,
+      "source_ordinal": 73,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39606,7 +39644,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::PreservationDirection",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39624,7 +39662,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::PreservationOutcome",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 61,
+      "source_ordinal": 63,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39768,7 +39806,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::RulePreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39930,7 +39968,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::SynthesisEvidence",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 72,
+      "source_ordinal": 74,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39948,7 +39986,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 74,
+      "source_ordinal": 76,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -39967,7 +40005,7 @@
       "trait_path": "Clone",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 76,
+      "source_ordinal": 78,
       "trait_endpoint": {
         "kind": "external",
         "path": "Clone"
@@ -41663,7 +41701,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::EvidenceKind",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 71,
+      "source_ordinal": 73,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -41699,7 +41737,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::PreservationDirection",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -41717,7 +41755,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::PreservationOutcome",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 61,
+      "source_ordinal": 63,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -41807,7 +41845,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::RulePreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -41915,7 +41953,7 @@
       "trait_path": "Copy",
       "impl_type_path": "amari_rewrite::smt::SynthesisEvidence",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 72,
+      "source_ordinal": 74,
       "trait_endpoint": {
         "kind": "external",
         "path": "Copy"
@@ -45436,7 +45474,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::CompletionCandidateVerdict",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 52,
+      "source_ordinal": 54,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45454,7 +45492,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 54,
+      "source_ordinal": 56,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45472,7 +45510,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 56,
+      "source_ordinal": 58,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45490,7 +45528,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45508,7 +45546,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45724,7 +45762,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::EvidenceKind",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 71,
+      "source_ordinal": 73,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45760,7 +45798,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::PreservationDirection",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45778,7 +45816,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::PreservationOutcome",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 61,
+      "source_ordinal": 63,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -45922,7 +45960,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::RulePreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -46084,7 +46122,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::SynthesisEvidence",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 72,
+      "source_ordinal": 74,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -46102,7 +46140,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 74,
+      "source_ordinal": 76,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -46121,7 +46159,7 @@
       "trait_path": "Debug",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 76,
+      "source_ordinal": 78,
       "trait_endpoint": {
         "kind": "external",
         "path": "Debug"
@@ -49542,7 +49580,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::CompletionCandidateVerdict",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 52,
+      "source_ordinal": 54,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -49560,7 +49598,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 54,
+      "source_ordinal": 56,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -49578,7 +49616,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 56,
+      "source_ordinal": 58,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -49596,7 +49634,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -49614,7 +49652,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -49848,7 +49886,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::EvidenceKind",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 71,
+      "source_ordinal": 73,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -49884,7 +49922,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::PreservationDirection",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -49902,7 +49940,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::PreservationOutcome",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 61,
+      "source_ordinal": 63,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -50046,7 +50084,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::RulePreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -50208,7 +50246,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::SynthesisEvidence",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 72,
+      "source_ordinal": 74,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -50226,7 +50264,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 74,
+      "source_ordinal": 76,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -50245,7 +50283,7 @@
       "trait_path": "Eq",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 76,
+      "source_ordinal": 78,
       "trait_endpoint": {
         "kind": "external",
         "path": "Eq"
@@ -55037,7 +55075,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::CompletionCandidateVerdict",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 52,
+      "source_ordinal": 54,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55055,7 +55093,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 54,
+      "source_ordinal": 56,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55073,7 +55111,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::CompletionIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 56,
+      "source_ordinal": 58,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55091,7 +55129,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55109,7 +55147,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::CompletionPreservationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55343,7 +55381,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::EvidenceKind",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 71,
+      "source_ordinal": 73,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55379,7 +55417,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::PreservationDirection",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55397,7 +55435,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::PreservationOutcome",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 61,
+      "source_ordinal": 63,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55541,7 +55579,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::RulePreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55703,7 +55741,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::SynthesisEvidence",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 72,
+      "source_ordinal": 74,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55721,7 +55759,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 74,
+      "source_ordinal": 76,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -55740,7 +55778,7 @@
       "trait_path": "PartialEq",
       "impl_type_path": "amari_rewrite::smt::SynthesisIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 76,
+      "source_ordinal": 78,
       "trait_endpoint": {
         "kind": "external",
         "path": "PartialEq"
@@ -64787,7 +64825,7 @@
     {
       "path": "amari_rewrite::smt::CompletionCandidateVerdict",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 52,
+      "source_ordinal": 54,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -64811,7 +64849,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 54,
+      "source_ordinal": 56,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -64875,7 +64913,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 56,
+      "source_ordinal": 58,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -64883,7 +64921,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::candidates",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 10,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64899,53 +64937,13 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::config_hash",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 4,
+      "source_ordinal": 6,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
     },
     {
-      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::digest",
-      "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 15,
-      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::evidence_hash",
-      "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 7,
-      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::max_depth",
-      "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 13,
-      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::max_states",
-      "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 14,
-      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::obligations",
-      "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 9,
-      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
-      "status": "disabled",
-      "surface_kind": "inherent_method"
-    },
-    {
-      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::profile_hash",
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::core_hash",
       "source_path": "amari-rewrite/src/smt/integration.rs",
       "source_ordinal": 5,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
@@ -64953,9 +64951,65 @@
       "surface_kind": "inherent_method"
     },
     {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::digest",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 17,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::evidence_hash",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 9,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::guidance_fingerprint",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 4,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::max_depth",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 15,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::max_states",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 16,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::obligations",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 11,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
+      "path": "amari_rewrite::smt::CompletionIntegrationCertificate::profile_hash",
+      "source_path": "amari-rewrite/src/smt/integration.rs",
+      "source_ordinal": 7,
+      "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
+      "status": "disabled",
+      "surface_kind": "inherent_method"
+    },
+    {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::proved",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 10,
+      "source_ordinal": 12,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64963,7 +65017,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::refuted",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 11,
+      "source_ordinal": 13,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -64995,7 +65049,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::target_hash",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 6,
+      "source_ordinal": 8,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -65003,7 +65057,7 @@
     {
       "path": "amari_rewrite::smt::CompletionIntegrationCertificate::unknown",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 12,
+      "source_ordinal": 14,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\"))))",
       "status": "disabled",
       "surface_kind": "inherent_method"
@@ -65011,7 +65065,7 @@
     {
       "path": "amari_rewrite::smt::CompletionPreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 62,
+      "source_ordinal": 64,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -65051,7 +65105,7 @@
     {
       "path": "amari_rewrite::smt::CompletionPreservationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 64,
+      "source_ordinal": 66,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -65659,7 +65713,7 @@
     {
       "path": "amari_rewrite::smt::EvidenceKind",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 71,
+      "source_ordinal": 73,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -65715,7 +65769,7 @@
     {
       "path": "amari_rewrite::smt::PreservationDirection",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 59,
+      "source_ordinal": 61,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -65723,7 +65777,7 @@
     {
       "path": "amari_rewrite::smt::PreservationOutcome",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 61,
+      "source_ordinal": 63,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -65947,7 +66001,7 @@
     {
       "path": "amari_rewrite::smt::RulePreservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 60,
+      "source_ordinal": 62,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -66475,7 +66529,7 @@
     {
       "path": "amari_rewrite::smt::SynthesisEvidence",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 72,
+      "source_ordinal": 74,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -66483,7 +66537,7 @@
     {
       "path": "amari_rewrite::smt::SynthesisIntegration",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 74,
+      "source_ordinal": 76,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -66531,7 +66585,7 @@
     {
       "path": "amari_rewrite::smt::SynthesisIntegrationCertificate",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 76,
+      "source_ordinal": 78,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -66827,7 +66881,7 @@
     {
       "path": "amari_rewrite::smt::attach_synthesis_evidence",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 78,
+      "source_ordinal": 80,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -66843,7 +66897,7 @@
     {
       "path": "amari_rewrite::smt::check_completion_preservation",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 66,
+      "source_ordinal": 68,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -66915,7 +66969,7 @@
     {
       "path": "amari_rewrite::smt::integrate_completion_candidates",
       "source_path": "amari-rewrite/src/smt/integration.rs",
-      "source_ordinal": 58,
+      "source_ordinal": 60,
       "gate": "all(feature(\"completion\"), all(feature(\"completion\"), feature(\"smt\")))",
       "status": "disabled",
       "surface_kind": "top_level"
@@ -67443,7 +67497,7 @@
     {
       "path": "amari_rewrite::synthesis::synthesize_inverse",
       "source_path": "amari-rewrite/src/synthesis/inverse.rs",
-      "source_ordinal": 15,
+      "source_ordinal": 17,
       "gate": "always",
       "status": "enabled",
       "surface_kind": "top_level"
