@@ -168,6 +168,14 @@
       "default_features": true
     },
     {
+      "alias": "z3-src",
+      "package": "z3-src",
+      "kind": "build",
+      "version": "=416.0.2",
+      "optional": false,
+      "default_features": true
+    },
+    {
       "alias": "serde_json",
       "package": "serde_json",
       "kind": "development",
