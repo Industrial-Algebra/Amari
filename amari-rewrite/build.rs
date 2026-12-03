@@ -1,27 +1,24 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{env, fs, path::PathBuf};
+#[cfg(feature = "smt")]
+use z3_sys as _;
 
 #[cfg(feature = "smt")]
 fn main() {
+    use std::{env, fs, path::PathBuf};
+
     println!("cargo:rerun-if-changed=src/smt/native_params.cpp");
     println!("cargo:rerun-if-env-changed=Z3_SRC_SOURCE_DIR");
-    if env::var_os("CARGO_FEATURE_SMT").is_none() {
-        return;
-    }
 
-    // Resolve the native source through the same Cargo package z3-sys uses.
-    // This honors patches, source replacement, vendoring, and Z3_SRC_SOURCE_DIR
-    // without guessing from directory names or registry iteration order.
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let native_out = out_dir.join("z3-native");
+    // Always produce a fresh archive for the current source revision. This
+    // avoids stale install prefixes and makes in-place source edits explicit
+    // rather than depending on z3-sys's cache invalidation.
+    let _ = fs::remove_dir_all(&native_out);
+    env::set_var("OUT_DIR", &native_out);
     let artifacts = z3_src::build();
-    let lib_dir = artifacts.lib_dir().to_path_buf();
-    let library = if cfg!(target_os = "windows") {
-        lib_dir.join("z3.lib")
-    } else {
-        lib_dir.join("libz3.a")
-    };
-    std::env::set_var("Z3_LIBRARY_PATH_OVERRIDE", &library);
-    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+
     let cache = artifacts
         .lib_dir()
         .parent()
@@ -35,12 +32,54 @@ fn main() {
                 .map(PathBuf::from)
         })
         .expect("resolved Z3 source directory");
+    println!("cargo:rerun-if-changed={}", source_dir.display());
     if !source_dir.join("src/util/gparams.h").is_file() {
         panic!(
             "z3-src headers not found at {}: missing src/util/gparams.h",
             source_dir.display()
         );
     }
+
+    let built_library = if cfg!(target_os = "windows") {
+        artifacts.lib_dir().join("z3.lib")
+    } else {
+        artifacts.lib_dir().join("libz3.a")
+    };
+    if !built_library.is_file() {
+        panic!("z3-src did not produce {}", built_library.display());
+    }
+
+    // z3-sys is a build dependency, so its vendored build has completed before
+    // this script. Install the exact fresh archive at that same link location;
+    // z3-sys and this shim then share one native artifact and one global state.
+    let build_root = out_dir.ancestors().nth(3).expect("Cargo build root");
+    let mut z3_sys_outputs = Vec::new();
+    for entry in fs::read_dir(build_root).expect("read Cargo build directory") {
+        let entry = entry.expect("Cargo build entry");
+        if entry.file_name() != "z3-sys" {
+            continue;
+        }
+        for child in fs::read_dir(entry.path()).expect("read z3-sys build directory") {
+            let out = child.expect("z3-sys build child").path().join("out");
+            let lib_dir = out.join("lib");
+            let library = if cfg!(target_os = "windows") {
+                lib_dir.join("z3.lib")
+            } else {
+                lib_dir.join("libz3.a")
+            };
+            if library.is_file() {
+                z3_sys_outputs.push(library);
+            }
+        }
+    }
+    if z3_sys_outputs.len() != 1 {
+        panic!(
+            "expected one z3-sys library, found {}; set a single vendored configuration",
+            z3_sys_outputs.len()
+        );
+    }
+    let z3_sys_library = z3_sys_outputs.pop().expect("one z3-sys library");
+    fs::copy(&built_library, &z3_sys_library).expect("install fresh z3-sys archive");
 
     let mut build = cc::Build::new();
     build
@@ -54,9 +93,10 @@ fn main() {
     }
     build.compile("amari_z3_native_params");
 
-    // Link against the z3-sys library, not the second build used to obtain the
-    // exact matching headers. The C API and the shim therefore share one Z3
-    // process-global state and one C++ ABI.
+    println!(
+        "cargo:rustc-link-search=native={}",
+        z3_sys_library.parent().unwrap().display()
+    );
     if cfg!(target_os = "windows") {
         println!("cargo:rustc-link-lib=static=libz3");
     } else {
