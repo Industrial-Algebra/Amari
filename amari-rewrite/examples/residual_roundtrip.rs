@@ -2,8 +2,9 @@
 //!
 //! A forward rewrite that erases information emits a residual recording the
 //! rule identity, position, erased bindings, and source/target hashes.
-//! Replay reconstructs the source only when every field matches; any
-//! tampering is a typed error with no reconstruction.
+//! Replay reconstructs the source only when the residual is internally
+//! consistent with the target and rule. An inconsistent binding/digest pair is
+//! a typed error; the residual and digest are not an authentication tag.
 //!
 //! Run with:
 //! `cargo run -p amari-rewrite --no-default-features --example residual_roundtrip`
@@ -41,7 +42,7 @@ fn main() -> RewriteResult<()> {
     assert_eq!(recovered, source);
 
     // A residual is not a general inverse: replay refuses a different
-    // target, a forged rule identity, and a tampered binding.
+    // target, a forged rule identity, and an inconsistent binding/digest pair.
     assert!(step
         .residual
         .replay(&system, &Term::sym("g", [Term::constant("z")]), &limits)
@@ -53,6 +54,18 @@ fn main() -> RewriteResult<()> {
         Err(RewriteError::ResidualMismatch { .. }) => {}
         other => panic!("tampered residual must be rejected, got {other:?}"),
     }
+
+    // Consistency is not authentication. A coherent residual issued from
+    // another source with the same target replays that other source. Trusting
+    // the original source requires a trusted residual or independently
+    // trusted source digest.
+    let alternate_source = Term::sym("f", [Term::constant("a"), Term::constant("c")]);
+    let alternate =
+        ReversibleStep::apply(&system, &alternate_source, &rule, &Path::root(), &limits)?;
+    assert_eq!(alternate.target, step.target);
+    let redirected = alternate.residual.replay(&system, &step.target, &limits)?;
+    assert_eq!(redirected, alternate_source);
+    println!("consistent residuals replay their own sources; they are not authentication tags");
 
     // Replay also refuses a system that no longer contains the rule.
     assert!(step

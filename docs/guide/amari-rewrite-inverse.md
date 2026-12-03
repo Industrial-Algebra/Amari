@@ -99,9 +99,12 @@ assert_eq!(
 );
 ```
 
-Replay is not a general inverse. A different target, a forged rule identity, a
-tampered binding, or a system missing the rule is a typed
-`RewriteError::ResidualMismatch` with no reconstruction. For search evidence,
+Replay is not a general inverse. A different target, a forged rule identity,
+or an inconsistent binding/digest pair is a typed
+`RewriteError::ResidualMismatch` with no reconstruction. Consistency is not
+authentication: a coherent residual from another source with the same target
+replays that other source. Trusting the original source requires a trusted
+residual or an independently trusted source digest. For search evidence,
 `ReplayCertificate::issue` / `verify` binds the query, derivation, config, and
 guidance mode. Certificates are issued separately from search outcomes, which
 carry derivations rather than certificate references. Verification replays
@@ -228,7 +231,9 @@ a partial success.
 Completion-assisted inverse search proposes candidates from the completed
 system, but the **original** directed system certifies every witness. A
 completed-only candidate is a typed `CandidateRejection::NotAnOriginalPredecessor`,
-not a witness. A truncated search is `Inconclusive`, never negative.
+not a witness. Candidate rejection requires exhausted original replay. A cut
+with no verified witness is `Inconclusive`; a replayed witness remains
+`VerifiedWitness` even if another candidate was cut or left undecided.
 
 Inverse synthesis promotes a candidate only when every positive example
 replays forward, no negative example is reproduced, and residual evidence round

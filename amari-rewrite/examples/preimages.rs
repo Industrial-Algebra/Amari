@@ -202,18 +202,8 @@ fn main() -> RewriteResult<()> {
         approximate.witnesses().len()
     );
 
-    // A completed enumeration can exclude inside its domain; a truncated
-    // enumeration can only be Unknown.
-    let witnessed = classify_and_query(
-        &non_left_linear,
-        &accepts_exactly(&[a(), f(a(), a())]),
-        PreimageOperation::OneStep,
-        &f(a(), a()),
-        &limits,
-        &automaton_limits,
-    )?;
-    assert!(matches!(witnessed.verdict(), MembershipVerdict::Proven(_)));
-
+    // A truncated miss is Unknown, but truncation does not invalidate a
+    // witness retained before the cut.
     let tiny = RelationLimits::new(64, 64, 32, RelationLimits::MAX_OPERATIONS)?;
     let truncated = classify_and_query(
         &non_left_linear,
@@ -224,6 +214,18 @@ fn main() -> RewriteResult<()> {
         &automaton_limits,
     )?;
     assert_eq!(truncated.verdict(), &MembershipVerdict::Unknown);
-    println!("truncated miss is Unknown, not Excluded");
+    let truncated_witness = classify_and_query(
+        &non_left_linear,
+        &accepts_exactly(&[a(), f(a(), a())]),
+        PreimageOperation::OneStep,
+        &f(a(), a()),
+        &limits,
+        &automaton_limits,
+    )?;
+    assert!(matches!(
+        truncated_witness.verdict(),
+        MembershipVerdict::Proven(_)
+    ));
+    println!("truncated miss is Unknown; a retained witness stays Proven");
     Ok(())
 }

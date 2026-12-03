@@ -8,7 +8,9 @@
 //! RHS), and source/target authority hashes. Replay validates every
 //! field, reconstructs privately, compares the literal, name-sensitive source
 //! digest (distinct from an alpha-canonical relation digest),
-//! and returns only on exact match.
+//! and returns only on exact match. This is a consistency check, not source
+//! authentication: trusting the original source requires a trusted residual
+//! or an independently trusted source digest.
 //!
 //! ```
 //! # use amari_rewrite::relation::RelationLimits;
@@ -35,7 +37,7 @@
 //!     step.residual.replay(&system, &step.target, &RelationLimits::default())?,
 //!     source,
 //! );
-//! // A tampered residual is a typed error, never a reconstruction.
+//! // Changing the binding without its digest creates an inconsistent pair.
 //! let mut forged = step.residual.clone();
 //! forged.erased_bindings[0].1 = Term::constant("c");
 //! assert!(matches!(
