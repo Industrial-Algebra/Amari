@@ -51,6 +51,15 @@ fn main() {
 
 #[cfg(feature = "vendored")]
 fn build_from_source() {
+    println!("cargo:rerun-if-changed=src/native_params.cpp");
+    let out_dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    for directory in ["lib", "lib64"] {
+        if let Err(error) = std::fs::remove_dir_all(out_dir.join(directory)) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                panic!("cannot clear z3-sys install prefix: {error}");
+            }
+        }
+    }
     let artifacts = z3_src::build();
     let cache = artifacts
         .lib_dir()
@@ -69,6 +78,10 @@ fn build_from_source() {
     println!("cargo:source_dir={}", source_dir.display());
     println!("cargo:lib_dir={}", artifacts.lib_dir().display());
     println!("cargo:include_dir={}", artifacts.include_dir().display());
+    unsafe {
+        std::env::set_var("Z3_LIBRARY_PATH_OVERRIDE", artifacts.lib_dir());
+        std::env::set_var("PKG_CONFIG_PATH", artifacts.lib_dir().join("pkgconfig"));
+    }
     artifacts.print_cargo_metadata();
 
     let mut build = cc::Build::new();

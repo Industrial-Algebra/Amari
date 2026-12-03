@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 rust-version = "1.85.0"
-name = "z3-sys"
+name = "amari-z3-sys"
 version = "0.11.0"
 authors = [
     "Graydon Hoare <graydon@pobox.com>",
@@ -21,7 +21,7 @@ authors = [
     "Mark DenHoed <mark.denhoed@cs.ox.ac.uk>",
 ]
 build = "build.rs"
-links = "z3"
+links = "amari_z3"
 autolib = false
 autobins = false
 autoexamples = false

@@ -57,8 +57,8 @@
     {
       "name": "smt",
       "enables": [
+        "dep:amari-z3-sys",
         "dep:z3",
-        "dep:z3-sys",
         "std"
       ]
     },
@@ -102,6 +102,17 @@
       "path": "amari-rewrite-macros",
       "optional": true,
       "default_features": true
+    },
+    {
+      "alias": "amari-z3-sys",
+      "package": "amari-z3-sys",
+      "kind": "normal",
+      "path": "../vendor/z3-sys",
+      "optional": true,
+      "default_features": true,
+      "features": [
+        "vendored"
+      ]
     },
     {
       "alias": "borsalino-tensor",
@@ -155,27 +166,13 @@
       "kind": "normal",
       "version": "=0.20.2",
       "optional": true,
-      "default_features": false,
-      "features": [
-        "vendored"
-      ]
+      "default_features": false
     },
     {
-      "alias": "z3-sys",
-      "package": "z3-sys",
-      "kind": "normal",
-      "version": "=0.11.0",
-      "optional": true,
-      "default_features": true,
-      "features": [
-        "vendored"
-      ]
-    },
-    {
-      "alias": "z3-sys",
-      "package": "z3-sys",
+      "alias": "amari-z3-sys",
+      "package": "amari-z3-sys",
       "kind": "build",
-      "version": "=0.11.0",
+      "path": "../vendor/z3-sys",
       "optional": true,
       "default_features": true,
       "features": [
