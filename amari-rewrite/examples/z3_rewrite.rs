@@ -62,20 +62,17 @@ fn main() -> Result<(), RewriteError> {
             &Term::sym("f", [Term::constant("b")]),
         )
         .expect("solver obligation is admitted");
-    match refuted.evidence() {
-        EquivalenceEvidence::Refuted(summary) => {
-            println!("f(a) vs f(b): Refuted ({:?})", summary);
-        }
-        EquivalenceEvidence::Unknown(reason) => {
-            // The frozen profile did not decide. The honest answer is no
-            // claim; no wall-clock assertion is made here.
-            println!("f(a) vs f(b): Unknown ({reason:?}); no claim");
-        }
-        other => panic!("expected a separating model, got {other:?}"),
-    }
+    let EquivalenceEvidence::Refuted(summary) = refuted.evidence() else {
+        panic!(
+            "the deterministic uninterpreted separation must be Refuted, got {:?}",
+            refuted.evidence()
+        );
+    };
+    println!("f(a) vs f(b): Refuted ({summary:?})");
 
-    // The same discipline applied explicitly: an Unknown outcome is reported
-    // as "no claim" and never promoted.
+    // Separate three-valued handling: this reflexive fixture is Proved, but
+    // an Unknown result remains an explicit no-claim outcome. No wall-clock
+    // timeout is asserted or used to manufacture an Unknown fixture.
     let identical = solver
         .check_equivalence(
             &Term::sym("f", [Term::constant("b")]),

@@ -1,9 +1,10 @@
 //! Bounded inverse rewriting for term rewriting systems.
 //!
 //! Inverse rewriting is predecessor generation, not a true functional inverse.
-//! A rule `lhs -> rhs` is explored backward by freshening its variables,
-//! unifying `rhs` with a target subterm, and instantiating `lhs`. A
-//! rule/position pair emits at most one result; non-unifying pairs emit none.
+//! `symbolic_predecessors` explores a rule `lhs -> rhs` backward by freshening
+//! its variables, unifying `rhs` with a target subterm, and instantiating
+//! `lhs`. A rule/position pair emits at most one result; non-unifying pairs
+//! emit none. The legacy matcher-based `predecessors` API is distinct.
 //!
 //! # Relational, not functional
 //!

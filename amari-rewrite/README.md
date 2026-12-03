@@ -159,8 +159,8 @@ means only the witnessed lower bound is issued, with `Partial` authority.
 Horizon `0` is the identity for every class and always exact. A one-step
 preimage uses the application relation. A finite horizon is a union of
 iterations. Saturation is exact only for the left-linear/right-ground classes (`Ground` and `LinearVariableDisjoint`);
-its approximation replay is capped, so `Saturation` never returns `Excluded`
-for an approximation-only cell.
+its approximation replay is capped, so approximate `Saturation` never returns
+`Excluded`; exact saturation can exclude.
 
 ## Security and admission boundaries
 

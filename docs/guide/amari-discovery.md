@@ -395,12 +395,14 @@ execution through discovery in 0.25. The `smt` capability is metadata-only:
 and requires CMake plus a C++20 toolchain to build. Probe schemas describe
 solver-adjacent evidence types, but a discovery plan never causes a solver run.
 
-**Security boundary.** Probe input is bounded before recursion and the worker
-is process-isolated. Bounded output DTOs may echo request-derived terms,
-rules, reconstructed terms, or erased bindings alongside counts, typed tags,
-and framed hashes; they are not privacy-sanitized. Raw solver models and host
-diagnostics remain suppressed. Discovery never edits the inspected project
-and never runs project code, build scripts, lifecycle scripts, or the network.
+**Security boundary.** The CLI caps input-file bytes, then parses and hashes
+the JSON. The worker subsequently performs iterative node/depth validation
+before the adapter's recursive DTO processing. Bounded output DTOs may echo
+request-derived terms, rules, reconstructed terms, or erased bindings
+alongside counts, typed tags, and framed hashes; they are not
+privacy-sanitized. Raw solver models and host diagnostics remain suppressed.
+Discovery never edits the inspected project and never runs project code,
+build scripts, lifecycle scripts, or the network.
 
 See [`docs/guide/amari-rewrite-inverse.md`](amari-rewrite-inverse.md) for the
 rewrite-side authority vocabulary and the closure matrix.

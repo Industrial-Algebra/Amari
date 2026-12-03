@@ -77,11 +77,16 @@ fn main() -> RewriteResult<()> {
                 RankedSymbol::new(Symbol::new("g"), 1),
                 vec![literal.clone()],
             )?,
-            GrammarProduction::new(literal, RankedSymbol::new(Symbol::new("a"), 0), vec![])?,
+            GrammarProduction::new(
+                literal.clone(),
+                RankedSymbol::new(Symbol::new("a"), 0),
+                vec![],
+            )?,
         ],
-        vec![start],
+        vec![start, literal],
         &TreeAutomatonLimits::default(),
     )?;
+    assert!(manual.accepts(&a())?);
     assert!(manual.accepts(&g(a()))?);
     assert!(!manual.accepts(&g(g(a())))?);
     println!("hand-written grammar agrees on the same two terms");

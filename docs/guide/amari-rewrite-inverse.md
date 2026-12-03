@@ -197,15 +197,18 @@ left-linear/right-ground classes (`Ground` and `LinearVariableDisjoint`).
 `classify_and_query` returns one of three verdicts:
 
 - `Proven(automaton)` — membership is established by an actual witness.
-- `Excluded` — the term is definitively outside the concrete preimage. This is
-  available only when the underlying construction is complete for the cell.
-- `Unknown` — everything else: truncated enumeration, term outside the
-  enumerated domain, or no complete construction exists.
+- `Excluded` — the term is definitively outside the concrete preimage. This
+  requires either a complete construction for the cell or domain-local
+  exclusion: enumeration and direct replay both completed for the queried
+  term, so the finite domain checked is sufficient for that answer.
+- `Unknown` — everything else: truncated enumeration, insufficient
+  domain-local evidence, or no complete construction and no completed direct
+  check.
 
 A truncated lower bound never excludes. A construction-limit error is a typed
 error; a witnessed lower bound with `upper() == None` is an honest
-under-approximation. `Saturation` is unbounded, so its approximation replay is
-capped and never returns `Excluded`.
+under-approximation. Approximate saturation replay is capped and never
+returns `Excluded`; exact saturation can exclude.
 
 ```rust
 use amari_rewrite::language::{classify_and_query, MembershipVerdict, PreimageOperation};

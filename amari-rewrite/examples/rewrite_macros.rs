@@ -1,8 +1,9 @@
-//! Runnable example: checked `term!`, `rule!`, `relation!`, and
-//! `derive(Rewritable)` macros.
+//! Runnable example: syntax-checked `term!`, checked `rule!` and `relation!`,
+//! and `derive(Rewritable)`.
 //!
-//! Every macro expands to a checked constructor; there is no unchecked
-//! construction and no runtime registration.
+//! `term!` checks macro syntax but expands to the unchecked `Term::sym`
+//! collector. `rule!` and `relation!` use checked rule construction. No macro
+//! performs runtime registration.
 //!
 //! Run with:
 //! `cargo run -p amari-rewrite --features macros --example rewrite_macros`
@@ -65,6 +66,6 @@ fn main() -> RewriteResult<()> {
             rhs: Box::new(Expr::Lit(3)),
         }
     );
-    println!("macros: term!, rule!, relation!, and derive(Rewritable) are checked");
+    println!("macros: term! syntax, checked rules/relations, derived children");
     Ok(())
 }
