@@ -31,9 +31,25 @@ The sequence is:
 Unchanged from the prior sequence document. Symbolic relation
 authority, constrained backward/bidirectional search, tree automata and
 grammar extraction, closure theorems, bounded KB completion,
-hypothesis-directed synthesis, Candle/Z3/holographic guidance, and
+hypothesis-directed synthesis, learned/Z3/holographic guidance, and
 discovery surfacing. The symbolic relation remains authoritative;
 learned/SMT guidance never creates rewrite transitions.
+
+> **Correction 2026-12-03 (0.25.0 Task 54).** Earlier wording in this
+> document named "Candle" as the neural backend. That wording is superseded:
+> the adopted CPU backend is **Katakuri + borsalino-tensor**, currently
+> Git-sourced (both pins must become version dependencies before any 0.25.0
+> package publication). The vendored-Z3 route remains `amari-z3` /
+> `amari-z3-sys` with no host fallback on rewrite's selected route, and the
+> holographic guidance surface is unchanged in scope.
+>
+> Task 54 (examples, public documentation, discovery/probe shell examples,
+> split-catalog regeneration) is implemented on its feature branch but not
+> merged in this document's status. Task 55 (publication/packaging/CI
+> matrices) and Task 56 (full feature-branch acceptance matrix, including the
+> still-stale Rust 1.85 and `catalog/generated.json` references) remain open
+> gates. Existence of the examples and docs is not a release or publication
+> claim.
 
 ### Post-rewrite discovery cohort (queued)
 

@@ -73,3 +73,30 @@ holographic-guidance = ["std", "dep:amari-holographic"]
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+# Task 54 examples. The default/no-default API examples need no optional
+# backend; every feature-gated example declares its exact features so that a
+# plain `cargo check --examples` never turns an optional backend on.
+[[example]]
+name = "rewrite_macros"
+required-features = ["macros"]
+
+[[example]]
+name = "completion_guided"
+required-features = ["completion"]
+
+[[example]]
+name = "neural_guidance"
+required-features = ["neural"]
+
+[[example]]
+name = "z3_rewrite"
+required-features = ["smt"]
+
+[[example]]
+name = "z3_completion_synthesis"
+required-features = ["smt", "completion"]
+
+[[example]]
+name = "hybrid_guidance"
+required-features = ["network", "holographic-guidance"]

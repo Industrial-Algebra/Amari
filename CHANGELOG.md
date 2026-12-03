@@ -31,6 +31,14 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 - `Sha256Digest::canonical_terms` joint alpha-canonical fingerprints for multi-term structures
 - `amari-discovery` probes `rewrite:analysis` and `rewrite:completion` with semantic capability wiring, plus an engine-level iterative request-JSON bounds guard shared by all probes and typed domain-failure outcomes carrying resource observations
 
+#### `amari-rewrite` examples and inverse documentation (0.25.0 Task 54)
+
+- Runnable examples for every safe inverse capability: macros, symbolic predecessors and existential holes, residual round trips, backward/bidirectional outcomes, automata and grammar extraction, exact/bounded/approximate preimages, completion, neural ranking, Z3 equivalence/refutation/residual/unknown, Z3 completion/synthesis evidence, and four-lane hybrid guidance. Each feature-gated example declares exact `[[example]] required-features`, and every file records its run command
+- Doctests for stable contracts: relational (not functional) predecessor semantics, the existential-hole distinction, residual replay authority, exact/exhaustive/partial/approximate search authority, three-valued membership, and solver outcome distinction
+- New [inverse guide](docs/guide/amari-rewrite-inverse.md) covering the closure matrix, replay certificates, completion/synthesis evidence, guidance boundaries, solver initialization, and resource/security limits; expanded crate README with the feature/example matrix, MSRV, build costs, and authority vocabulary
+- Discovery guide and executable shell examples for `amari discover` search/detail/graph/recommendation plus bounded rewrite probes; solver remains metadata-only with no discovery probe or runtime-Z3 claim
+- Scope note: this is documentation and example coverage under `[Unreleased]`. Publication, packaging, and CI matrices remain Task 55; the full feature-branch acceptance matrix (including the stale Rust 1.85 and `catalog/generated.json` references) remains Task 56. No release or publication is claimed
+
 ### Fixed
 
 #### `amari-core` exact-zero arithmetic (CORE-02)

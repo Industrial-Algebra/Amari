@@ -1,31 +1,183 @@
 # amari-rewrite
 
-Foundational abstract and term rewriting systems for the Amari library.
+Foundational abstract and term rewriting systems for the Amari library, with a
+0.25 inverse-rewriting research surface that is explicit about what each result
+authorizes.
 
 `amari-rewrite` is a toolkit for building and exploring rewrite systems over
-Amari-owned or user-owned data structures. The 0.23.0 target is a stable
-symbolic core plus explicitly feature-gated experimental research surfaces.
+Amari-owned or user-owned data structures. The stable symbolic core is the
+default surface; every solver, learned, geometric, and holographic surface is
+opt-in behind a non-default feature, and none of them ever creates a rewrite
+transition. In 0.25 the symbolic engine remains the only transition generator.
 
-## Stability tiers
+> Release status: the workspace version is 0.24.1 and the 0.25 rewrite work is
+> in flight under `[Unreleased]`. Passing source checks is not proof of package
+> publication. Publication, packaging, registry installs, and tagging remain
+> separate release gates (Task 55/56 of the rewrite programme).
 
-Stable/default surface:
+## Minimum supported Rust version
+
+MSRV is **Rust 1.89** (the workspace `rust-version`). The default build is
+`no_std`-clean apart from `alloc`; `std` is a default feature but can be turned
+off. Examples and integration tests use `std` and are separate crates.
+
+## Stable core (default features)
 
 - `rewritable`: path/subterm traversal for user-owned data
 - `ars`: abstract rewrite systems over arbitrary rewritable values
-- `trs`: first-order terms, variables, substitutions, matching, and rewrite rules
-- `inverse`: bounded predecessor/backward search
-- `synthesis`: anti-unification and basic rule inference from examples
+- `trs`: first-order terms, variables, substitutions, matching, and checked
+  rewrite rules
+- `inverse`: bounded relational predecessor search, symbolic predecessors with
+  existential holes, typed backward/bidirectional outcomes, and replay
+  certificates
+- `relation`: constrained backward clauses, logic-variable namespaces,
+  relation limits/resources, and canonical digests
+- `reversible`: typed residuals for exact backward replay
+- `language`: validated ranked alphabets, bottom-up tree automata, regular tree
+  grammars, the ADR 0001 preimage taxonomy, exact/bounded/approximate
+  constructions, and three-valued membership
+- `analysis`: critical pairs, bounded joinability/local confluence, and LPO
+  termination proofs
+- `synthesis`: anti-unification, rule inference, specialization, and inverse
+  synthesis candidates
 
-Experimental feature-gated surfaces:
+## Features
 
-- `macros`: future derive/helper macro ergonomics
-- `smt`: solver-backed validation and synthesis interfaces
-- `neural`: differentiable/neural rewrite trait scaffolding
-- `network`: optional `amari-network` bridge for rewrite-search guidance
+| Feature | Default | What it adds | Optional dependencies | Build cost |
+| --- | --- | --- | --- | --- |
+| `std` | yes | Standard-library integration | none | none |
+| `serialize` | no | Serde for stable DTOs and evidence types | `serde` (no-std, alloc) | small |
+| `completion` | no | Bounded Knuth–Bendix completion and completion-assisted inverse search | none | compile-time only |
+| `macros` | no | `term!`, `rule!`, `relation!`, `derive(Rewritable)` | `amari-rewrite-macros` | small proc-macro build |
+| `neural` | no | Frozen feature schema, MLP candidate ranker, neural guidance | `katakuri` (git), `borsalino-tensor` (git) | moderate; Git-sourced CPU backend |
+| `network` | no | Geometric guidance over engine-validated transitions | `amari-network`, `amari-core`; implies `neural` | moderate |
+| `holographic-guidance` | no | Replay-validated holographic trace recall | `amari-holographic` | moderate |
+| `smt` | no | Vendored-Z3 equivalence, residual, completion, and synthesis evidence | `amari-z3`, `amari-z3-sys` (vendored) | large cold build: CMake + C++20 toolchain |
 
-The default crate intentionally avoids external e-graph, SMT, neural, and tensor
-framework dependencies.
+`network` implies `neural`; there is no separate `hybrid` feature. The hybrid
+combination surface compiles whenever at least one of `neural` or
+`holographic-guidance` is enabled, and each missing lane is reported as typed
+`Missing` evidence rather than a silent zero.
 
+The CPU neural backend is **Katakuri + borsalino-tensor**, currently
+Git-sourced (see the dependency comments in `Cargo.toml`). The Git pins are
+temporary by design and must become version dependencies before any 0.25.0
+package publication; Git dependencies block `cargo publish`.
+
+### Native Z3 provider
+
+`smt` links one provider: the vendored `amari-z3`/`amari-z3-sys` pair built
+against the vendored `z3-src` sources. A second native Z3 provider in the same
+binary is rejected by the linker (`links = "z3"`), so high-level and
+low-level types share one library. There is no runtime `PATH` lookup, external
+solver process, or host-library fallback on rewrite's selected vendored route.
+
+Call `Z3RewriteSolver::initialize()` exactly once before solving. Amari takes
+exclusive process-global Z3 ownership: initialization pins the frozen profile
+and later code must not mutate any Z3 global. A changed global is a typed
+rejection rather than a silent reset.
+
+Cold/warm Z3 build and archive timings depend on the machine, CPU count, CMake
+generator, and C++ toolchain; they are environment-specific evidence, not a
+guarantee. Explicit `z3-src` overrides (for example a system source directory)
+are honored when set deliberately; offline Cargo resolution is not implied.
+
+## Examples and exact commands
+
+The default/no-default symbolic examples need no optional backend. Every
+feature-gated example has a matching `[[example]] required-features` entry, so
+a plain `cargo check --examples` never turns an optional backend on.
+
+| Example | Command | Exercises |
+| --- | --- | --- |
+| `symbolic_simplification` | `cargo run -p amari-rewrite --example symbolic_simplification` | user-owned `Rewritable` enum |
+| `peano_trs` | `cargo run -p amari-rewrite --example peano_trs` | checked TRS normalization |
+| `inverse_search` | `cargo run -p amari-rewrite --example inverse_search` | legacy bounded predecessor iterator |
+| `infer_rule_from_examples` | `cargo run -p amari-rewrite --example infer_rule_from_examples` | anti-unification rule inference |
+| `rewrite_macros` | `cargo run -p amari-rewrite --features macros --example rewrite_macros` | `term!`, `rule!`, `relation!`, `derive(Rewritable)` |
+| `symbolic_predecessors` | `cargo run -p amari-rewrite --no-default-features --example symbolic_predecessors` | relational predecessors and existential holes |
+| `residual_roundtrip` | `cargo run -p amari-rewrite --no-default-features --example residual_roundtrip` | residual replay authority and tamper rejection |
+| `backward_bidirectional_search` | `cargo run -p amari-rewrite --no-default-features --example backward_bidirectional_search` | witness, certified exhaustion, partial cut |
+| `automata_grammar` | `cargo run -p amari-rewrite --no-default-features --example automata_grammar` | tree automata and grammar extraction |
+| `preimages` | `cargo run -p amari-rewrite --no-default-features --example preimages` | exact preimage, saturation, lower bound, three-valued membership |
+| `completion_guided` | `cargo run -p amari-rewrite --features completion --example completion_guided` | bounded completion and original-system replay |
+| `neural_guidance` | `cargo run -p amari-rewrite --features neural --example neural_guidance` | candidate ranking and ordering-only authority |
+| `z3_rewrite` | `cargo run -p amari-rewrite --features smt --example z3_rewrite` | equivalence, refutation, residual constraints, explicit unknown handling |
+| `z3_completion_synthesis` | `cargo run -p amari-rewrite --features smt,completion --example z3_completion_synthesis` | preservation and synthesis evidence, never authority |
+| `hybrid_guidance` | `cargo run -p amari-rewrite --features network,holographic-guidance --example hybrid_guidance` | symbolic + neural + geometric + recall lanes |
+
+The `smt` examples build vendored Z3. They need CMake and a C++20 toolchain.
+
+## Authority vocabulary
+
+Outcomes are values, and each value names exactly what it establishes.
+
+- **Witness** — a derivation that replays through the original directed
+  system. It proves reachability, never unreachability.
+- **Exhausted** — certified finite/exact exhaustion. It is constructible only
+  with a finite grounding domain, an exact regular-language exclusion, or a
+  closed symbolic search frontier. A budget cut can never produce it.
+- **Partial** — a depth, node, transition, byte, or operation ceiling cut the
+  search. It retains a valid frontier and proves nothing negative.
+- **Approximate** — explicit beam/top-k pruning dropped a counted candidate.
+  It can never construct exhaustion or unreachability.
+- **Unsupported** — the requested relation is outside the supported fragment;
+  the typed reason is carried rather than silently returning empty.
+
+Preimage certificates carry `CertificateAuthority::Exact` or `Partial`. The
+`Partial` variant binds a sound witnessed lower bound and its boundary detail;
+the upper bound is absent (`upper() == None`). `PreimageCertificate::is_complete()`
+only reports that a result language was bound, so it is **not** an authority
+test: a `Partial` lower bound can bind a result too. Use
+`certificate().authority()` instead.
+
+Solver evidence is three-valued: `Proved` (`unsat` of the disequality) is the
+only supporting proof; `Refuted(model)` is a concrete separating model; and
+`Unknown(reason)` is never a proof, never a rejection, and never a promotion.
+
+## Closure matrix
+
+Preimage exactness follows `language/classify.rs` and ADR 0001. "Exact" means
+the construction is approved for that class and operation; "approximation"
+means only the witnessed lower bound is issued, with `Partial` authority.
+
+| TRS class | One step | Reflexive `≤ n` | Saturation |
+| --- | --- | --- | --- |
+| `Ground` | exact | exact | exact (`GttSaturation`) |
+| `LinearVariableDisjoint` (left-linear/right-ground) | exact | exact | exact (`GttSaturation`) |
+| `LeftLinearShared` | exact | exact | approximation only |
+| `NonLeftLinear` | approximation only | approximation only | approximation only |
+
+Horizon `0` is the identity for every class and always exact. A one-step
+preimage uses the application relation. A finite horizon is a union of
+iterations. Saturation is exact only for the left-linear/right-ground classes (`Ground` and `LinearVariableDisjoint`);
+its approximation replay is capped, so `Saturation` never returns `Excluded`
+for an approximation-only cell.
+
+## Security and admission boundaries
+
+- Every constructor validates before allocation; every resource ceiling is a
+  fixed associated constant that callers may tighten and never raise.
+- Term, depth, node, constraint, operation, state, transition, frontier-byte,
+  and trace-byte bounds are checked before the work they meter. Over-limit
+  input is a typed error, not a panic or a truncated success.
+- Discovery probes are metadata and bounded planning evidence. They are not a
+  proof, not a package-publication signal, and they never expose raw solver
+  models or host details. The `smt` feature has no discovery probe in 0.25;
+  solver capability remains metadata-only.
+- Neural, geometric, holographic, and hybrid surfaces are advisory. They order
+  engine-built candidates, never synthesize one, and never certify
+  completeness. Node identity is the canonical state digest, never an
+  embedding value.
+- Residual replay validates every field, reconstructs privately, and compares
+  the canonical source hash. Any mismatch is a typed error with no
+  reconstruction.
+- Theory equality from a solver never replaces original-system directed replay
+  and never promotes a synthesis candidate on its own.
+
+See [`docs/guide/amari-rewrite-inverse.md`](../docs/guide/amari-rewrite-inverse.md)
+for the full narrative and [`docs/guide/amari-discovery.md`](../docs/guide/amari-discovery.md)
+for discovery/probe usage.
 
 ## Quick start: TRS simplification
 
@@ -44,17 +196,4 @@ fn main() -> RewriteResult<()> {
     assert_eq!(system.normalize_with_limit(&term, 4)?, Term::constant("a"));
     Ok(())
 }
-```
-
-## Examples
-
-- `symbolic_simplification.rs`: implement `Rewritable` for a user-owned expression enum.
-- `peano_trs.rs`: normalize Peano-style terms with checked TRS rules.
-- `inverse_search.rs`: enumerate bounded predecessor terms.
-- `infer_rule_from_examples.rs`: infer a basic rewrite rule from positive examples.
-
-Run one with:
-
-```bash
-cargo run -p amari-rewrite --example peano_trs
 ```

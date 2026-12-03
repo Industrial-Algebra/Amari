@@ -8,6 +8,42 @@
 //! RHS), and source/target authority hashes. Replay validates every
 //! field, reconstructs privately, compares the canonical source hash,
 //! and returns only on exact match.
+//!
+//! ```
+//! # use amari_rewrite::relation::RelationLimits;
+//! # use amari_rewrite::reversible::ReversibleStep;
+//! # use amari_rewrite::trs::{Rule, Term, TermSystem};
+//! # use amari_rewrite::{Path, RewriteError, RewriteResult};
+//! # fn main() -> RewriteResult<()> {
+//! let rule = Rule::new(
+//!     Term::sym("f", [Term::var("X"), Term::var("Y")]),
+//!     Term::sym("g", [Term::var("X")]),
+//! )?;
+//! let system = TermSystem::new(vec![rule.clone()]);
+//! let source = Term::sym("f", [Term::constant("a"), Term::constant("b")]);
+//! let step = ReversibleStep::apply(
+//!     &system,
+//!     &source,
+//!     &rule,
+//!     &Path::root(),
+//!     &RelationLimits::default(),
+//! )?;
+//! // The erased binding is recorded; replay recovers the exact source.
+//! assert_eq!(step.residual.erased_bindings.len(), 1);
+//! assert_eq!(
+//!     step.residual.replay(&system, &step.target, &RelationLimits::default())?,
+//!     source,
+//! );
+//! // A tampered residual is a typed error, never a reconstruction.
+//! let mut forged = step.residual.clone();
+//! forged.erased_bindings[0].1 = Term::constant("c");
+//! assert!(matches!(
+//!     forged.replay(&system, &step.target, &RelationLimits::default()),
+//!     Err(RewriteError::ResidualMismatch { .. })
+//! ));
+//! # Ok(())
+//! # }
+//! ```
 
 mod residual;
 mod step;
