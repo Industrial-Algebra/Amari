@@ -6,7 +6,8 @@
 //! [`RewriteResidual`] produced during forward execution: rule
 //! identity, position, erased bindings (LHS variables absent from the
 //! RHS), and source/target authority hashes. Replay validates every
-//! field, reconstructs privately, compares the canonical source hash,
+//! field, reconstructs privately, compares the literal, name-sensitive source
+//! digest (distinct from an alpha-canonical relation digest),
 //! and returns only on exact match.
 //!
 //! ```

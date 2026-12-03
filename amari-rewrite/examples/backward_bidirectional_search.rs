@@ -59,19 +59,33 @@ fn main() -> RewriteResult<()> {
         derivation.steps[0].term, derivation.steps[0].provenance.rule_id
     );
 
-    // Bidirectional witness: the forward half alone reaches the goal.
-    let outcome = BidirectionalExplorer::new(&system, config(8, 1_024)).search(
-        &Term::sym("add", [Term::constant("a"), Term::constant("zero")]),
-        &Term::constant("a"),
-    )?;
+    // Two-sided witness: the forward h(X)->X step meets the backward
+    // expansion of `a` through add(X,zero)->X. Both halves must replay.
+    let two_sided = TermSystem::new(vec![
+        Rule::new(Term::sym("h", [Term::var("X")]), Term::var("X"))?,
+        Rule::new(
+            Term::sym("add", [Term::var("X"), Term::constant("zero")]),
+            Term::var("X"),
+        )?,
+    ]);
+    let source = Term::sym(
+        "h",
+        [Term::sym(
+            "add",
+            [Term::constant("a"), Term::constant("zero")],
+        )],
+    );
+    let outcome = BidirectionalExplorer::new(&two_sided, config(8, 1_024))
+        .search(&source, &Term::constant("a"))?;
     let BidirectionalSearchOutcome::Witness(derivation) = &outcome else {
         panic!("expected a bidirectional witness, got {outcome:?}");
     };
-    assert_eq!(derivation.forward_steps.len(), 1);
-    assert_eq!(derivation.meeting_forward, Term::constant("a"));
+    assert!(!derivation.forward_steps.is_empty());
+    assert!(!derivation.backward_steps.is_empty());
     println!(
-        "bidirectional witness: {:?} -> {:?}",
-        derivation.meeting_forward, derivation.meeting_backward
+        "two-sided witness: {} forward + {} backward steps",
+        derivation.forward_steps.len(),
+        derivation.backward_steps.len()
     );
 
     // A finite backward closure certifies exhaustion.

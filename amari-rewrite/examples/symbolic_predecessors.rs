@@ -1,8 +1,9 @@
 //! Runnable example: symbolic predecessors are a relation, not a function.
 //!
-//! Backward application enumerates one predecessor per (rule, target
-//! position). Two rules with the same right-hand side therefore yield two
-//! distinct predecessors, and an erased left-hand-side variable becomes a
+//! Backward application uses freshened unification and emits at most one
+//! predecessor per (rule, target position); a non-unifying pair emits none.
+//! Two rules with the same right-hand side therefore yield two distinct
+//! predecessors. An erased left-hand-side variable becomes a
 //! scoped existential hole rather than an invented ground term.
 //!
 //! Run with:
@@ -45,6 +46,18 @@ fn main() -> RewriteResult<()> {
     assert_eq!(hole.existentials.len(), 1);
     let rendered = format!("{:?}", hole.term);
     assert!(rendered.contains(&hole.existentials[0].to_string()));
+    let existential = Variable::new(hole.existentials[0].to_string());
+    assert_eq!(
+        hole.term,
+        Term::sym(
+            "f",
+            [
+                Term::constant("a"),
+                Term::var(hole.existentials[0].to_string()),
+            ]
+        ),
+        "the symbolic predecessor has the exact freshened hole"
+    );
     println!(
         "one scoped hole: {:?} with existential {}",
         hole.term, hole.existentials[0]
@@ -53,14 +66,23 @@ fn main() -> RewriteResult<()> {
     // The hole stands for every ground instantiation, and each instance
     // really forward-rewrites into the target. The symbolic predecessor
     // is not an invented witness.
-    let existential = Variable::new(hole.existentials[0].to_string());
+    let mut sources = Vec::new();
     for ground in ["a", "b"] {
         let mut grounding = Substitution::new();
         grounding.insert(existential.clone(), Term::constant(ground));
         let source = grounding.apply(&hole.term);
         let successors = erasing.successors(&source)?;
         assert_eq!(successors, [Term::sym("g", [Term::constant("a")])]);
+        sources.push(source);
     }
+    assert_eq!(
+        sources,
+        [
+            Term::sym("f", [Term::constant("a"), Term::constant("a")]),
+            Term::sym("f", [Term::constant("a"), Term::constant("b")]),
+        ],
+        "the two ground sources are distinct"
+    );
     println!("each grounding of the hole replays forward to g(a)");
     Ok(())
 }

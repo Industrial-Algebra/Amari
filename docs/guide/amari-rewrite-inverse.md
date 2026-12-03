@@ -11,10 +11,10 @@ checkout. `text` blocks are not runnable as written.
 
 ## 1. Predecessors are a relation, not a function
 
-A rewrite rule `lhs -> rhs` is explored backward by matching `rhs` against a
-subterm and instantiating `lhs`. Two rules with the same right-hand side give
-one target two predecessors, so `predecessors` returns a set/vector, never a
-single term:
+A rewrite rule `lhs -> rhs` is explored backward by freshening its variables,
+unifying `rhs` with a target subterm, and instantiating `lhs`. Two rules with
+the same right-hand side give one target two predecessors, so `predecessors`
+returns a set/vector, never a single term:
 
 ```rust
 use amari_rewrite::inverse::symbolic_predecessors;
@@ -32,7 +32,8 @@ assert_eq!(terms, [Term::constant("a"), Term::constant("c")]);
 ```
 
 `symbolic_predecessors` enumerates target positions in preorder and rules in
-system order. Each result carries provenance (stable rule identity, position,
+system order. A rule/position pair emits at most one result; non-unifying pairs
+emit none. Each result carries provenance (stable rule identity, position,
 freshening scope, and authority hashes), constraints, a unifying substitution,
 and a resource snapshot.
 
@@ -71,8 +72,9 @@ capture each other.
 A forward step may erase information. `ReversibleStep::apply` emits a typed
 `RewriteResidual` carrying the rule identity, position, erased bindings, and
 source/target hashes. `RewriteResidual::replay` validates every field,
-reconstructs privately, compares the canonical source hash, and returns only on
-an exact match:
+reconstructs privately, compares the literal source digest, and returns only on
+an exact match. That digest is name-sensitive, unlike an alpha-canonical
+relation digest:
 
 ```rust
 use amari_rewrite::relation::RelationLimits;
@@ -100,15 +102,19 @@ Replay is not a general inverse. A different target, a forged rule identity, a
 tampered binding, or a system missing the rule is a typed
 `RewriteError::ResidualMismatch` with no reconstruction. For search evidence,
 `ReplayCertificate::issue` / `verify` binds the query, derivation, config,
-guidance mode, and resource observations; the certificate is the replayable
-record a search outcome refers to.
+guidance mode, and caller-supplied resource observations. Those observations
+are certificate fields, not independently verified runtime telemetry. The
+certificate is the replayable record a search outcome refers to.
 
 ## 4. Search outcomes and replay authority
 
-Backward and bidirectional searches return typed outcomes:
+Backward search returns `Witness`, `Exhausted`, `Partial`, `Approximate`, or
+`Unsupported`. Bidirectional search returns `Witness`, `Exhausted`, `Partial`,
+or `Unsupported`; it has no `Approximate` variant:
 
 - `Witness(derivation)` — a derivation that replays through the original
-  system.
+  system. Pruning may discard candidates and still return a valid replayed
+  witness; only a pruned miss cannot certify exhaustion.
 - `Exhausted(certified)` — certified finite/exact exhaustion. The type has no
   public constructor, so callers cannot forge it. It is minted only for a
   fully enumerated finite grounding domain, an exact regular-language
@@ -247,19 +253,23 @@ certify completion:
 
 Complete mode changes ordering only; a fully exhausted closure keeps the same
 explored set and evidence hash. Explicit pruning belongs to
-`GuidanceMode::HeuristicPruning`, reports its dropped count, and yields
-`Approximate`.
+`GuidanceMode::HeuristicPruning` and reports its dropped count. A pruned miss
+yields `Approximate`; a witness that still replays remains a valid `Witness`.
 
 ## 9. Solver initialization and evidence (`smt`)
 
 `smt` is non-default and links the vendored `amari-z3`/`amari-z3-sys` provider.
-There is one native provider; a second is rejected at link time. There is no
-host-library fallback or external solver process on this route. Building it
-requires CMake and a C++20 toolchain.
+There is one native provider; Cargo rejects a second provider during
+dependency resolution through `links = "z3"`. The typed native accessor comes
+from the same `amari-z3-sys` provider. There is no host-library fallback or
+external solver process on this route. Building it requires CMake and a C++20
+toolchain.
 
-Call `Z3RewriteSolver::initialize()` once before solving. It pins the frozen
-profile and takes exclusive process-global ownership; later code must not
-mutate a Z3 global, and a changed global is a typed rejection. Cold/warm build
+Call `Z3RewriteSolver::initialize()` before solving. The first call pins the
+frozen profile; later calls recheck it and never reset drift. Exclusive
+process-global ownership is a caller obligation: later code must not mutate a
+Z3 global. The drift check audits the frozen profile and returns a typed
+rejection for a changed value. Cold/warm build
 and archive costs are environment-specific evidence, not guarantees. Explicit
 `z3-src` overrides are honored when set deliberately; offline Cargo resolution
 is not implied.
@@ -267,7 +277,8 @@ is not implied.
 Evidence is three-valued:
 
 - `unsat` of `axioms AND lhs != rhs` — `Proved`, the only proof.
-- `sat` — `Refuted(model)`, a concrete separating model; never a proof.
+- `sat` — `Refuted(RefutationSummary)`, sanitized separating evidence rather
+  than a raw solver model; never a proof.
 - `unknown` — `Unknown(reason)`, never a proof, rejection, or promotion.
 
 Solver evidence attached to completion and synthesis is supporting evidence,
@@ -276,14 +287,18 @@ and never promotes a synthesis candidate.
 
 ## 10. Security and resource boundaries
 
-- Constructors validate before allocation; ceilings are fixed associated
-  constants that callers may tighten but never widen.
+- Checked constructors and admission boundaries validate the inputs they own
+  before the allocations they perform. Low-level `Term::sym` only collects
+  arguments; it does not validate a term.
 - Term nodes/depth, constraints, groundings, operations, states, transitions,
-  frontier bytes, and trace bytes are all metered before the work they bound.
-  Over-limit input is a typed error.
+  frontier bytes, and trace bytes produce typed errors or typed search cuts at
+  their documented check points. Some operations must inspect or measure a
+  caller-built term before rejecting its shape; there is no blanket promise
+  that rejection precedes every traversal or allocation.
 - Discovery commands and probes are metadata/planning surfaces, not proofs.
-  Probes expose counts and typed tags only; raw solver models, host details, and
-  source text stay inside the library.
+  Bounded probe DTOs may echo request-derived terms, rules, reconstructed
+  terms, or erased bindings. They do not expose raw solver models or host
+  diagnostics; do not log probe output as counts-only or privacy-sanitized.
 - `smt` has no discovery probe in 0.25; solver capability remains
   metadata-only and discovery must not claim runtime Z3 execution.
 

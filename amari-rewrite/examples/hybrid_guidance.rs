@@ -97,6 +97,9 @@ fn certificate(system: &TermSystem, target: &Term, goal: &Term) -> ReplayCertifi
         ReplayDerivation::Backward(derivation),
         config(),
         GuidanceMode::CompleteWithinLimits,
+        // Fixture values for the certificate schema, not measured runtime
+        // telemetry. Replay verification checks shape and ceilings, not these
+        // counters against an independent search profile.
         ResourceObservation {
             states: 3,
             transitions: 2,

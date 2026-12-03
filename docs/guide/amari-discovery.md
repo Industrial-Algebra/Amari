@@ -324,8 +324,11 @@ Discovery and probes are deliberately separate authorities:
 Build and use the CLI from this checkout, not an installed binary:
 
 ```bash
+target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
+if [[ "$target_dir" != /* ]]; then target_dir="$PWD/$target_dir"; fi
+export CARGO_TARGET_DIR="$target_dir"
 cargo build -p amari-discovery --features standard-probes --bin amari
-amari=target/debug/amari
+amari="$target_dir/debug/amari"
 $amari discover search "symbolic predecessor" --json
 $amari discover detail amari:amari-rewrite:inverse:symbolic-predecessors --json
 $amari discover graph amari:amari-rewrite:inverse:symbolic-predecessors --json
@@ -348,9 +351,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 probe=amari-probe:rewrite:symbolic-predecessors:v1
 
-target/debug/amari probe schema "$probe" --direction input --json > "$work/schema.json"
+$amari probe schema "$probe" --direction input --json > "$work/schema.json"
 jq '.data.document["x-amari-examples"][0].value' "$work/schema.json" > "$work/input.json"
-target/debug/amari probe run "$probe" --input "$work/input.json" --json > "$work/result.json"
+$amari probe run "$probe" --input "$work/input.json" --json > "$work/result.json"
 
 jq -e '.data.isolation == "process"' "$work/result.json" >/dev/null
 jq -e '(.data.result.output.predecessors | length) == 1

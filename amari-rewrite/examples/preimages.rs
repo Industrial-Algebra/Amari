@@ -11,10 +11,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use amari_rewrite::language::{
-    classify_and_query, classify_system, one_step_lower_bound, one_step_preimage,
-    saturation_preimage, CertificateAuthority, MembershipVerdict, PreimageCapability,
-    PreimageConstruction, PreimageOperation, RankedSymbol, TreeAutomaton, TreeAutomatonLimits,
-    TreeState, TreeTransition, TrsClass,
+    classify_and_query, classify_system, finite_horizon_preimage, one_step_lower_bound,
+    one_step_preimage, saturation_preimage, CertificateAuthority, MembershipVerdict,
+    PreimageCapability, PreimageConstruction, PreimageOperation, RankedSymbol, TreeAutomaton,
+    TreeAutomatonLimits, TreeState, TreeTransition, TrsClass,
 };
 use amari_rewrite::relation::RelationLimits;
 use amari_rewrite::trs::{Rule, Symbol, Term, TermSystem};
@@ -67,6 +67,8 @@ fn accepts_exactly(terms: &[Term]) -> TreeAutomaton {
     TreeAutomaton::new(
         vec![
             RankedSymbol::new(Symbol::new("a"), 0),
+            RankedSymbol::new(Symbol::new("b"), 0),
+            RankedSymbol::new(Symbol::new("c"), 0),
             RankedSymbol::new(Symbol::new("f"), 2),
         ],
         state_set.into_iter().collect(),
@@ -135,6 +137,32 @@ fn main() -> RewriteResult<()> {
     )?;
     assert_eq!(non_member.verdict(), &MembershipVerdict::Excluded);
     println!("membership: a is Proven, f(a,a) is Excluded");
+
+    // Reflexive finite horizons on `a -> b -> c`: horizon zero is the
+    // identity, horizon one adds b, and horizon two adds a.
+    let chain = TermSystem::new(vec![
+        Rule::new(Term::constant("a"), Term::constant("b"))?,
+        Rule::new(Term::constant("b"), Term::constant("c"))?,
+    ]);
+    let chain_target = accepts_exactly(&[Term::constant("c")]);
+    let h0 = finite_horizon_preimage(&chain, &chain_target, 0, &limits, &automaton_limits)?;
+    let h1 = finite_horizon_preimage(&chain, &chain_target, 1, &limits, &automaton_limits)?;
+    let h2 = finite_horizon_preimage(&chain, &chain_target, 2, &limits, &automaton_limits)?;
+    for outcome in [&h0, &h1, &h2] {
+        assert_eq!(
+            outcome.certificate().authority(),
+            &CertificateAuthority::Exact
+        );
+    }
+    assert!(h0.automaton().accepts(&Term::constant("c"))?);
+    assert!(!h0.automaton().accepts(&Term::constant("b"))?);
+    assert!(h1.automaton().accepts(&Term::constant("b"))?);
+    assert!(h1.automaton().accepts(&Term::constant("c"))?);
+    assert!(!h1.automaton().accepts(&Term::constant("a"))?);
+    for term in ["a", "b", "c"] {
+        assert!(h2.automaton().accepts(&Term::constant(term))?);
+    }
+    println!("finite horizons: 0={{c}}, 1={{b,c}}, 2={{a,b,c}}");
 
     // Approximation-only cell: non-left-linear `f(x, x) -> a`. The exact
     // construction is refused; the witnessed lower bound carries Partial

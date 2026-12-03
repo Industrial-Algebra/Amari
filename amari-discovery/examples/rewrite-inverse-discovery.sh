@@ -26,8 +26,13 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
+target_dir="${CARGO_TARGET_DIR:-$root/target}"
+if [[ "$target_dir" != /* ]]; then
+    target_dir="$root/$target_dir"
+fi
+export CARGO_TARGET_DIR="$target_dir"
 cargo build -p amari-discovery --features standard-probes --bin amari >/dev/null
-amari="$root/target/debug/amari"
+amari="$target_dir/debug/amari"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -104,9 +109,15 @@ for probe in "${probes[@]}"; do
             jq -e '.data.result.output.rule != null' "$work/result.json" >/dev/null \
                 || fail "$probe inferred no rule"
             ;;
-        amari-probe:rewrite:backward-search:v1 | amari-probe:rewrite:bidirectional-search:v1)
-            jq -e '.data.result.output.outcome != null' "$work/result.json" >/dev/null \
-                || fail "$probe returned no typed outcome"
+        amari-probe:rewrite:backward-search:v1)
+            jq -e '.data.result.output.outcome == "witness"
+                   and (.data.result.output.steps | length) >= 1' \
+                "$work/result.json" >/dev/null || fail "$probe returned no witness steps"
+            ;;
+        amari-probe:rewrite:bidirectional-search:v1)
+            jq -e '.data.result.output.outcome == "witness"
+                   and (.data.result.output.forward_steps | length) >= 1' \
+                "$work/result.json" >/dev/null || fail "$probe returned no forward witness"
             ;;
         amari-probe:rewrite:symbolic-predecessors:v1)
             jq -e '(.data.result.output.predecessors | length) == 1
@@ -122,24 +133,37 @@ for probe in "${probes[@]}"; do
                 || fail "$probe residual did not replay its source"
             ;;
         amari-probe:rewrite:languages:v1)
-            jq -e '.data.result.output.outcome != null' "$work/result.json" >/dev/null \
-                || fail "$probe returned no language outcome"
+            jq -e '.data.result.output.outcome == "ok"
+                   and .data.result.output.accepted == false' "$work/result.json" >/dev/null \
+                || fail "$probe did not reject the non-member fixture"
             ;;
         amari-probe:rewrite:preimages:v1)
-            jq -e '.data.result.output.class != null and .data.result.output.capability != null' \
-                "$work/result.json" >/dev/null || fail "$probe returned no classified preimage"
+            jq -e '.data.result.output.outcome == "ok"
+                   and .data.result.output.verdict == "proven"' \
+                "$work/result.json" >/dev/null || fail "$probe did not prove fixture membership"
             ;;
         amari-probe:rewrite:analysis:v1)
-            jq -e '.data.result.output.operation != null' "$work/result.json" >/dev/null \
-                || fail "$probe returned no analysis operation"
+            jq -e '.data.result.output.outcome == "ok"
+                   and .data.result.output.operation == "critical_pairs"
+                   and .data.result.output.pair_count == 1' "$work/result.json" >/dev/null \
+                || fail "$probe did not return the expected critical pair"
             ;;
         amari-probe:rewrite:completion:v1)
             jq -e '.data.result.output.outcome == "complete" and .data.result.output.rule_count == 1' \
                 "$work/result.json" >/dev/null || fail "$probe returned no completion evidence"
             ;;
-        amari-probe:rewrite:specialize:v1 | amari-probe:rewrite:synthesize-inverse:v1)
-            jq -e '.data.result.output.outcome != null' "$work/result.json" >/dev/null \
-                || fail "$probe returned no synthesis outcome"
+        amari-probe:rewrite:specialize:v1)
+            jq -e '.data.result.output.outcome == "refined"
+                   and .data.result.output.rule_count == 1
+                   and (.data.result.output.rules | length) == 1' \
+                "$work/result.json" >/dev/null || fail "$probe did not refine one rule"
+            ;;
+        amari-probe:rewrite:synthesize-inverse:v1)
+            jq -e '.data.result.output.outcome == "candidate"
+                   and .data.result.output.rule_count == 1
+                   and .data.result.output.evidence.forward_replays == 1
+                   and .data.result.output.evidence.residual_roundtrips == 1' \
+                "$work/result.json" >/dev/null || fail "$probe did not emit replayed candidate evidence"
             ;;
         *)
             fail "unhandled probe $probe"

@@ -67,15 +67,17 @@ package publication; Git dependencies block `cargo publish`.
 ### Native Z3 provider
 
 `smt` links one provider: the vendored `amari-z3`/`amari-z3-sys` pair built
-against the vendored `z3-src` sources. A second native Z3 provider in the same
-binary is rejected by the linker (`links = "z3"`), so high-level and
-low-level types share one library. There is no runtime `PATH` lookup, external
+against the vendored `z3-src` sources. Cargo rejects a second native Z3
+provider during dependency resolution (`links = "z3"`), so high-level and
+low-level types share one library. The typed native accessor is provided by
+the same `amari-z3-sys` package. There is no runtime `PATH` lookup, external
 solver process, or host-library fallback on rewrite's selected vendored route.
 
-Call `Z3RewriteSolver::initialize()` exactly once before solving. Amari takes
-exclusive process-global Z3 ownership: initialization pins the frozen profile
-and later code must not mutate any Z3 global. A changed global is a typed
-rejection rather than a silent reset.
+Call `Z3RewriteSolver::initialize()` before solving. The first call pins the
+frozen profile; later calls recheck it and never reset drift. Exclusive
+process-global ownership is a caller obligation: after initialization, other
+code must not mutate Z3 globals. The drift check audits the frozen profile and
+returns a typed rejection for a changed value.
 
 Cold/warm Z3 build and archive timings depend on the machine, CPU count, CMake
 generator, and C++ toolchain; they are environment-specific evidence, not a
@@ -124,6 +126,11 @@ Outcomes are values, and each value names exactly what it establishes.
 - **Unsupported** — the requested relation is outside the supported fragment;
   the typed reason is carried rather than silently returning empty.
 
+`BackwardSearchOutcome` has all five variants above. `BidirectionalSearchOutcome`
+has `Witness`, `Exhausted`, `Partial`, and `Unsupported`, but no `Approximate`
+variant. Pruning can discard candidates and still return a valid replayed
+`Witness`; only a pruned miss loses the ability to certify exhaustion.
+
 Preimage certificates carry `CertificateAuthority::Exact` or `Partial`. The
 `Partial` variant binds a sound witnessed lower bound and its boundary detail;
 the upper bound is absent (`upper() == None`). `PreimageCertificate::is_complete()`
@@ -132,8 +139,9 @@ test: a `Partial` lower bound can bind a result too. Use
 `certificate().authority()` instead.
 
 Solver evidence is three-valued: `Proved` (`unsat` of the disequality) is the
-only supporting proof; `Refuted(model)` is a concrete separating model; and
-`Unknown(reason)` is never a proof, never a rejection, and never a promotion.
+only supporting proof; `Refuted(RefutationSummary)` is sanitized separating
+evidence rather than a raw solver model; and `Unknown(reason)` is never a
+proof, never a rejection, and never a promotion.
 
 ## Closure matrix
 
@@ -156,11 +164,15 @@ for an approximation-only cell.
 
 ## Security and admission boundaries
 
-- Every constructor validates before allocation; every resource ceiling is a
-  fixed associated constant that callers may tighten and never raise.
+- Checked constructors and admission boundaries validate the inputs they own
+  before the allocations they perform. Low-level `Term::sym` only collects
+  arguments; it does not validate a term. Constructing an unchecked term and
+  admitting it to a checked operation are separate steps.
 - Term, depth, node, constraint, operation, state, transition, frontier-byte,
-  and trace-byte bounds are checked before the work they meter. Over-limit
-  input is a typed error, not a panic or a truncated success.
+  and trace-byte bounds produce typed errors or typed search cuts at the
+  documented admission/check points. Some entry points must inspect or measure
+  a caller-built term before they can reject its shape; this is not a blanket
+  promise that all rejection precedes all traversal or allocation.
 - Discovery probes are metadata and bounded planning evidence. They are not a
   proof, not a package-publication signal, and they never expose raw solver
   models or host details. The `smt` feature has no discovery probe in 0.25;
@@ -170,7 +182,8 @@ for an approximation-only cell.
   completeness. Node identity is the canonical state digest, never an
   embedding value.
 - Residual replay validates every field, reconstructs privately, and compares
-  the canonical source hash. Any mismatch is a typed error with no
+  the literal source digest. That digest is name-sensitive and distinct from
+  an alpha-canonical relation digest. Any mismatch is a typed error with no
   reconstruction.
 - Theory equality from a solver never replaces original-system directed replay
   and never promotes a synthesis candidate on its own.
