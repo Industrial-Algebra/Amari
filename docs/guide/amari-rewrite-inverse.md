@@ -11,10 +11,11 @@ checkout. `text` blocks are not runnable as written.
 
 ## 1. Predecessors are a relation, not a function
 
-A rewrite rule `lhs -> rhs` is explored backward by freshening its variables,
-unifying `rhs` with a target subterm, and instantiating `lhs`. Two rules with
-the same right-hand side give one target two predecessors, so `predecessors`
-returns a set/vector, never a single term:
+A rewrite rule `lhs -> rhs` is explored backward by `symbolic_predecessors`
+through freshening its variables, unifying `rhs` with a target subterm, and
+instantiating `lhs`. Two rules with the same right-hand side can give one
+target multiple distinct predecessors, so the result is a set/vector, never a
+single term:
 
 ```rust
 use amari_rewrite::inverse::symbolic_predecessors;
@@ -101,10 +102,11 @@ assert_eq!(
 Replay is not a general inverse. A different target, a forged rule identity, a
 tampered binding, or a system missing the rule is a typed
 `RewriteError::ResidualMismatch` with no reconstruction. For search evidence,
-`ReplayCertificate::issue` / `verify` binds the query, derivation, config,
-guidance mode, and caller-supplied resource observations. Those observations
-are certificate fields, not independently verified runtime telemetry. The
-certificate is the replayable record a search outcome refers to.
+`ReplayCertificate::issue` / `verify` binds the query, derivation, config, and
+guidance mode. Certificates are issued separately from search outcomes, which
+carry derivations rather than certificate references. Verification replays
+the derivation. Resource observations are stored and ceiling-checked, but they
+are not hash-bound or independently measured runtime telemetry.
 
 ## 4. Search outcomes and replay authority
 
@@ -287,14 +289,15 @@ and never promotes a synthesis candidate.
 
 ## 10. Security and resource boundaries
 
-- Checked constructors and admission boundaries validate the inputs they own
-  before the allocations they perform. Low-level `Term::sym` only collects
-  arguments; it does not validate a term.
+- Validation and metering are operation-specific, not universal
+  pre-allocation guarantees. Checked constructors may allocate collections
+  while validating; `Term::sym` only collects arguments without validation.
+  Some admission points must measure a caller-built term before rejecting its
+  shape.
 - Term nodes/depth, constraints, groundings, operations, states, transitions,
   frontier bytes, and trace bytes produce typed errors or typed search cuts at
-  their documented check points. Some operations must inspect or measure a
-  caller-built term before rejecting its shape; there is no blanket promise
-  that rejection precedes every traversal or allocation.
+  their documented check points. Consult each entry point for the work it
+  preflights; rejection does not universally precede traversal or allocation.
 - Discovery commands and probes are metadata/planning surfaces, not proofs.
   Bounded probe DTOs may echo request-derived terms, rules, reconstructed
   terms, or erased bindings. They do not expose raw solver models or host

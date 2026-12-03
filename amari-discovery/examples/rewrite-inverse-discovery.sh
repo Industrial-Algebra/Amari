@@ -31,8 +31,9 @@ if [[ "$target_dir" != /* ]]; then
     target_dir="$root/$target_dir"
 fi
 export CARGO_TARGET_DIR="$target_dir"
-cargo build -p amari-discovery --features standard-probes --bin amari >/dev/null
-amari="$target_dir/debug/amari"
+amari() {
+    cargo run --quiet -p amari-discovery --features standard-probes --bin amari -- "$@"
+}
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -43,21 +44,21 @@ fail() {
 
 # ---- catalog discovery (metadata/planning, not proof) -------------------
 
-"$amari" discover search "symbolic predecessor" --json >"$work/search.json"
+amari discover search "symbolic predecessor" --json >"$work/search.json"
 jq -e '.data.results | map(.id) | index("amari:amari-rewrite:inverse:symbolic-predecessors") != null' \
     "$work/search.json" >/dev/null || fail "discover search missed the symbolic-predecessor capability"
 
-"$amari" discover detail amari:amari-rewrite:inverse:symbolic-predecessors --json >"$work/detail.json"
+amari discover detail amari:amari-rewrite:inverse:symbolic-predecessors --json >"$work/detail.json"
 jq -e '.data.symbol_refs | index("amari_rewrite::inverse::symbolic_predecessors") != null' \
     "$work/detail.json" >/dev/null || fail "discover detail lost the symbol reference"
 jq -e '.data.probe_refs | index("amari-probe:rewrite:symbolic-predecessors:v1") != null' \
     "$work/detail.json" >/dev/null || fail "discover detail lost the probe reference"
 
-"$amari" discover graph amari:amari-rewrite:inverse:symbolic-predecessors --json >"$work/graph.json"
+amari discover graph amari:amari-rewrite:inverse:symbolic-predecessors --json >"$work/graph.json"
 jq -e '.data.relations | length > 0' "$work/graph.json" >/dev/null \
     || fail "discover graph returned no relations"
 
-"$amari" recommend "$root" \
+amari recommend "$root" \
     --goal "derive symbolic predecessors with existential holes for inverse term rewriting" \
     --json >"$work/recommend.json"
 jq -e '.data.status == "recommended"' "$work/recommend.json" >/dev/null \
@@ -87,11 +88,11 @@ probes=(
 )
 
 for probe in "${probes[@]}"; do
-    "$amari" probe schema "$probe" --direction input --json >"$work/schema.json"
+    amari probe schema "$probe" --direction input --json >"$work/schema.json"
     jq -e '.data.document["x-amari-examples"][0].value' "$work/schema.json" \
         >"$work/input.json" || fail "$probe has no x-amari-examples fixture"
 
-    "$amari" probe run "$probe" --input "$work/input.json" --json >"$work/result.json"
+    amari probe run "$probe" --input "$work/input.json" --json >"$work/result.json"
     # Process isolation and a typed output object are required for every run.
     jq -e '.data.isolation == "process" and (.data.result.output | type == "object")' \
         "$work/result.json" >/dev/null || fail "$probe did not run in the process worker"

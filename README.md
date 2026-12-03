@@ -60,8 +60,9 @@ Highlights of the source contract:
   variables the forward rule erases.
 - Typed residuals record rule identity, position, erased bindings, and
   source/target hashes; replay returns the exact source or a typed rejection.
-- Backward/bidirectional outcomes distinguish `Witness`, certified
-  `Exhausted`, honest `Partial`, `Approximate`, and `Unsupported`.
+- Backward outcomes distinguish `Witness`, certified `Exhausted`, honest
+  `Partial`, `Approximate`, and `Unsupported`. Bidirectional outcomes have
+  `Witness`, `Exhausted`, `Partial`, and `Unsupported`, but no `Approximate`.
 - Validated tree automata and regular tree grammars back the ADR 0001 preimage
   taxonomy: exact one-step, reflexive finite horizon, and saturation cells are
   separated from approximation-only cells, and membership is three-valued.

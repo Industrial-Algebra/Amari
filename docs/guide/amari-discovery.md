@@ -327,12 +327,13 @@ Build and use the CLI from this checkout, not an installed binary:
 target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
 if [[ "$target_dir" != /* ]]; then target_dir="$PWD/$target_dir"; fi
 export CARGO_TARGET_DIR="$target_dir"
-cargo build -p amari-discovery --features standard-probes --bin amari
-amari="$target_dir/debug/amari"
-$amari discover search "symbolic predecessor" --json
-$amari discover detail amari:amari-rewrite:inverse:symbolic-predecessors --json
-$amari discover graph amari:amari-rewrite:inverse:symbolic-predecessors --json
-$amari recommend . \
+amari() {
+  cargo run --quiet -p amari-discovery --features standard-probes --bin amari -- "$@"
+}
+amari discover search "symbolic predecessor" --json
+amari discover detail amari:amari-rewrite:inverse:symbolic-predecessors --json
+amari discover graph amari:amari-rewrite:inverse:symbolic-predecessors --json
+amari recommend . \
   --goal "derive symbolic predecessors with existential holes for inverse term rewriting" \
   --json
 ```
@@ -351,9 +352,9 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 probe=amari-probe:rewrite:symbolic-predecessors:v1
 
-$amari probe schema "$probe" --direction input --json > "$work/schema.json"
+amari probe schema "$probe" --direction input --json > "$work/schema.json"
 jq '.data.document["x-amari-examples"][0].value' "$work/schema.json" > "$work/input.json"
-$amari probe run "$probe" --input "$work/input.json" --json > "$work/result.json"
+amari probe run "$probe" --input "$work/input.json" --json > "$work/result.json"
 
 jq -e '.data.isolation == "process"' "$work/result.json" >/dev/null
 jq -e '(.data.result.output.predecessors | length) == 1
@@ -394,11 +395,12 @@ execution through discovery in 0.25. The `smt` capability is metadata-only:
 and requires CMake plus a C++20 toolchain to build. Probe schemas describe
 solver-adjacent evidence types, but a discovery plan never causes a solver run.
 
-**Security boundary.** Probe input is bounded before recursion, the worker is
-process-isolated, and outputs contain counts, typed tags, and framed hashes
-rather than raw model text or host details. Discovery never edits the inspected
-project and never runs project code, build scripts, lifecycle scripts, or the
-network.
+**Security boundary.** Probe input is bounded before recursion and the worker
+is process-isolated. Bounded output DTOs may echo request-derived terms,
+rules, reconstructed terms, or erased bindings alongside counts, typed tags,
+and framed hashes; they are not privacy-sanitized. Raw solver models and host
+diagnostics remain suppressed. Discovery never edits the inspected project
+and never runs project code, build scripts, lifecycle scripts, or the network.
 
 See [`docs/guide/amari-rewrite-inverse.md`](amari-rewrite-inverse.md) for the
 rewrite-side authority vocabulary and the closure matrix.

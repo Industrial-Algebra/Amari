@@ -164,15 +164,15 @@ for an approximation-only cell.
 
 ## Security and admission boundaries
 
-- Checked constructors and admission boundaries validate the inputs they own
-  before the allocations they perform. Low-level `Term::sym` only collects
-  arguments; it does not validate a term. Constructing an unchecked term and
-  admitting it to a checked operation are separate steps.
+- Validation and metering are operation-specific, not universal
+  pre-allocation guarantees. Checked constructors may allocate collections
+  while validating; `Term::sym` only collects arguments without validation.
+  Some admission points must measure a caller-built term before rejecting its
+  shape.
 - Term, depth, node, constraint, operation, state, transition, frontier-byte,
   and trace-byte bounds produce typed errors or typed search cuts at the
-  documented admission/check points. Some entry points must inspect or measure
-  a caller-built term before they can reject its shape; this is not a blanket
-  promise that all rejection precedes all traversal or allocation.
+  documented check points. Consult each entry point for the work it preflights;
+  rejection does not universally precede traversal or allocation.
 - Discovery probes are metadata and bounded planning evidence. They are not a
   proof, not a package-publication signal, and they never expose raw solver
   models or host details. The `smt` feature has no discovery probe in 0.25;

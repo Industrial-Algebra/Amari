@@ -2,8 +2,8 @@
 //!
 //! Backward application uses freshened unification and emits at most one
 //! predecessor per (rule, target position); a non-unifying pair emits none.
-//! Two rules with the same right-hand side therefore yield two distinct
-//! predecessors. An erased left-hand-side variable becomes a
+//! Two rules with the same right-hand side can therefore yield multiple
+//! distinct predecessors. An erased left-hand-side variable becomes a
 //! scoped existential hole rather than an invented ground term.
 //!
 //! Run with:

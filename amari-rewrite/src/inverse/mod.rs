@@ -7,8 +7,8 @@
 //!
 //! # Relational, not functional
 //!
-//! Two rules with the same right-hand side give one target two different
-//! predecessors. There is no "the" inverse image:
+//! Two rules with the same right-hand side can give one target multiple
+//! distinct predecessors. There is no "the" inverse image:
 //!
 //! ```
 //! # use amari_rewrite::inverse::symbolic_predecessors;
