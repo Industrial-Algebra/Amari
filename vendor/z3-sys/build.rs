@@ -78,12 +78,10 @@ fn build_from_source() {
     println!("cargo:source_dir={}", source_dir.display());
     println!("cargo:lib_dir={}", artifacts.lib_dir().display());
     println!("cargo:include_dir={}", artifacts.include_dir().display());
-    unsafe {
-        std::env::set_var("Z3_LIBRARY_PATH_OVERRIDE", artifacts.lib_dir());
-        std::env::set_var("PKG_CONFIG_PATH", artifacts.lib_dir().join("pkgconfig"));
-    }
     artifacts.print_cargo_metadata();
 
+    // One provider: the z3-src archive and the typed-accessor archive are
+    // built by this same crate, with no environment override or second source.
     let mut build = cc::Build::new();
     build
         .cpp(true)

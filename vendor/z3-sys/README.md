@@ -19,7 +19,7 @@ This crate works with Cargo and is on
 [crates.io](https://crates.io/crates/z3-sys).
 Add it to your project with `cargo add`:
 
-```bash 
+```bash
 $ cargo add z3-sys
 ```
 

@@ -21,7 +21,7 @@ authors = [
     "Mark DenHoed <mark.denhoed@cs.ox.ac.uk>",
 ]
 build = "build.rs"
-links = "amari_z3"
+links = "z3"
 autolib = false
 autobins = false
 autoexamples = false
@@ -127,3 +127,5 @@ optional = true
 [build-dependencies.zip]
 version = "8.2"
 optional = true
+
+[workspace]

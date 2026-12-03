@@ -19,7 +19,7 @@ This crate works with Cargo and is on
 [crates.io](https://crates.io/crates/z3).
 Add it to your project with `cargo add`:
 
-```bash 
+```bash
 $ cargo add z3
 ```
 
@@ -60,7 +60,7 @@ Z3_SYS_Z3_HEADER=/opt/homebrew/include/z3.h cargo build
 
 You may further have to set `Z3_LIBRARY_PATH_OVERRIDE` to `/opt/homebrew/lib` for the linker
 to find the Z3 library. You can store these settings in the cargo configuration
-file `.cargo/config.toml` of your project as follows: 
+file `.cargo/config.toml` of your project as follows:
 
 ```toml
 [env]

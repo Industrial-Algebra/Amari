@@ -113,3 +113,5 @@ version = "1.10.0"
 
 [dev-dependencies.semver]
 version = "1"
+
+[workspace]

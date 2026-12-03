@@ -15,9 +15,5 @@ unsafe extern "C" {
         name: *const c_char,
         fallback: c_uint,
     ) -> c_uint;
-    pub fn amari_z3_get_double(
-        module: *const c_char,
-        name: *const c_char,
-        fallback: f64,
-    ) -> f64;
+    pub fn amari_z3_get_double(module: *const c_char, name: *const c_char, fallback: f64) -> f64;
 }
