@@ -2,6 +2,7 @@
 
 use std::{env, fs, path::PathBuf};
 
+#[cfg(feature = "smt")]
 fn main() {
     println!("cargo:rerun-if-changed=src/smt/native_params.cpp");
     println!("cargo:rerun-if-env-changed=Z3_SRC_SOURCE_DIR");
@@ -13,6 +14,14 @@ fn main() {
     // This honors patches, source replacement, vendoring, and Z3_SRC_SOURCE_DIR
     // without guessing from directory names or registry iteration order.
     let artifacts = z3_src::build();
+    let lib_dir = artifacts.lib_dir().to_path_buf();
+    let library = if cfg!(target_os = "windows") {
+        lib_dir.join("z3.lib")
+    } else {
+        lib_dir.join("libz3.a")
+    };
+    std::env::set_var("Z3_LIBRARY_PATH_OVERRIDE", &library);
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
     let cache = artifacts
         .lib_dir()
         .parent()
@@ -54,3 +63,6 @@ fn main() {
         println!("cargo:rustc-link-lib=static=z3");
     }
 }
+
+#[cfg(not(feature = "smt"))]
+fn main() {}

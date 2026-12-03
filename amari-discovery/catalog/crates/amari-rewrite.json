@@ -57,7 +57,9 @@
     {
       "name": "smt",
       "enables": [
+        "dep:cc",
         "dep:z3",
+        "dep:z3-src",
         "std"
       ]
     },
@@ -154,17 +156,14 @@
       "kind": "normal",
       "version": "=0.20.2",
       "optional": true,
-      "default_features": false,
-      "features": [
-        "vendored"
-      ]
+      "default_features": false
     },
     {
       "alias": "cc",
       "package": "cc",
       "kind": "build",
       "version": "1.2",
-      "optional": false,
+      "optional": true,
       "default_features": true
     },
     {
@@ -172,7 +171,7 @@
       "package": "z3-src",
       "kind": "build",
       "version": "=416.0.2",
-      "optional": false,
+      "optional": true,
       "default_features": true
     },
     {
