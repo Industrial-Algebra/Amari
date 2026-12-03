@@ -17,7 +17,7 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use std::ffi::CString;
-use std::os::raw::{c_char, c_uint};
+use std::os::raw::c_uint;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -322,12 +322,6 @@ fn drop_term_stack_safe(root: Term) {
     }
 }
 
-unsafe extern "C" {
-    fn amari_z3_has_param(module: *const c_char, name: *const c_char) -> bool;
-    fn amari_z3_get_uint(module: *const c_char, name: *const c_char, fallback: c_uint) -> c_uint;
-    fn amari_z3_get_double(module: *const c_char, name: *const c_char, fallback: f64) -> f64;
-}
-
 const DOUBLE_PARAMS: [&str; 11] = [
     "smt.restart_factor",
     "smt.qi.eager_threshold",
@@ -371,19 +365,19 @@ fn native_param_parts(name: &str) -> (CString, CString) {
 fn native_uint(name: &str) -> c_uint {
     let (module, parameter) = native_param_parts(name);
     // SAFETY: both strings are static profile names and remain alive for the call.
-    unsafe { amari_z3_get_uint(module.as_ptr(), parameter.as_ptr(), 0) }
+    unsafe { z3_sys::native_params::amari_z3_get_uint(module.as_ptr(), parameter.as_ptr(), 0) }
 }
 
 fn native_double(name: &str) -> f64 {
     let (module, parameter) = native_param_parts(name);
     // SAFETY: both strings are static profile names and remain alive for the call.
-    unsafe { amari_z3_get_double(module.as_ptr(), parameter.as_ptr(), 0.0) }
+    unsafe { z3_sys::native_params::amari_z3_get_double(module.as_ptr(), parameter.as_ptr(), 0.0) }
 }
 
 fn native_has_param(name: &str) -> bool {
     let (module, parameter) = native_param_parts(name);
     // SAFETY: both strings are static profile names and remain alive for the call.
-    unsafe { amari_z3_has_param(module.as_ptr(), parameter.as_ptr()) }
+    unsafe { z3_sys::native_params::amari_z3_has_param(module.as_ptr(), parameter.as_ptr()) }
 }
 
 fn expected_uint(expected: &str) -> c_uint {

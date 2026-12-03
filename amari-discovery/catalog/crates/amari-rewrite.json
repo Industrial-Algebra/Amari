@@ -57,9 +57,8 @@
     {
       "name": "smt",
       "enables": [
-        "dep:cc",
         "dep:z3",
-        "dep:z3-src",
+        "dep:z3-sys",
         "std"
       ]
     },
@@ -156,23 +155,32 @@
       "kind": "normal",
       "version": "=0.20.2",
       "optional": true,
-      "default_features": false
+      "default_features": false,
+      "features": [
+        "vendored"
+      ]
     },
     {
-      "alias": "cc",
-      "package": "cc",
-      "kind": "build",
-      "version": "1.2",
+      "alias": "z3-sys",
+      "package": "z3-sys",
+      "kind": "normal",
+      "version": "=0.11.0",
       "optional": true,
-      "default_features": true
+      "default_features": true,
+      "features": [
+        "vendored"
+      ]
     },
     {
-      "alias": "z3-src",
-      "package": "z3-src",
+      "alias": "z3-sys",
+      "package": "z3-sys",
       "kind": "build",
-      "version": "=416.0.2",
+      "version": "=0.11.0",
       "optional": true,
-      "default_features": true
+      "default_features": true,
+      "features": [
+        "vendored"
+      ]
     },
     {
       "alias": "serde_json",
