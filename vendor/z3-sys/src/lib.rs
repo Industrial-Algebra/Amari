@@ -95,6 +95,7 @@
 #![allow(clippy::doc_lazy_continuation)]
 #![no_std]
 
+#[cfg(feature = "vendored")]
 pub mod native_params;
 mod types;
 
