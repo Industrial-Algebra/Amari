@@ -161,7 +161,11 @@ fn main() -> RewriteResult<()> {
         strategy.schema_digest(),
         strategy.replay_hash()
     );
-    assert_eq!(strategy.replay_hash(), strategy.replay_hash());
+    let equivalent = NeuralStrategy::from_ranker(
+        prefers_larger_terms(),
+        FeatureEncoder::new(RelationLimits::default()),
+    );
+    assert_eq!(strategy.replay_hash(), equivalent.replay_hash());
 
     // Ordering authority only: on a fully exhausted closure, complete
     // guidance explores the same state set and certifies the same evidence.
