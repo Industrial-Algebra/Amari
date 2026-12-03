@@ -57,8 +57,8 @@
     {
       "name": "smt",
       "enables": [
+        "dep:amari-z3",
         "dep:amari-z3-sys",
-        "dep:z3",
         "std"
       ]
     },
@@ -102,6 +102,14 @@
       "path": "amari-rewrite-macros",
       "optional": true,
       "default_features": true
+    },
+    {
+      "alias": "amari-z3",
+      "package": "amari-z3",
+      "kind": "normal",
+      "path": "../vendor/z3",
+      "optional": true,
+      "default_features": false
     },
     {
       "alias": "amari-z3-sys",
@@ -159,25 +167,6 @@
       "version": "2.0",
       "optional": false,
       "default_features": true
-    },
-    {
-      "alias": "z3",
-      "package": "z3",
-      "kind": "normal",
-      "version": "=0.20.2",
-      "optional": true,
-      "default_features": false
-    },
-    {
-      "alias": "amari-z3-sys",
-      "package": "amari-z3-sys",
-      "kind": "build",
-      "path": "../vendor/z3-sys",
-      "optional": true,
-      "default_features": true,
-      "features": [
-        "vendored"
-      ]
     },
     {
       "alias": "serde_json",

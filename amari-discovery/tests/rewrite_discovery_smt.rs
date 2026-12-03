@@ -328,10 +328,16 @@ fn structural_catalog_resolves_every_solver_symbol_and_feature() {
         .iter()
         .find(|feature| feature.name == "smt")
         .expect("the structural catalog must record the non-default smt feature");
+    for provider in ["dep:amari-z3", "dep:amari-z3-sys"] {
+        assert!(
+            smt.enables.iter().any(|edge| edge == provider),
+            "smt must enable the dependency-managed provider {provider}: {:?}",
+            smt.enables
+        );
+    }
     assert!(
-        smt.enables.iter().any(|edge| edge == "dep:z3"),
-        "smt must enable the dependency-managed vendored solver: {:?}",
-        smt.enables
+        !smt.enables.iter().any(|edge| edge == "dep:z3"),
+        "smt must not select the upstream second provider"
     );
     assert!(
         smt.enables.iter().any(|edge| edge == "std"),
