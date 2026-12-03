@@ -1852,7 +1852,7 @@ impl RoundTripCertificate {
 ///
 /// Composes the admitted [`Z3RewriteSolver`]: signature, rule system, and
 /// configuration are admitted exactly once, under Task 50's normative order,
-/// and the frozen profile identity is inherited unchanged (profile v9).
+/// and the frozen profile identity is inherited unchanged (profile v16).
 /// Holds plain data only (`Send + Sync`): every Z3 object is constructed and
 /// dropped inside the check methods on the calling thread.
 #[derive(Clone, Debug, PartialEq, Eq)]

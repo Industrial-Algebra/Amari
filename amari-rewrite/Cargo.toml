@@ -55,7 +55,8 @@ amari-rewrite-macros = { workspace = true, optional = true }
 # dep at all, so they remain dependency-free.
 katakuri = { git = "https://github.com/Industrial-Algebra/Katakuri.git", rev = "b24c31a11ce4863513262ed5f6bd7cdc28261071", default-features = false, features = ["std", "digest"], optional = true }
 borsalino-tensor = { git = "https://github.com/Industrial-Algebra/Borsalino.git", branch = "develop", optional = true }
-z3 = { version = "=0.20.2", default-features = false, features = ["vendored"], optional = true }
+amari-z3 = { path = "../vendor/z3", default-features = false, optional = true }
+amari-z3-sys = { path = "../vendor/z3-sys", features = ["vendored"], optional = true }
 
 [features]
 default = ["std"]
@@ -65,7 +66,7 @@ serialize = ["dep:serde"]
 # is experimental and adds no runtime dependencies.
 completion = []
 macros = ["dep:amari-rewrite-macros"]
-smt = ["std", "dep:z3"]
+smt = ["std", "dep:amari-z3", "dep:amari-z3-sys"]
 neural = ["std", "dep:katakuri", "dep:borsalino-tensor"]
 network = ["std", "neural", "dep:amari-network", "dep:amari-core"]
 holographic-guidance = ["std", "dep:amari-holographic"]

@@ -57,7 +57,8 @@
     {
       "name": "smt",
       "enables": [
-        "dep:z3",
+        "dep:amari-z3",
+        "dep:amari-z3-sys",
         "std"
       ]
     },
@@ -101,6 +102,25 @@
       "path": "amari-rewrite-macros",
       "optional": true,
       "default_features": true
+    },
+    {
+      "alias": "amari-z3",
+      "package": "amari-z3",
+      "kind": "normal",
+      "path": "../vendor/z3",
+      "optional": true,
+      "default_features": false
+    },
+    {
+      "alias": "amari-z3-sys",
+      "package": "amari-z3-sys",
+      "kind": "normal",
+      "path": "../vendor/z3-sys",
+      "optional": true,
+      "default_features": true,
+      "features": [
+        "vendored"
+      ]
     },
     {
       "alias": "borsalino-tensor",
@@ -147,17 +167,6 @@
       "version": "2.0",
       "optional": false,
       "default_features": true
-    },
-    {
-      "alias": "z3",
-      "package": "z3",
-      "kind": "normal",
-      "version": "=0.20.2",
-      "optional": true,
-      "default_features": false,
-      "features": [
-        "vendored"
-      ]
     },
     {
       "alias": "serde_json",
@@ -31203,14 +31212,14 @@
     {
       "path": "amari_rewrite::smt::SolverProfile::GLOBAL_PROFILE",
       "kind": "const",
-      "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 35]",
+      "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 167]",
       "source_path": "amari-rewrite/src/smt/config.rs",
       "is_reexport": true,
       "source_module": "amari_rewrite::smt::config",
       "variants": [
         {
           "kind": "const",
-          "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 35]",
+          "signature": "pub const GLOBAL_PROFILE : [(& 'static str , & 'static str) ; 167]",
           "source_path": "amari-rewrite/src/smt/config.rs",
           "source_module": "amari_rewrite::smt::config",
           "is_reexport": true,
@@ -56906,7 +56915,7 @@
       "trait_path": "amari_rewrite::smt::RewriteSolver",
       "impl_type_path": "amari_rewrite::smt::Z3RewriteSolver",
       "source_path": "amari-rewrite/src/smt/solver.rs",
-      "source_ordinal": 8,
+      "source_ordinal": 21,
       "trait_endpoint": {
         "kind": "local",
         "module": "amari_rewrite::smt",
@@ -66959,7 +66968,7 @@
     {
       "path": "amari_rewrite::smt::classify_unknown_reason",
       "source_path": "amari-rewrite/src/smt/solver.rs",
-      "source_ordinal": 9,
+      "source_ordinal": 22,
       "gate": "feature(\"smt\")",
       "status": "disabled",
       "surface_kind": "top_level"

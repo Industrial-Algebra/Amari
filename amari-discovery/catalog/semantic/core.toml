@@ -838,3 +838,130 @@ kind = "composes_with"
 from = "amari:amari-rewrite:hybrid:strategy"
 to = "amari:amari-rewrite:inverse:backward-search"
 kind = "composes_with"
+
+# ---------------------------------------------------------------------------
+# Solver-backed rewrite validation (0.25 Cohort 10, Task 53) — catalog-only
+# experimental metadata.
+#
+# These five capabilities describe the opt-in `amari-rewrite` `smt` surface:
+# term equivalence certificates, residual constraint verdicts, residual
+# round-trip obligations, completion evidence, and synthesis evidence. The
+# completion evidence capability additionally requires the `completion`
+# feature; the synthesis capability does not. Discovery curates metadata only:
+# no probe is declared, no solver adapter exists here, and `amari-discovery`
+# does not enable or forward `amari-rewrite`'s `smt` feature. The solver is
+# reached only through `amari-rewrite`'s own API; no probe DTO or CLI path can
+# invoke it.
+# Certificates expose counts, tags, and framed digests, never model text,
+# diagnostics, paths, or native build details.
+# ---------------------------------------------------------------------------
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:equivalence"
+name = "Solver-backed term equivalence"
+description = "Prove or refute equivalence of two terms under checked rewrite axioms and a frozen solver profile, returning a proved, refuted, or unknown certificate. Proved requires an unsatisfiable negated query; refuted and unknown never count as proof."
+aliases = ["solver-backed equivalence", "term equivalence validation", "equivalence certificate"]
+concepts = ["term rewriting system", "equivalence checking", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::Z3RewriteSolver", "amari_rewrite::smt::Z3RewriteSolver::check_equivalence", "amari_rewrite::smt::EquivalenceCertificate", "amari_rewrite::smt::EquivalenceEvidence", "amari_rewrite::smt::Signature", "amari_rewrite::smt::SmtConfig", "amari_rewrite::smt::SolverProfile"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "high"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:constraints"
+name = "Solver-checked residual constraints"
+description = "Check normalized residual equality and disequality constraint sets, returning solver-satisfiable, refuted, or unknown evidence. Core-only unsatisfiable and unsupported-theory verdicts remain distinct; constraint satisfiability is not equivalence evidence."
+aliases = ["residual constraints", "constraint satisfiability", "solver constraint validation"]
+concepts = ["term rewriting system", "residual constraints", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::Z3RelationValidator", "amari_rewrite::smt::Z3RelationValidator::check_constraints", "amari_rewrite::smt::ConstraintCertificate", "amari_rewrite::smt::ConstraintVerdict", "amari_rewrite::smt::ConstraintEvidence", "amari_rewrite::smt::ConstraintClass"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:round-trip"
+name = "Solver-checked residual round trips"
+description = "Replay a typed residual exactly through the original system, then decide the additional theory-equality obligation for the reconstructed source. Exact replay precedes solver work; only Proved establishes that additional obligation, while refuted and unknown evidence do not."
+aliases = ["residual round trip", "round-trip law", "solver round-trip validation"]
+concepts = ["term rewriting system", "reversible computation", "round-trip validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::Z3RelationValidator", "amari_rewrite::smt::Z3RelationValidator::check_round_trip", "amari_rewrite::smt::RoundTripCertificate", "amari_rewrite::smt::RoundTripEvidence", "amari_rewrite::smt::RoundTripObservation"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:completion-integration"
+name = "Solver evidence for completion candidates"
+description = "Attach proved, refuted, or unknown solver support to completion-guided candidates and check both directions of equational preservation between the original and completed systems. The original directed system stays the only witness authority."
+aliases = ["completion solver evidence", "preservation checking", "completion validation"]
+concepts = ["term rewriting system", "completion", "equational theories", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:completion", "amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::integrate_completion_candidates", "amari_rewrite::smt::check_completion_preservation", "amari_rewrite::smt::CompletionCandidateVerdict", "amari_rewrite::smt::CompletionIntegration", "amari_rewrite::smt::CompletionPreservation", "amari_rewrite::smt::SolverSupport"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "high"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:synthesis-integration"
+name = "Solver evidence for inverse synthesis"
+description = "Attach proved, refuted, or unknown solver evidence to a provenance-checked inverse synthesis outcome from synthesize_inverse_with_provenance. Base candidates are rejected for attachment, while base Refuted and Unknown outcomes pass through without solver work. Solver evidence never promotes a candidate that core replay did not already accept."
+aliases = ["synthesis solver evidence", "candidate refutation", "synthesis validation"]
+concepts = ["program synthesis", "term rewriting", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::attach_synthesis_evidence", "amari_rewrite::smt::SynthesisIntegration", "amari_rewrite::smt::SynthesisEvidence", "amari_rewrite::smt::SolverSupport", "amari_rewrite::synthesis::synthesize_inverse_with_provenance"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:constraints"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:round-trip"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:completion-integration"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:synthesis-integration"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:inverse:symbolic-predecessors"
+to = "amari:amari-rewrite:smt:constraints"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:reversible:residual-replay"
+to = "amari:amari-rewrite:smt:round-trip"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:completion:knuth-bendix"
+to = "amari:amari-rewrite:smt:completion-integration"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:synthesis:inverse"
+to = "amari:amari-rewrite:smt:synthesis-integration"
+kind = "supports"
