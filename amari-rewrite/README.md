@@ -98,7 +98,7 @@ a plain `cargo check --examples` never turns an optional backend on.
 | `infer_rule_from_examples` | `cargo run -p amari-rewrite --example infer_rule_from_examples` | anti-unification rule inference |
 | `rewrite_macros` | `cargo run -p amari-rewrite --features macros --example rewrite_macros` | `term!`, `rule!`, `relation!`, `derive(Rewritable)` |
 | `symbolic_predecessors` | `cargo run -p amari-rewrite --no-default-features --example symbolic_predecessors` | relational predecessors and existential holes |
-| `residual_roundtrip` | `cargo run -p amari-rewrite --no-default-features --example residual_roundtrip` | residual replay authority and tamper rejection |
+| `residual_roundtrip` | `cargo run -p amari-rewrite --no-default-features --example residual_roundtrip` | residual replay consistency, not authentication |
 | `backward_bidirectional_search` | `cargo run -p amari-rewrite --no-default-features --example backward_bidirectional_search` | witness, certified exhaustion, partial cut |
 | `automata_grammar` | `cargo run -p amari-rewrite --no-default-features --example automata_grammar` | tree automata and grammar extraction |
 | `preimages` | `cargo run -p amari-rewrite --no-default-features --example preimages` | exact preimage, saturation, lower bound, three-valued membership |

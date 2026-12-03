@@ -12,9 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use amari_rewrite::language::{
     classify_and_query, classify_system, finite_horizon_preimage, one_step_lower_bound,
-    one_step_preimage, saturation_preimage, CertificateAuthority, MembershipVerdict,
-    PreimageCapability, PreimageConstruction, PreimageOperation, RankedSymbol, TreeAutomaton,
-    TreeAutomatonLimits, TreeState, TreeTransition, TrsClass,
+    one_step_preimage, saturation_preimage, ApproximationEvent, CertificateAuthority,
+    MembershipVerdict, PreimageCapability, PreimageConstruction, PreimageOperation, RankedSymbol,
+    TreeAutomaton, TreeAutomatonLimits, TreeState, TreeTransition, TrsClass,
 };
 use amari_rewrite::relation::RelationLimits;
 use amari_rewrite::trs::{Rule, Symbol, Term, TermSystem};
@@ -214,6 +214,14 @@ fn main() -> RewriteResult<()> {
         &automaton_limits,
     )?;
     assert_eq!(truncated.verdict(), &MembershipVerdict::Unknown);
+    assert!(matches!(
+        truncated.certificate().authority(),
+        CertificateAuthority::Partial { .. }
+    ));
+    assert!(truncated
+        .trace()
+        .iter()
+        .any(|event| matches!(event, ApproximationEvent::EnumerationTruncated { .. })));
     let truncated_witness = classify_and_query(
         &non_left_linear,
         &accepts_exactly(&[a(), f(a(), a())]),
@@ -226,6 +234,14 @@ fn main() -> RewriteResult<()> {
         truncated_witness.verdict(),
         MembershipVerdict::Proven(_)
     ));
+    assert!(matches!(
+        truncated_witness.certificate().authority(),
+        CertificateAuthority::Partial { .. }
+    ));
+    assert!(truncated_witness
+        .trace()
+        .iter()
+        .any(|event| matches!(event, ApproximationEvent::EnumerationTruncated { .. })));
     println!("truncated miss is Unknown; a retained witness stays Proven");
     Ok(())
 }

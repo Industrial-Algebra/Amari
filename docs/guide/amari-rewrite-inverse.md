@@ -99,11 +99,12 @@ assert_eq!(
 );
 ```
 
-Replay is not a general inverse. A different target, a forged rule identity,
-or an inconsistent binding/digest pair is a typed
-`RewriteError::ResidualMismatch` with no reconstruction. Consistency is not
-authentication: a coherent residual from another source with the same target
-replays that other source. Trusting the original source requires a trusted
+Replay is not a general inverse. After admission and within the replay
+budget, a different target, a forged rule identity, or an inconsistent
+binding/digest pair is a typed `RewriteError::ResidualMismatch` with no
+reconstruction. Admission and resource failures retain their own typed errors.
+Consistency is not authentication: a coherent residual from another source
+with the same target replays that other source. Trusting the original source requires a trusted
 residual or an independently trusted source digest. For search evidence,
 `ReplayCertificate::issue` / `verify` binds the query, derivation, config, and
 guidance mode. Certificates are issued separately from search outcomes, which
