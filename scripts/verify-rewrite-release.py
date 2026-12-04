@@ -628,6 +628,7 @@ def validate_ci(text):
                 r'(?m)^\s*echo "PYTHONPATH=\$RUNNER_TEMP/amari-verify-python" >> "\$GITHUB_ENV"\s*$',
                 provisioning_run,
             )
+            or provisioning_run.find("sys.exit(0 if") < 0 or provisioning_run.index("sys.exit(0 if") > provisioning_run.index('echo "PYTHONPATH=')
         ):
             errors.append("YAML provisioning must execute installation and export PYTHONPATH")
         if verify.get("if") != "matrix.rust == 'stable'":
@@ -1002,6 +1003,9 @@ def parse_cfg_expression(text, position=0):
                     if index >= length or text[index] != ")":
                         return None
                     return index + 1
+                index = skip_spaces(index)
+                if index < length and text[index] == ")":
+                    return index + 1
                 index = parse_node(index)
                 if index is None:
                     return None
@@ -1017,6 +1021,8 @@ def parse_cfg_expression(text, position=0):
                     if index is None:
                         return None
         start = index
+        if index >= length or not (text[index].isalpha() or text[index] == "_"):
+            return None
         while index < length and (text[index].isalnum() or text[index] in "_-"):
             index += 1
         if index == start or "-" in text[start:index]:
@@ -1059,10 +1065,14 @@ def valid_registry_url(registry):
         return False
     if any(ord(character) < 32 or ord(character) == 127 for character in registry):
         return False
-    if re.search(r"%0[0-9a-fA-F]", registry) or re.search(r"%20", registry, re.IGNORECASE):
+    if re.search(r"%0[0-9a-fA-F]", registry):
         return False
     try:
         parts = urllib.parse.urlsplit(registry)
+        if parts.username is not None:
+            return False
+        if re.search(r"%20", parts.hostname or "", re.IGNORECASE):
+            return False
         if parts.scheme == "file":
             return parts.path.startswith("/") and parts.port is None
         if not parts.netloc or not parts.hostname:
@@ -1531,8 +1541,13 @@ def publish_condition_errors(text):
         errors.append("index polling must use the plan crate and version")
     if '(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish' not in text:
         errors.append("Cargo publication must use the plan directory")
-    if text.count('(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty) || exit 1') != 1:
-        errors.append("dry-run failure must terminate publication before the write")
+    if not re.search(
+        r'(?m)^\s*\(cd "\$\{GITHUB_WORKSPACE\}/\$dir" && cargo publish --dry-run --allow-dirty\) \|\| exit 1\s*$',
+        text,
+    ):
+        errors.append("dry-run must be an unguarded required command ending in exit 1")
+    if "GITHUB_REF_TYPE" in text:
+        errors.append("dry-run must not be conditional on the ref type")
     if text.count('(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --allow-dirty)') != 1:
         errors.append("publication must write exactly the plan directory")
     dry_run = text.find('(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty)')
@@ -1626,6 +1641,7 @@ def publish_condition_errors(text):
                         r'(?m)^\s*echo "PYTHONPATH=\$RUNNER_TEMP/amari-verify-python" >> "\$GITHUB_ENV"\s*$',
                         provisioning_run,
                     )
+                    or provisioning_run.find("sys.exit(0 if") < 0 or provisioning_run.index("sys.exit(0 if") > provisioning_run.index('echo "PYTHONPATH=')
                 ):
                     errors.append("publish YAML provisioning must execute installation and export PYTHONPATH")
                 if "continue-on-error" in install:
@@ -1841,6 +1857,14 @@ def index_self_test():
         raise AssertionError("self-test: quoted comma was rejected")
     if valid_cargo_target("cfg(all(unix, not(unix, windows)))"):
         raise AssertionError("self-test: nested not arity was accepted")
+    if not valid_cargo_target("cfg(any())"):
+        raise AssertionError("self-test: empty any predicate was rejected")
+    if valid_cargo_target("cfg(123)"):
+        raise AssertionError("self-test: numeric cfg identifier was accepted")
+    if not valid_registry_url("https://index.example/a%20b"):
+        raise AssertionError("self-test: encoded-space path was rejected")
+    if valid_registry_url("file://user@localhost/tmp/registry"):
+        raise AssertionError("self-test: file userinfo was accepted")
     if not valid_cargo_target("cfg(not(any(unix, windows)))"):
         raise AssertionError("self-test: valid nested any was rejected")
     if valid_registry_url("https://foo%20bar/x"):
@@ -2414,6 +2438,10 @@ def run_self_test():
     )
     expect_ci_rejected(soft_provisioning, "continue-on-error YAML provisioning")
 
+    advisory_version = real.replace(
+        'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)', "true", 1
+    )
+    expect_ci_rejected(advisory_version, "an advisory version probe")
     inert_provisioning = real.replace(
         '          rm -rf "$RUNNER_TEMP/amari-verify-python"',
         "          : <<'EOF'",
@@ -2492,6 +2520,11 @@ def run_self_test():
     )
     if not publish_condition_errors(publish_inert):
         raise AssertionError("self-test: inert publish provisioning was accepted")
+    publish_advisory = publish.replace(
+        'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)', "true", 1
+    )
+    if not publish_condition_errors(publish_advisory):
+        raise AssertionError("self-test: publish advisory version probe was accepted")
     publish_redirect = publish.replace('>> "$GITHUB_ENV"', ">> /dev/null", 1)
     if not publish_condition_errors(publish_redirect):
         raise AssertionError("self-test: publish export to /dev/null was accepted")
@@ -2573,6 +2606,15 @@ def run_self_test():
     )
     if not publish_condition_errors(if_dry_run):
         raise AssertionError("self-test: dry-run without failure branch was accepted")
+    tag_only_dry_run = publish.replace(
+        '            (cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty) || exit 1',
+        '            if [ "$GITHUB_REF_TYPE" = tag ]; then\n'
+        '              (cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty) || exit 1\n'
+        '            fi',
+        1,
+    )
+    if not publish_condition_errors(tag_only_dry_run):
+        raise AssertionError("self-test: tag-only dry-run was accepted")
     missing_download = publish.replace("actions/download-artifact@v7", "", 1)
     if not publish_condition_errors(missing_download):
         raise AssertionError("self-test: missing plan download was accepted")
