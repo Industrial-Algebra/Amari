@@ -505,10 +505,6 @@ def validate_ci(text):
     if 'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)' not in text:
         errors.append("ci.yml must exit nonzero for an incorrect PyYAML version")
     jobs = job_bodies(text)
-    if REWRITE_FEATURES_JOB not in jobs:
-        errors.append(f"ci.yml is missing the `{REWRITE_FEATURES_JOB}` job")
-    if Z3_JOB not in jobs:
-        errors.append(f"ci.yml is missing the `{Z3_JOB}` job")
 
     if yaml is None:
         errors.append("PyYAML 6.0.3 is required for CI field validation")
@@ -523,6 +519,8 @@ def validate_ci(text):
             parsed_jobs = {}
             parsed_defaults = {}
     for name in EXPECTED_COMMANDS:
+        if name not in parsed_jobs:
+            errors.append(f"ci.yml is missing the `{name}` job")
         job = parsed_jobs.get(name)
         if not isinstance(job, dict):
             continue
@@ -552,6 +550,8 @@ def validate_ci(text):
                 errors.append("SMT row helper must execute the unguarded Cargo row")
             if body.count("status=$?") != 1:
                 errors.append("SMT row helper must capture the row status exactly once")
+            if not re.search(r"else\s+status=\$\?\s+fi", body):
+                errors.append("SMT row helper must capture status immediately in else")
             if 'return "$status"' not in body or "status=$?" not in body:
                 errors.append("SMT row helper must capture and return the row status")
             if re.search(r"return\s+(?:0|\"0\"|'0')(?:\s|$)", body):
@@ -600,7 +600,8 @@ def validate_ci(text):
             if command not in expected:
                 errors.append(f"{job}: unexpected rewrite command `{command}`")
 
-    for job, body in jobs.items():
+    for job in sorted(set(jobs) | set(parsed_jobs)):
+        body = jobs.get(job, "")
         commands = set(cargo_commands(body))
         job_document = parsed_jobs.get(job, {})
         for step in job_document.get("steps", []):
@@ -750,7 +751,7 @@ def unique_json_object(pairs):
 VERSION_REQ_PART = re.compile(
     r"(?:=|\^|~|>=|<=|>|<)?\s*"
     r"((?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){0,2})"
-    r"(?:\.\*)?"
+    r"(?:\.(?:\*|x|X))?"
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
 )
@@ -763,8 +764,19 @@ def valid_version_req(requirement):
         match = VERSION_REQ_PART.fullmatch(part.strip())
         if match is None:
             return False
+        normalized = re.sub(r"^(?:=|\^|~|>=|<=|>|<)\s*", "", part.strip())
         core = match.group(1)
+        if normalized.endswith((".x", ".X")):
+            if len(core.split(".")) > 2:
+                return False
+            continue
+        if normalized.endswith(".*"):
+            if len(core.split(".")) > 2:
+                return False
+            continue
         if any(int(component) > 18_446_744_073_709_551_615 for component in core.split(".")):
+            return False
+        if "-" in normalized and not valid_semver(normalized):
             return False
     return True
 
@@ -833,6 +845,21 @@ def index_state(body, version, crate_name=None):
                 for values in row["features"].values()
             ):
                 raise ValueError("sparse-index features must map to string arrays")
+            if "v" in row and (
+                isinstance(row["v"], bool)
+                or not isinstance(row["v"], int)
+                or row["v"] not in {1, 2}
+            ):
+                raise ValueError("sparse-index `v` must be 1 or 2")
+            if "features2" in row and (
+                not isinstance(row["features2"], dict)
+                or any(
+                    not isinstance(values, list)
+                    or any(not isinstance(feature, str) for feature in values)
+                    for values in row["features2"].values()
+                )
+            ):
+                raise ValueError("sparse-index features2 must map to string arrays")
         records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
@@ -1089,6 +1116,8 @@ def publish_condition_errors(text):
         errors.append("publication must iterate exactly each tier's validated word list")
     if re.search(r"(?m)^\s*tier\s*(?:\+?=)", text):
         errors.append("publication must not mutate tier contents during iteration")
+    if re.search(r"(?m)^\s*read\b[^;\n]*\btier\b", text):
+        errors.append("publication must not replace tier contents through read")
     if "cargo metadata --format-version 1 --all-features > \"$PACKAGE_METADATA\"" not in text:
         errors.append("publication must resolve package versions through Cargo metadata")
     if 'grep "^version"' in text:
@@ -1136,6 +1165,15 @@ def publish_condition_errors(text):
                 "python3 scripts/verify-rewrite-release.py --publish-preflight"
             ):
                 errors.append("preflight step must run exactly the strict verifier command")
+            effective_shell = (
+                step.get("shell")
+                or validate.get("defaults", {}).get("run", {}).get("shell")
+                or document.get("defaults", {}).get("run", {}).get("shell")
+            )
+            if effective_shell is not None and not (
+                effective_shell == "bash" or effective_shell.startswith("bash ")
+            ):
+                errors.append(f"preflight must use bash, not {effective_shell!r}")
             if "continue-on-error" in step:
                 errors.append("preflight must not use continue-on-error")
 
@@ -1587,6 +1625,14 @@ def run_self_test():
     )
     expect_ci_rejected(provider_defaults, "a provider defaults working-directory job")
 
+    flow_job = real.replace(
+        "  msrv:\n",
+        "  smt-flow: {runs-on: ubuntu-latest, steps: [{run: \"cargo build -p amari-rewrite --features smt\"}]}\n\n"
+        "  msrv:\n",
+        1,
+    )
+    expect_ci_rejected(flow_job, "a flow-style SMT job")
+
     disabled_errexit = real.replace(
         "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
         "          set -euo pipefail\n          set +e\n"
@@ -1611,6 +1657,11 @@ def run_self_test():
 
     duplicate_status = real.replace("status=$?", "status=$?\n            status=$?", 1)
     expect_ci_rejected(duplicate_status, "a duplicated status capture")
+
+    logged_status = real.replace(
+        "status=$?", "echo logging\n            status=$?", 1
+    )
+    expect_ci_rejected(logged_status, "logging before status capture")
 
     disabled_step = real.replace(
         "      - name: Run rewrite feature matrix\n        run: |\n",
@@ -1673,6 +1724,12 @@ def run_self_test():
     if not publish_condition_errors(tier_mutation):
         raise AssertionError("self-test: tier+= schedule mutation was accepted")
 
+    read_tier = publish.replace(
+        'for crate in $tier; do', 'read -r tier <<< "$tier amari-wasm"\n            for crate in $tier; do', 1
+    )
+    if not publish_condition_errors(read_tier):
+        raise AssertionError("self-test: read-based tier mutation was accepted")
+
     invalid_yaml = publish.replace("          import json\n", "import json\n", 1)
     try:
         yaml.safe_load(invalid_yaml)
@@ -1680,6 +1737,21 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: unindented heredoc YAML was accepted")
+
+    for bad_schema in (
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"cksum":"0000000000000000000000000000000000000000000000000000000000000000",'
+        '"deps":[],"features":{},"v":999}',
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"cksum":"0000000000000000000000000000000000000000000000000000000000000000",'
+        '"deps":[],"features":{},"v":2,"features2":[]}',
+    ):
+        try:
+            index_state(bad_schema, "0.20.2", "amari-z3")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("self-test: invalid v/features2 schema was accepted")
 
     duplicate_yanked = (
         '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
@@ -1732,9 +1804,12 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: invalid Cargo requirement was accepted")
-    for valid in ("*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", ">=1.2, <2"):
+    for valid in ("*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
         if not valid_version_req(valid):
             raise AssertionError(f"self-test: valid Cargo requirement rejected: {valid}")
+    for invalid in ("1.2.3-01", "1.2.3.*"):
+        if valid_version_req(invalid):
+            raise AssertionError(f"self-test: invalid Cargo requirement accepted: {invalid}")
 
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
@@ -1806,6 +1881,15 @@ def run_self_test():
     )
     if not publish_condition_errors(moved_condition):
         raise AssertionError("self-test: a displaced preflight condition was accepted")
+
+    bad_shell = publish.replace(
+        "      - name: Verify rewrite publication readiness\n",
+        "      - name: Verify rewrite publication readiness\n"
+        "        shell: echo {0}\n",
+        1,
+    )
+    if not publish_condition_errors(bad_shell):
+        raise AssertionError("self-test: unsupported preflight shell was accepted")
 
     missing_needs = publish.replace("    needs: validate\n", "", 1)
     if not publish_condition_errors(missing_needs):
