@@ -258,22 +258,22 @@ jobs:
             # Use the same Cargo-resolved local package identity as preflight;
             # manifest greps can select dependency versions or stale text.
             python3 - "$1" "$PACKAGE_METADATA" <<'PY'
-import json
-import pathlib
-import sys
+          import json
+          import pathlib
+          import sys
 
-root = pathlib.Path.cwd().resolve()
-directory = (root / sys.argv[1]).resolve()
-metadata = json.load(open(sys.argv[2]))
-for package in metadata["packages"]:
-    if package.get("source") is not None:
-        continue
-    if pathlib.Path(package["manifest_path"]).resolve().parent == directory:
-        print(package["version"])
-        break
-else:
-    raise SystemExit(f"no Cargo package at {directory}")
-PY
+          root = pathlib.Path.cwd().resolve()
+          directory = (root / sys.argv[1]).resolve()
+          metadata = json.load(open(sys.argv[2]))
+          for package in metadata["packages"]:
+              if package.get("source") is not None:
+                  continue
+              if pathlib.Path(package["manifest_path"]).resolve().parent == directory:
+                  print(package["version"])
+                  break
+          else:
+              raise SystemExit(f"no Cargo package at {directory}")
+          PY
           }
 
           for tier in "${TIERS[@]}"; do

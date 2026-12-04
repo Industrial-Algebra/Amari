@@ -40,6 +40,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CI = ROOT / ".github/workflows/ci.yml"
@@ -57,6 +58,20 @@ WORKFLOW_DIRS = {
 
 REWRITE_FEATURES_JOB = "rewrite-features"
 Z3_JOB = "test-z3-vendored"
+
+
+def validate_yaml_documents():
+    errors = []
+    for path in (CI, PUBLISH):
+        try:
+            document = yaml.safe_load(path.read_text())
+            if not isinstance(document, dict) or not isinstance(
+                document.get("jobs"), dict
+            ):
+                errors.append(f"{path.name}: missing a jobs mapping")
+        except Exception as error:  # noqa: BLE001 - YAML diagnostics vary
+            errors.append(f"{path.name}: invalid YAML: {error}")
+    return errors
 
 
 def workflow_manifest_dirs(text=None):
@@ -402,6 +417,19 @@ def cargo_commands(job_text):
     return commands
 
 
+def has_conditional_cargo(step):
+    depth = 0
+    for raw in step.splitlines():
+        stripped = raw.strip()
+        if re.match(r"(?:if|for|while|until|case)\b", stripped):
+            depth += 1
+        if "cargo" in stripped and depth > 0:
+            return True
+        if re.match(r"(?:fi|done|esac)\b", stripped):
+            depth = max(0, depth - 1)
+    return False
+
+
 def rewrite_commands(job_text):
     return [
         command
@@ -435,6 +463,8 @@ def feature_set(command):
 
 
 def is_smt_command(command):
+    if "amari-z3" in command or "vendor/z3" in command:
+        return True
     return "--all-features" in command or "smt" in feature_set(command)
 
 
@@ -478,6 +508,10 @@ def validate_ci(text):
             for step in step_bodies(body):
                 if command not in cargo_commands(step):
                     continue
+                if has_conditional_cargo(step):
+                    errors.append(
+                        f"{job}: required Cargo command must be top-level: `{command}`"
+                    )
                 if re.search(r"\bcargo\b.*(?:\|\||&&|;|&)", step):
                     errors.append(
                         f"{job}: required Cargo command must not be guarded: `{command}`"
@@ -513,6 +547,9 @@ def validate_ci(text):
 # ---------------------------------------------------------------------------
 def parse_tiers(text=None):
     workflow = text or PUBLISH.read_text()
+    assignments = re.findall(r'(?m)^\s*TIERS\s*(\+?=)', workflow)
+    if assignments != ["="]:
+        raise AssertionError("publish TIERS must have exactly one initializer")
     match = re.search(r"TIERS=\(\n(?P<body>.*?)\n\s*\)", workflow, re.DOTALL)
     if match is None:
         raise AssertionError("publish workflow TIERS array not found")
@@ -614,7 +651,7 @@ def index_state(body, version, crate_name=None):
     states = []
     records = 0
     for line in body.split("\n"):
-        if not line.strip():
+        if not line.strip(" \t\r"):
             continue
         row = json.loads(line, parse_constant=reject_json_constant)
         if not isinstance(row, dict):
@@ -1011,6 +1048,7 @@ def index_self_test():
         '{"name":"amari-z3","vers":"1.0.0","yanked":false,"features":NaN}',
         '{"name":"amari-z3","vers":"1.0.0","yanked":false}\u2028{"name":"amari-z3","vers":"1.0.0","yanked":false}',
         '\u00a0{"name":"amari-z3","vers":"1.0.0","yanked":false}',
+        '\u00a0',
     ):
         try:
             index_state(invalid, "1.0.0")
@@ -1112,6 +1150,9 @@ def preflight_self_test():
 
 
 def run_self_test():
+    yaml_errors = validate_yaml_documents()
+    if yaml_errors:
+        raise AssertionError("self-test: invalid real YAML:\n- " + "\n- ".join(yaml_errors))
     real = CI.read_text()
     errors = validate_ci(real)
     if errors:
@@ -1240,6 +1281,17 @@ def run_self_test():
     )
     expect_ci_rejected(background_row, "a background required Cargo row")
 
+    conditional_row = real.replace(
+        "          cargo test -p amari-rewrite --features completion\n",
+        "          if\n"
+        "            cargo test -p amari-rewrite --features completion\n"
+        "          then\n"
+        "            echo conditional\n"
+        "          fi\n",
+        1,
+    )
+    expect_ci_rejected(conditional_row, "a conditional required Cargo row")
+
     path_cargo = real.replace(
         "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
         "        run: \"$HOME/.cargo/bin/cargo\" test -p amari-rewrite --features smt\n",
@@ -1272,6 +1324,17 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(quoted_job, "a quoted third SMT job")
+
+    provider_build = real.replace(
+        "  msrv:\n",
+        "  provider-build:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: cargo build --manifest-path vendor/z3-sys/Cargo.toml --features vendored\n\n"
+        "  msrv:\n",
+        1,
+    )
+    expect_ci_rejected(provider_build, "a direct provider build job")
 
     disabled_errexit = real.replace(
         "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
@@ -1306,6 +1369,14 @@ def run_self_test():
     expect_ci_rejected(disabled_step_first, "a step with a leading false condition")
 
     publish = PUBLISH.read_text()
+    invalid_yaml = publish.replace("          import json\n", "import json\n", 1)
+    try:
+        yaml.safe_load(invalid_yaml)
+    except yaml.YAMLError:
+        pass
+    else:
+        raise AssertionError("self-test: unindented heredoc YAML was accepted")
+
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
         "github.event.inputs.publish_crates != 'true'",
@@ -1452,6 +1523,18 @@ def run_self_test():
     else:
         raise AssertionError("self-test: unparsed publish tier row was accepted")
 
+    appended_tiers = publish.replace(
+        "          )\n\n          sparse_index_url()",
+        "          )\n          TIERS+=(\"amari-wasm\")\n\n          sparse_index_url()",
+        1,
+    )
+    try:
+        parse_tiers(appended_tiers)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: appended TIERS assignment was accepted")
+
     nested_run = publish.replace(
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
         "        env:\n"
@@ -1558,6 +1641,7 @@ def main():
 
     metadata = cargo_metadata()
     errors = []
+    errors.extend(validate_yaml_documents())
     errors.extend(verify_manifest(metadata))
     errors.extend(verify_workflow_dirs(PUBLISH.read_text()))
     errors.extend(verify_publish_plan_bindings(metadata, PUBLISH.read_text()))
