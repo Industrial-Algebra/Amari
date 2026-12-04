@@ -169,9 +169,10 @@ jobs:
           # The body is consumed in full by the verifier so no early-exit grep
           # can turn a successful match into a SIGPIPE failure.
           index_state() {
-            local crate="$1" version="$2" body_file http_code state
+            local crate="$1" version="$2" max_time="${3:-30}" body_file http_code state
             body_file="$(mktemp)"
-            if ! http_code=$(curl -sS -o "$body_file" -w '%{http_code}' \
+            if ! http_code=$(curl -sS --connect-timeout 5 --max-time "$max_time" \
+                -o "$body_file" -w '%{http_code}' \
                 "$(sparse_index_url "$crate")"); then
               rm -f "$body_file"
               echo "Sparse index request for $crate failed" >&2
@@ -211,7 +212,12 @@ jobs:
             local crate="$1" version="$2" deadline=$((SECONDS + 300)) state
             echo "Waiting for $crate $version in the sparse index..."
             while true; do
-              state=$(index_state "$crate" "$version")
+              local remaining=$((deadline - SECONDS))
+              if [ "$remaining" -le 0 ]; then
+                echo "Timed out waiting for $crate $version to index"
+                return 1
+              fi
+              state=$(index_state "$crate" "$version" "$remaining")
               case "$state" in
                 active)
                   echo "$crate $version is indexed"
