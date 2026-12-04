@@ -67,6 +67,10 @@ jobs:
         run: ./scripts/verify-workflow-crates.sh
         if: matrix.rust == 'stable'
 
+      - name: Verify rewrite release gates
+        run: python3 scripts/verify-rewrite-release.py
+        if: matrix.rust == 'stable'
+
       - name: Verify discovery CI sharding
         run: python3 scripts/verify-discovery-ci-sharding.py
         if: matrix.rust == 'stable'
@@ -266,6 +270,45 @@ jobs:
           fi
           echo "==> WASM surface catalog is up to date"
 
+  rewrite-features:
+    name: Rewrite Feature Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-cargo-rewrite-features-${{ hashFiles('**/Cargo.lock') }}
+
+      # One shared target directory keeps the sequential feature builds warm;
+      # the SMT/Z3 backends are deliberately absent from this job.
+      - name: Cache rewrite feature target
+        uses: actions/cache@v6
+        with:
+          path: target
+          key: ${{ runner.os }}-rewrite-features-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Run rewrite feature matrix
+        run: |
+          set -euo pipefail
+          cargo test -p amari-rewrite
+          cargo test -p amari-rewrite --no-default-features
+          cargo test -p amari-rewrite --features serialize
+          cargo test -p amari-rewrite --features macros
+          cargo test -p amari-rewrite --features completion
+          cargo test -p amari-rewrite --features neural
+          cargo test -p amari-rewrite --features network
+          cargo test -p amari-rewrite --features holographic-guidance
+          cargo test -p amari-rewrite --features completion,neural,network,holographic-guidance
+
   msrv:
     name: MSRV Check (1.89)
     runs-on: ubuntu-latest
@@ -317,7 +360,12 @@ jobs:
           key: ${{ runner.os }}-z3-vendored-${{ hashFiles('**/Cargo.lock') }}-v1
 
       - name: Test rewrite smt feature
-        run: cargo test -p amari-rewrite --features smt
+        run: |
+          set -euo pipefail
+          cargo test -p amari-rewrite --features smt
+          cargo test -p amari-rewrite --no-default-features --features smt
+          cargo test -p amari-rewrite --features smt,completion
+          cargo test -p amari-rewrite --all-features
 
   benchmark:
     name: Performance Benchmarks

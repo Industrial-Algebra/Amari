@@ -1,82 +1,83 @@
 #!/bin/bash
-set -e
+# SPDX-License-Identifier: MIT OR Apache-2.0
+set -euo pipefail
 
-# Script to verify all workspace crates are included in CI/CD workflows
-# This prevents the common issue where adding a crate to workspace doesn't automatically add it to workflows
+# Verify every published local crate appears in CI/CD workflows.
+#
+# Local packages are enumerated from feature-enabled cargo metadata rather
+# than a one-line workspace-members grep: the excluded-but-local providers
+# (amari-z3, amari-z3-sys) must be counted, and parsing cargo metadata keeps
+# the workspace member list authoritative.
 
 echo "🔍 Verifying workspace crates are in CI/CD workflows..."
 echo ""
 
-# Extract workspace members from Cargo.toml
-WORKSPACE_MEMBERS=$(grep -A 1 "^\[workspace\]" Cargo.toml | grep "members" | sed 's/members = \[//' | sed 's/\]//' | tr ',' '\n' | sed 's/"//g' | sed 's/ //g' | grep -v "^$")
+python3 - <<'PY'
+import json
+import pathlib
+import re
+import subprocess
 
-# Extract crates from publish.yml TIERS (one quoted space-separated tier per line)
-PUBLISH_CRATES=$(awk '/TIERS=\(/{flag=1; next} flag && /^[[:space:]]*\)/{flag=0} flag {print}' .github/workflows/publish.yml | grep -oE '"[^"]+"' | tr -d '"' | tr ' ' '\n' | grep -v "^$" | sort -u)
+root = pathlib.Path.cwd()
+workflow = (root / ".github/workflows/publish.yml").read_text()
+match = re.search(r"TIERS=\(\n(?P<body>.*?)\n\s*\)", workflow, re.DOTALL)
+if match is None:
+    raise SystemExit("publish workflow TIERS array not found")
+tier_lines = re.findall(r'^\s*"([^"]+)"\s*$', match.group("body"), re.MULTILINE)
+if not tier_lines:
+    raise SystemExit("publish workflow TIERS array is empty")
+publish_crates = {
+    crate for line in tier_lines for crate in line.split()
+}
 
-# Exclude crates that are intentionally not published to crates.io
-# amari-wasm: Published to npm instead
-EXCLUDED_CRATES="amari-wasm"
+metadata = json.loads(
+    subprocess.check_output(
+        ["cargo", "metadata", "--format-version", "1", "--all-features"],
+        cwd=root,
+    )
+)
+local_crates = {
+    package["name"]
+    for package in metadata["packages"]
+    if package.get("source") is None
+}
+for provider in ("amari-z3", "amari-z3-sys"):
+    if provider not in local_crates:
+        raise SystemExit(
+            f"{provider}: local provider manifest is missing from "
+            "feature-enabled metadata"
+        )
 
-# Also check main amari crate
-PUBLISH_CRATES=$(echo "$PUBLISH_CRATES" | grep -v '^amari$')
-WORKSPACE_MEMBERS=$(echo "$WORKSPACE_MEMBERS" | grep -v "^amari$")
+# amari-wasm is published to npm. The root amari aggregate is excluded from
+# the set comparison and checked separately below.
+excluded = {"amari-wasm", "amari"}
+expected = local_crates - excluded
+publish_compare = publish_crates - {"amari"}
+if "amari" not in publish_crates:
+    raise SystemExit("root amari aggregate is missing from publish tiers")
 
-# Filter out excluded crates from workspace members for comparison
-for excluded in $EXCLUDED_CRATES; do
-    WORKSPACE_MEMBERS=$(echo "$WORKSPACE_MEMBERS" | grep -v "^$excluded$")
-done
+missing_from_publish = sorted(expected - publish_compare)
+extra_in_publish = sorted(publish_compare - expected)
 
-echo "📦 Workspace members:"
-echo "$WORKSPACE_MEMBERS" | sort
-echo ""
+print("📦 Local crates:")
+print("\n".join(sorted(expected)))
+print("")
+print("🚀 Crates in publish.yml:")
+print("\n".join(sorted(publish_crates)))
+print("")
 
-echo "🚀 Crates in publish.yml:"
-echo "$PUBLISH_CRATES" | sort
-echo ""
+if missing_from_publish or extra_in_publish:
+    if missing_from_publish:
+        print("⚠️  Crates in the workspace but NOT in publish.yml:")
+        for crate in missing_from_publish:
+            print(f"   - {crate}")
+        print("")
+    if extra_in_publish:
+        print("⚠️  Crates in publish.yml but NOT in local metadata:")
+        for crate in extra_in_publish:
+            print(f"   - {crate}")
+        print("")
+    raise SystemExit(1)
 
-# Find missing crates
-MISSING_FROM_PUBLISH=""
-for crate in $WORKSPACE_MEMBERS; do
-    if ! echo "$PUBLISH_CRATES" | grep -q "^$crate$"; then
-        MISSING_FROM_PUBLISH="$MISSING_FROM_PUBLISH $crate"
-    fi
-done
-
-# Find extra crates (in workflow but not in workspace)
-EXTRA_IN_PUBLISH=""
-for crate in $PUBLISH_CRATES; do
-    if ! echo "$WORKSPACE_MEMBERS" | grep -q "^$crate$"; then
-        EXTRA_IN_PUBLISH="$EXTRA_IN_PUBLISH $crate"
-    fi
-done
-
-# Report results
-if [ -z "$MISSING_FROM_PUBLISH" ] && [ -z "$EXTRA_IN_PUBLISH" ]; then
-    echo "✅ All workspace crates are properly configured in publish workflow!"
-    exit 0
-else
-    echo "❌ Workflow configuration issues found!"
-    echo ""
-
-    if [ -n "$MISSING_FROM_PUBLISH" ]; then
-        echo "⚠️  Crates in workspace but NOT in publish.yml:"
-        for crate in $MISSING_FROM_PUBLISH; do
-            echo "   - $crate"
-        done
-        echo ""
-        echo "Add these to the CRATES array in .github/workflows/publish.yml"
-        echo ""
-    fi
-
-    if [ -n "$EXTRA_IN_PUBLISH" ]; then
-        echo "⚠️  Crates in publish.yml but NOT in workspace:"
-        for crate in $EXTRA_IN_PUBLISH; do
-            echo "   - $crate"
-        done
-        echo ""
-        echo "Remove these from .github/workflows/publish.yml or add to workspace"
-        echo ""
-    fi
-
-    exit 1
-fi
+print("✅ All local crates are properly configured in publish workflow!")
+PY

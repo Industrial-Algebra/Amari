@@ -1,0 +1,722 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""Verify the rewrite 0.25 release gates.
+
+Default mode (``python3 scripts/verify-rewrite-release.py``) is read-only and
+runs in ordinary CI:
+
+- feature-enabled cargo metadata pins the rewrite manifest contract (SMT
+  wiring, default-exclusion, exact provider pins, Katakuri revision,
+  Borsalino version requirement);
+- the CI command inventory is parsed per job so every required rewrite
+  feature row appears exactly once in its intended job and no SMT/all-features
+  command leaks into another job;
+- publish tiers are checked for the provider/rewrite/discovery ordering.
+
+``--self-test`` validates the real workflow and then proves three mutated
+in-memory workflows are rejected (omitted no-default-SMT row, SMT command
+injected into ``rewrite-features``, aggregate Z3 command injected into a
+third job). It also exercises the index-state parser and the publish-plan
+model.
+
+``--publish-preflight`` additionally fails on the two known external
+publication blockers and on any scheduled crate/version that is yanked in the
+sparse index. It resolves every scheduled crate's mapped manifest version and
+queries its index state *before* any registry write.
+
+``--index-state VERSION`` consumes a complete sparse-index response on stdin
+and prints exactly ``active``, ``yanked``, or ``missing``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CI = ROOT / ".github/workflows/ci.yml"
+PUBLISH = ROOT / ".github/workflows/publish.yml"
+
+KATAKURI_REV = "b24c31a11ce4863513262ed5f6bd7cdc28261071"
+PROVIDERS = ("amari-z3", "amari-z3-sys")
+
+# Workflow crate name -> manifest directory relative to the repository root.
+WORKFLOW_DIRS = {
+    "amari": ".",
+    "amari-z3": "vendor/z3",
+    "amari-z3-sys": "vendor/z3-sys",
+}
+
+REWRITE_FEATURES_JOB = "rewrite-features"
+Z3_JOB = "test-z3-vendored"
+
+EXPECTED_COMMANDS = {
+    REWRITE_FEATURES_JOB: [
+        "cargo test -p amari-rewrite",
+        "cargo test -p amari-rewrite --no-default-features",
+        "cargo test -p amari-rewrite --features serialize",
+        "cargo test -p amari-rewrite --features macros",
+        "cargo test -p amari-rewrite --features completion",
+        "cargo test -p amari-rewrite --features neural",
+        "cargo test -p amari-rewrite --features network",
+        "cargo test -p amari-rewrite --features holographic-guidance",
+        "cargo test -p amari-rewrite --features completion,neural,network,holographic-guidance",
+    ],
+    Z3_JOB: [
+        "cargo test -p amari-rewrite --features smt",
+        "cargo test -p amari-rewrite --no-default-features --features smt",
+        "cargo test -p amari-rewrite --features smt,completion",
+        "cargo test -p amari-rewrite --all-features",
+    ],
+}
+
+
+# ---------------------------------------------------------------------------
+# Metadata
+# ---------------------------------------------------------------------------
+def cargo_metadata():
+    return json.loads(
+        subprocess.check_output(
+            ["cargo", "metadata", "--format-version", "1", "--all-features"],
+            cwd=ROOT,
+        )
+    )
+
+
+def local_packages(metadata):
+    return {
+        package["name"]: package
+        for package in metadata["packages"]
+        if package.get("source") is None
+    }
+
+
+def rewrite_package(metadata):
+    for package in metadata["packages"]:
+        if package["name"] == "amari-rewrite" and package.get("source") is None:
+            return package
+    raise AssertionError("amari-rewrite local package not found in cargo metadata")
+
+
+def verify_manifest(metadata):
+    errors = []
+    local = local_packages(metadata)
+    missing_providers = [name for name in PROVIDERS if name not in local]
+    if missing_providers:
+        errors.append(
+            "feature-enabled metadata omits local provider(s): "
+            + ", ".join(missing_providers)
+        )
+    rewrite = rewrite_package(metadata)
+    features = rewrite["features"]
+
+    smt = set(features.get("smt", []))
+    for required in ("dep:amari-z3", "dep:amari-z3-sys"):
+        if required not in smt:
+            errors.append(f"amari-rewrite feature `smt` must enable `{required}`")
+    if "dep:z3" in smt:
+        errors.append("amari-rewrite feature `smt` must not enable `dep:z3`")
+
+    default = set(features.get("default", []))
+    for backend in ("smt", "neural", "network", "holographic-guidance"):
+        if backend in default:
+            errors.append(
+                f"amari-rewrite default features must not enable backend `{backend}`"
+            )
+
+    normal = {
+        dependency["name"]: dependency
+        for dependency in rewrite["dependencies"]
+        if dependency.get("kind") is None
+    }
+
+    for provider in PROVIDERS:
+        package = local.get(provider)
+        if package is None:
+            continue
+        dependency = normal.get(provider)
+        expected = f"={package['version']}"
+        if dependency is None:
+            errors.append(f"amari-rewrite must depend on local provider {provider}")
+            continue
+        if dependency["req"] != expected:
+            errors.append(
+                f"amari-rewrite dependency {provider} requirement "
+                f"{dependency['req']!r} != {expected!r}"
+            )
+        if not dependency.get("path"):
+            errors.append(
+                f"amari-rewrite dependency {provider} must keep its local path edge"
+            )
+
+    katakuri = normal.get("katakuri")
+    if katakuri is None:
+        errors.append("amari-rewrite must declare the Katakuri Git pin")
+    else:
+        source = katakuri.get("source") or ""
+        if not source.startswith("git+"):
+            errors.append("Katakuri must remain a Git dependency")
+        if f"rev={KATAKURI_REV}" not in source:
+            errors.append(
+                f"Katakuri Git pin must use rev {KATAKURI_REV} (found {source!r})"
+            )
+
+    borsalino = normal.get("borsalino-tensor")
+    if borsalino is None:
+        errors.append("amari-rewrite must declare the Borsalino dependency")
+    else:
+        source = borsalino.get("source") or ""
+        if not source.startswith("git+"):
+            errors.append("Borsalino must remain a Git dependency")
+        if borsalino["req"] not in {"0.1.0", "^0.1.0", "=0.1.0"}:
+            errors.append(
+                "Borsalino must declare an explicit `version = \"0.1.0\"` "
+                f"requirement (found {borsalino['req']!r})"
+            )
+
+    return errors
+
+
+def publication_blockers():
+    return [
+        "Katakuri: registry 0.2.0 lacks `optimizer`; an optimizer-capable "
+        f"registry release is required (working tree pins Git rev {KATAKURI_REV}).",
+        "Borsalino: borsalino-tensor 0.1.0 is not on crates.io; a registry "
+        "release is required before publication.",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# CI inventory
+# ---------------------------------------------------------------------------
+def job_bodies(text):
+    lines = text.splitlines()
+    start = None
+    for index, line in enumerate(lines):
+        if line.strip() == "jobs:" and line.startswith("jobs:"):
+            start = index
+            break
+    if start is None:
+        return {}
+    jobs = {}
+    current = None
+    for line in lines[start + 1 :]:
+        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if match:
+            current = match.group(1)
+            jobs[current] = []
+            continue
+        if current is not None:
+            jobs[current].append(line)
+    return {name: "\n".join(body) for name, body in jobs.items()}
+
+
+def rewrite_commands(job_text):
+    commands = []
+    for line in job_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("cargo test -p amari-rewrite"):
+            commands.append(re.sub(r"\s+", " ", stripped))
+    return commands
+
+
+def feature_set(command):
+    match = re.search(r"--features(?:=|\s+)(\S+)", command)
+    if match is None:
+        return set()
+    return set(match.group(1).split(","))
+
+
+def is_smt_command(command):
+    return "--all-features" in command or "smt" in feature_set(command)
+
+
+def validate_ci(text):
+    errors = []
+    jobs = job_bodies(text)
+    if REWRITE_FEATURES_JOB not in jobs:
+        errors.append(f"ci.yml is missing the `{REWRITE_FEATURES_JOB}` job")
+    if Z3_JOB not in jobs:
+        errors.append(f"ci.yml is missing the `{Z3_JOB}` job")
+
+    for job, expected in EXPECTED_COMMANDS.items():
+        if job not in jobs:
+            continue
+        actual = rewrite_commands(jobs[job])
+        for command in expected:
+            count = actual.count(command)
+            if count != 1:
+                errors.append(
+                    f"{job}: expected exactly one `{command}` (found {count})"
+                )
+        for command in actual:
+            if command not in expected:
+                errors.append(f"{job}: unexpected rewrite command `{command}`")
+
+    for job, body in jobs.items():
+        for command in rewrite_commands(body):
+            if is_smt_command(command) and job != Z3_JOB:
+                errors.append(
+                    f"{job}: SMT/all-features command must only run in "
+                    f"`{Z3_JOB}`: `{command}`"
+                )
+
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Publish tiers
+# ---------------------------------------------------------------------------
+def parse_tiers():
+    workflow = PUBLISH.read_text()
+    match = re.search(r"TIERS=\(\n(?P<body>.*?)\n\s*\)", workflow, re.DOTALL)
+    if match is None:
+        raise AssertionError("publish workflow TIERS array not found")
+    lines = re.findall(r'^\s*"([^"]+)"\s*$', match.group("body"), re.MULTILINE)
+    if not lines:
+        raise AssertionError("publish workflow TIERS array is empty")
+    return [line.split() for line in lines]
+
+
+def verify_tiers(tiers):
+    errors = []
+    position = {}
+    for index, tier in enumerate(tiers):
+        for name in tier:
+            if name in position:
+                errors.append(f"publish tiers contain duplicate crate {name}")
+            position[name] = index
+
+    def before(earlier, later, label):
+        if earlier not in position:
+            errors.append(f"{label}: `{earlier}` is missing from publish tiers")
+            return
+        if later not in position:
+            errors.append(f"{label}: `{later}` is missing from publish tiers")
+            return
+        if not position[earlier] < position[later]:
+            errors.append(
+                f"{label}: `{earlier}` must publish in a strictly earlier tier "
+                f"than `{later}`"
+            )
+
+    before("amari-z3-sys", "amari-z3", "provider order")
+    before("amari-z3", "amari-rewrite", "provider before rewrite")
+    for dependency in ("amari-rewrite-macros", "amari-holographic", "amari-network"):
+        before(dependency, "amari-rewrite", "rewrite dependency order")
+    before("amari-rewrite", "amari-discovery", "rewrite before discovery")
+    before("amari-rewrite", "amari", "rewrite before aggregate")
+
+    return errors
+
+
+# ---------------------------------------------------------------------------
+# Sparse index state
+# ---------------------------------------------------------------------------
+def sparse_index_url(name):
+    length = len(name)
+    if length == 1:
+        return f"https://index.crates.io/1/{name}"
+    if length == 2:
+        return f"https://index.crates.io/2/{name}"
+    if length == 3:
+        return f"https://index.crates.io/3/{name[0]}/{name}"
+    return f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}"
+
+
+def index_state(body, version):
+    """Consume a full sparse-index response and classify one exact version."""
+    states = []
+    for line in body.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        if row.get("vers") == version:
+            states.append(bool(row.get("yanked", False)))
+    if not states:
+        return "missing"
+    if any(not yanked for yanked in states):
+        return "active"
+    return "yanked"
+
+
+def fetch_index(name, timeout=30):
+    url = sparse_index_url(name)
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return ""
+        raise AssertionError(
+            f"sparse index query for {name} failed with HTTP {error.code}"
+        ) from error
+
+
+# ---------------------------------------------------------------------------
+# Publication preflight
+# ---------------------------------------------------------------------------
+def manifest_version(name):
+    directory = ROOT / WORKFLOW_DIRS.get(name, name)
+    manifest_path = directory / "Cargo.toml"
+    manifest = manifest_path.read_text()
+    if re.search(r"(?m)^version\.workspace = true", manifest):
+        root_manifest = (ROOT / "Cargo.toml").read_text()
+        section = root_manifest.split("[workspace.package]", 1)[1]
+        match = re.search(r'(?m)^version = "([^"]+)"', section)
+        if match is None:
+            raise AssertionError("workspace.package version not found")
+        return match.group(1)
+    match = re.search(r'(?m)^version = "([^"]+)"', manifest)
+    if match is None:
+        raise AssertionError(f"version not found in {manifest_path}")
+    return match.group(1)
+
+
+def external_blocker_errors(metadata, fetch=None):
+    """Strict preflight failures for external Git/version dependencies."""
+    fetch = fetch or fetch_index
+    errors = []
+    rewrite = rewrite_package(metadata)
+    for dependency in rewrite["dependencies"]:
+        if dependency.get("kind") is not None:
+            continue
+        source = dependency.get("source") or ""
+        if not source.startswith("git+"):
+            continue
+        if dependency["req"] == "*":
+            errors.append(
+                f"{dependency['name']}: unversioned external Git dependency "
+                "(Git sources cannot be published)"
+            )
+            continue
+        version = dependency["req"].lstrip("=^~")
+        try:
+            body = fetch(dependency["name"])
+        except Exception as error:  # noqa: BLE001 - surface the index failure
+            errors.append(
+                f"{dependency['name']} {version}: sparse index query failed: {error}"
+            )
+            continue
+        state = index_state(body, version)
+        if state != "active":
+            errors.append(
+                f"{dependency['name']} {version}: required registry version is "
+                f"{state} (external version requirement unavailable)"
+            )
+    return errors
+
+
+def publish_plan(metadata):
+    local = local_packages(metadata)
+    entries = []
+    for tier_index, tier in enumerate(parse_tiers(), start=1):
+        for name in tier:
+            entries.append(
+                {
+                    "tier": tier_index,
+                    "name": name,
+                    "version": manifest_version(name),
+                    "local": name in local,
+                }
+            )
+    return entries
+
+
+def evaluate_plan(entries, external_errors=()):
+    """Return (errors, write_list); a failing plan must produce no writes."""
+    errors = list(external_errors)
+    writes = []
+    for entry in entries:
+        state = entry["state"]
+        if state == "yanked":
+            errors.append(
+                f"{entry['name']} {entry['version']}: scheduled version is yanked "
+                "(occupied and unusable)"
+            )
+        elif state == "missing":
+            # A missing local provider is exempt from current registry
+            # availability because it is published by an earlier tier; a
+            # missing workspace crate is the ordinary publish case.
+            writes.append(entry)
+        elif state != "active":
+            errors.append(
+                f"{entry['name']} {entry['version']}: unknown index state {state!r}"
+            )
+    if errors:
+        writes = []
+    return errors, writes
+
+
+def run_publish_preflight(metadata):
+    errors = external_blocker_errors(metadata)
+    entries = publish_plan(metadata)
+    for entry in entries:
+        try:
+            body = fetch_index(entry["name"])
+        except Exception as error:  # noqa: BLE001 - surface the index failure
+            errors.append(
+                f"{entry['name']}: sparse index query failed: {error}"
+            )
+            entry["state"] = "error"
+            continue
+        entry["state"] = index_state(body, entry["version"])
+
+    plan_errors, writes = evaluate_plan(entries, external_errors=errors)
+
+    print("Scheduled publication state (crate, version, index state):")
+    for entry in entries:
+        print(
+            f"  tier {entry['tier']}: {entry['name']} {entry['version']} "
+            f"-> {entry['state']}"
+        )
+
+    if plan_errors:
+        print("\nPublication preflight failed before any registry write:")
+        for error in plan_errors:
+            print(f"  - {error}")
+        return 1
+
+    print("\nPublication preflight passed; write list:")
+    for entry in writes:
+        print(f"  tier {entry['tier']}: {entry['name']} {entry['version']}")
+    return 0
+
+
+def crates_publish_requested(publish_crates_input, ref):
+    """Match the workflow's crates.io condition for dispatch and tag runs."""
+    return publish_crates_input or ref.startswith("refs/tags/v")
+
+
+def publish_condition_self_test():
+    condition = (
+        "github.event.inputs.publish_crates == 'true' || "
+        "startsWith(github.ref, 'refs/tags/v')"
+    )
+    publish = PUBLISH.read_text()
+    if publish.count(condition) < 2:
+        raise AssertionError(
+            "self-test: preflight/publish job conditions do not share the "
+            "crates.io predicate"
+        )
+    if crates_publish_requested(False, "refs/heads/master"):
+        raise AssertionError("self-test: branch npm-only recovery enables crates.io")
+    if not crates_publish_requested(True, "refs/heads/master"):
+        raise AssertionError("self-test: branch crates.io dispatch was skipped")
+    if not crates_publish_requested(False, "refs/tags/v0.25.0"):
+        raise AssertionError("self-test: tag ref did not enable crates.io")
+    if crates_publish_requested(False, "refs/heads/v0.25.0"):
+        raise AssertionError("self-test: branch named v0.25.0 was treated as a tag")
+
+
+# ---------------------------------------------------------------------------
+# Self-test
+# ---------------------------------------------------------------------------
+def expect_ci_rejected(text, label):
+    errors = validate_ci(text)
+    if not errors:
+        raise AssertionError(f"self-test: {label} was accepted")
+
+
+def fake_external_metadata(dependency):
+    return {
+        "workspace_members": ["amari-rewrite 0.25.0"],
+        "packages": [
+            {
+                "id": "amari-rewrite 0.25.0",
+                "name": "amari-rewrite",
+                "version": "0.25.0",
+                "source": None,
+                "manifest_path": str(ROOT / "amari-rewrite/Cargo.toml"),
+                "dependencies": [dependency],
+            }
+        ],
+    }
+
+
+def index_self_test():
+    assert index_state('{"vers":"1.0.0","yanked":false}\n', "1.0.0") == "active"
+    assert index_state('{"vers":"1.0.0","yanked":true}\n', "1.0.0") == "yanked"
+    assert index_state('{"vers":"0.9.0","yanked":false}\n', "1.0.0") == "missing"
+
+    # A large streamed response with a yanked exact match early and a live
+    # exact match far later must classify active: no early-exit grep.
+    body = [json.dumps({"vers": "1.0.0", "yanked": True})]
+    body.extend(json.dumps({"vers": f"0.0.{i}", "yanked": False}) for i in range(5000))
+    body.append(json.dumps({"vers": "1.0.0", "yanked": False}))
+    assert index_state("\n".join(body) + "\n", "1.0.0") == "active"
+
+
+def preflight_self_test():
+    # Local provider that is missing from the registry is exempt (its earlier
+    # tier publishes it).
+    errors, writes = evaluate_plan(
+        [
+            {
+                "tier": 1,
+                "name": "amari-z3-sys",
+                "version": "0.11.0",
+                "local": True,
+                "state": "missing",
+            }
+        ]
+    )
+    assert not errors, errors
+    assert writes and writes[0]["name"] == "amari-z3-sys"
+
+    # A yanked local provider is not exempt.
+    errors, writes = evaluate_plan(
+        [
+            {
+                "tier": 1,
+                "name": "amari-z3-sys",
+                "version": "0.11.0",
+                "local": True,
+                "state": "yanked",
+            }
+        ]
+    )
+    assert errors, "yanked local provider must be rejected"
+    assert writes == []
+
+    # Both external blocker classes: unversioned Git source and an
+    # unavailable versioned registry requirement.
+    unversioned = {
+        "name": "katakuri",
+        "req": "*",
+        "kind": None,
+        "source": f"git+https://example.invalid/Katakuri.git?rev={KATAKURI_REV}",
+    }
+    errors = external_blocker_errors(fake_external_metadata(unversioned))
+    assert errors and "unversioned external Git dependency" in errors[0], errors
+
+    unavailable = {
+        "name": "borsalino-tensor",
+        "req": "^0.1.0",
+        "kind": None,
+        "source": "git+https://example.invalid/Borsalino.git?branch=develop",
+    }
+    errors = external_blocker_errors(
+        fake_external_metadata(unavailable), fetch=lambda name: ""
+    )
+    assert errors and "missing" in errors[0], errors
+
+    # A tier-1 missing/tier-2 yanked plan must produce errors and no writes.
+    errors, writes = evaluate_plan(
+        [
+            {
+                "tier": 1,
+                "name": "amari-core",
+                "version": "0.25.0",
+                "local": True,
+                "state": "missing",
+            },
+            {
+                "tier": 2,
+                "name": "amari-tropical",
+                "version": "0.25.0",
+                "local": True,
+                "state": "yanked",
+            },
+        ]
+    )
+    assert errors, "tier-2 yanked crate must be rejected"
+    assert writes == [], "a failing preflight must leave the write list empty"
+
+
+def run_self_test():
+    real = CI.read_text()
+    errors = validate_ci(real)
+    if errors:
+        raise AssertionError(
+            "self-test: the real ci.yml is invalid:\n- " + "\n- ".join(errors)
+        )
+
+    omitted = real.replace(
+        "          cargo test -p amari-rewrite --no-default-features --features smt\n",
+        "",
+    )
+    expect_ci_rejected(omitted, "an omitted no-default SMT row")
+
+    injected_smt = real.replace(
+        "          cargo test -p amari-rewrite --features completion\n",
+        "          cargo test -p amari-rewrite --features completion\n"
+        "          cargo test -p amari-rewrite --features smt\n",
+    )
+    expect_ci_rejected(injected_smt, "an SMT command injected into rewrite-features")
+
+    injected_third_job = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: |\n"
+        "          cargo test --workspace --exclude amari-discovery --features high-precision\n"
+        "          cargo test -p amari-rewrite --all-features\n",
+    )
+    expect_ci_rejected(
+        injected_third_job, "an aggregate Z3 command injected into a third CI job"
+    )
+
+    index_self_test()
+    preflight_self_test()
+    publish_condition_self_test()
+
+    print(
+        "rewrite release self-test passed "
+        "(real workflow valid; CI mutations and third-job Z3 rejected; "
+        "branch/tag conditions, index, and preflight models verified)"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--publish-preflight", action="store_true")
+    parser.add_argument("--index-state", metavar="VERSION")
+    arguments = parser.parse_args()
+
+    if arguments.index_state is not None:
+        print(index_state(sys.stdin.read(), arguments.index_state))
+        return 0
+
+    if arguments.self_test:
+        run_self_test()
+        return 0
+
+    metadata = cargo_metadata()
+    errors = []
+    errors.extend(verify_manifest(metadata))
+    errors.extend(validate_ci(CI.read_text()))
+    errors.extend(verify_tiers(parse_tiers()))
+
+    if errors:
+        print("rewrite release gates failed:", file=sys.stderr)
+        for error in errors:
+            print(f"  - {error}", file=sys.stderr)
+        return 1
+
+    if arguments.publish_preflight:
+        return run_publish_preflight(metadata)
+
+    print("rewrite release gates verified:")
+    print("  - feature-enabled metadata pins SMT, providers, Katakuri, Borsalino")
+    print("  - CI rewrite feature inventory is exact and Z3 commands are job-scoped")
+    print("  - publish tiers place providers before rewrite and rewrite before discovery")
+    print("Known publication blockers (not verifier failures):")
+    for blocker in publication_blockers():
+        print(f"  - {blocker}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

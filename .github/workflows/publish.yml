@@ -80,6 +80,10 @@ jobs:
       - name: Verify publish order and tiers
         run: python3 scripts/verify-publish-order.py
 
+      - name: Verify rewrite publication readiness
+        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
+        run: python3 scripts/verify-rewrite-release.py --publish-preflight
+
       - name: Verify publish workflow policy
         run: python3 scripts/verify-publish-test-scope.py
 
@@ -136,8 +140,8 @@ jobs:
           # IMPORTANT: add new crates to the earliest tier after all of their
           # published internal dependencies; keep amari last (aggregate).
           TIERS=(
-            "amari-core amari-cgt amari-flynn-macros amari-discovery-macros amari-rewrite-macros"
-            "amari-tropical amari-dual amari-info-geom amari-relativistic amari-holographic amari-surreal amari-enumerative amari-flynn"
+            "amari-core amari-cgt amari-flynn-macros amari-discovery-macros amari-rewrite-macros amari-z3-sys"
+            "amari-tropical amari-dual amari-info-geom amari-relativistic amari-holographic amari-surreal amari-enumerative amari-flynn amari-z3"
             "amari-network amari-fusion amari-automata amari-surcomplex amari-measure"
             "amari-calculus amari-probabilistic amari-rewrite"
             "amari-functional amari-topology"
@@ -160,21 +164,58 @@ jobs:
             fi
           }
 
-          version_published() {
-            curl -sf "$(sparse_index_url "$1")" | grep -q "\"vers\":\"$2\""
+          # Read the complete sparse-index body. A non-200 response other than
+          # 404 is a hard failure; 404 means the crate has no index entry yet.
+          # The body is consumed in full by the verifier so no early-exit grep
+          # can turn a successful match into a SIGPIPE failure.
+          index_state() {
+            local crate="$1" version="$2" body_file http_code state
+            body_file="$(mktemp)"
+            if ! http_code=$(curl -sS -o "$body_file" -w '%{http_code}' \
+                "$(sparse_index_url "$crate")"); then
+              rm -f "$body_file"
+              echo "Sparse index request for $crate failed" >&2
+              return 1
+            fi
+            case "$http_code" in
+              200)
+                state=$(cat "$body_file" | python3 scripts/verify-rewrite-release.py --index-state "$version")
+                ;;
+              404)
+                state=missing
+                ;;
+              *)
+                rm -f "$body_file"
+                echo "Sparse index request for $crate returned HTTP $http_code" >&2
+                return 1
+                ;;
+            esac
+            rm -f "$body_file"
+            printf '%s\n' "$state"
           }
 
           wait_for_index() {
-            local crate="$1" version="$2" deadline=$((SECONDS + 300))
+            local crate="$1" version="$2" deadline=$((SECONDS + 300)) state
             echo "Waiting for $crate $version in the sparse index..."
-            until version_published "$crate" "$version"; do
+            while true; do
+              state=$(index_state "$crate" "$version")
+              case "$state" in
+                active)
+                  echo "$crate $version is indexed"
+                  return 0
+                  ;;
+                yanked)
+                  echo "$crate $version is yanked in the index; refusing to continue" >&2
+                  return 1
+                  ;;
+                missing) ;;
+              esac
               if [ "$SECONDS" -ge "$deadline" ]; then
                 echo "Timed out waiting for $crate $version to index"
                 return 1
               fi
               sleep 10
             done
-            echo "$crate $version is indexed"
           }
 
           resolve_version() {
@@ -186,29 +227,42 @@ jobs:
             fi
           }
 
-          INPUT_VERSION="${{ github.event.inputs.version }}"
-
           for tier in "${TIERS[@]}"; do
             echo "=== Publishing tier: $tier ==="
             JUST_PUBLISHED=()
             for crate in $tier; do
-              dir="$crate"
-              [ "$crate" = "amari" ] && dir="."
+              case "$crate" in
+                amari) dir="." ;;
+                amari-z3) dir="vendor/z3" ;;
+                amari-z3-sys) dir="vendor/z3-sys" ;;
+                *) dir="$crate" ;;
+              esac
 
+              # Skip, log, dry-run, publish, and poll all use the mapped
+              # manifest's ACTUAL_VERSION. A manual/tag release input is
+              # validated for workspace packages by the validate job; it never
+              # overrides the providers' independent versions.
               ACTUAL_VERSION=$(resolve_version "$dir")
-              TARGET_VERSION="${INPUT_VERSION:-$ACTUAL_VERSION}"
-              echo "Checking $crate version $TARGET_VERSION..."
+              echo "Checking $crate version $ACTUAL_VERSION..."
 
-              if version_published "$crate" "$TARGET_VERSION"; then
-                echo "$crate version $TARGET_VERSION already published, skipping..."
-                continue
-              fi
+              STATE=$(index_state "$crate" "$ACTUAL_VERSION")
+              case "$STATE" in
+                active)
+                  echo "$crate version $ACTUAL_VERSION already published, skipping..."
+                  continue
+                  ;;
+                yanked)
+                  echo "$crate version $ACTUAL_VERSION is yanked in the index; refusing to publish..." >&2
+                  exit 1
+                  ;;
+                missing) ;;
+              esac
 
-              echo "Verifying $crate version $TARGET_VERSION package..."
+              echo "Verifying $crate version $ACTUAL_VERSION package..."
               (cd "$dir" && cargo publish --dry-run --allow-dirty)
-              echo "Publishing $crate version $TARGET_VERSION..."
+              echo "Publishing $crate version $ACTUAL_VERSION..."
               (cd "$dir" && cargo publish --allow-dirty)
-              JUST_PUBLISHED+=("$crate@$TARGET_VERSION")
+              JUST_PUBLISHED+=("$crate@$ACTUAL_VERSION")
             done
 
             # Dependent tiers resolve against the registry, so wait until
