@@ -80,6 +80,9 @@ jobs:
       - name: Verify publish order and tiers
         run: python3 scripts/verify-publish-order.py
 
+      - name: Install YAML validation dependency
+        run: python3 -m pip install --user PyYAML==6.0.3
+
       - name: Verify rewrite publication readiness
         if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
         run: python3 scripts/verify-rewrite-release.py --publish-preflight

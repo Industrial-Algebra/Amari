@@ -40,7 +40,11 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
-import yaml
+
+try:
+    import yaml
+except ImportError:  # --index-state remains stdlib-only
+    yaml = None
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CI = ROOT / ".github/workflows/ci.yml"
@@ -61,6 +65,8 @@ Z3_JOB = "test-z3-vendored"
 
 
 def validate_yaml_documents():
+    if yaml is None:
+        return ["PyYAML 6.0.3 is required for workflow validation"]
     errors = []
     for path in (CI, PUBLISH):
         try:
@@ -417,6 +423,20 @@ def cargo_commands(job_text):
     return commands
 
 
+def has_function_scoped_cargo(step):
+    depth = 0
+    for raw in step.splitlines():
+        stripped = raw.strip()
+        if re.search(r"\(\)\s*\{\s*$", stripped):
+            depth += 1
+            continue
+        if "cargo" in stripped and depth > 0:
+            return True
+        if stripped == "}" and depth > 0:
+            depth -= 1
+    return False
+
+
 def has_conditional_cargo(step):
     depth = 0
     for raw in step.splitlines():
@@ -508,6 +528,10 @@ def validate_ci(text):
             for step in step_bodies(body):
                 if command not in cargo_commands(step):
                     continue
+                if has_function_scoped_cargo(step):
+                    errors.append(
+                        f"{job}: required Cargo command must not be function-scoped: `{command}`"
+                    )
                 if has_conditional_cargo(step):
                     errors.append(
                         f"{job}: required Cargo command must be top-level: `{command}`"
@@ -532,6 +556,12 @@ def validate_ci(text):
                 errors.append(f"{job}: unexpected rewrite command `{command}`")
 
     for job, body in jobs.items():
+        if (
+            job != Z3_JOB
+            and re.search(r"working-directory:\s*(?:vendor/z3|[^\n]*amari-z3)", body)
+            and cargo_commands(body)
+        ):
+            errors.append(f"{job}: solver provider working-directory is not allowed")
         for command in cargo_commands(body):
             if is_smt_command(command) and job != Z3_JOB:
                 errors.append(
@@ -547,7 +577,7 @@ def validate_ci(text):
 # ---------------------------------------------------------------------------
 def parse_tiers(text=None):
     workflow = text or PUBLISH.read_text()
-    assignments = re.findall(r'(?m)^\s*TIERS\s*(\+?=)', workflow)
+    assignments = re.findall(r'(?m)^\s*TIERS(?:\[[^\]]+\])?\s*(\+?=)', workflow)
     if assignments != ["="]:
         raise AssertionError("publish TIERS must have exactly one initializer")
     match = re.search(r"TIERS=\(\n(?P<body>.*?)\n\s*\)", workflow, re.DOTALL)
@@ -644,6 +674,15 @@ def reject_json_constant(value):
     raise ValueError(f"non-JSON numeric constant {value!r}")
 
 
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field {key!r}")
+        result[key] = value
+    return result
+
+
 def index_state(body, version, crate_name=None):
     """Consume a full sparse-index response and classify one exact version."""
     if not valid_semver(version):
@@ -653,7 +692,11 @@ def index_state(body, version, crate_name=None):
     for line in body.split("\n"):
         if not line.strip(" \t\r"):
             continue
-        row = json.loads(line, parse_constant=reject_json_constant)
+        row = json.loads(
+            line,
+            parse_constant=reject_json_constant,
+            object_pairs_hook=unique_json_object,
+        )
         if not isinstance(row, dict):
             raise ValueError("sparse-index row must be a JSON object")
         if not isinstance(row.get("vers"), str) or not row["vers"]:
@@ -666,6 +709,11 @@ def index_state(body, version, crate_name=None):
             raise ValueError(
                 f"sparse-index row name {row.get('name')!r} != {crate_name!r}"
             )
+        if crate_name is not None and (
+            not isinstance(row.get("cksum"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", row["cksum"]) is None
+        ):
+            raise ValueError("sparse-index row requires a 64-hex `cksum`")
         records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
@@ -897,7 +945,6 @@ def step_run_values(step):
 
 
 def publish_condition_errors(text):
-    jobs = job_bodies(text)
     errors = []
     if "--max-time \"$max_time\"" not in text:
         errors.append("sparse-index curl must bound each request by max_time")
@@ -911,57 +958,64 @@ def publish_condition_errors(text):
         errors.append("publication must resolve package versions through Cargo metadata")
     if 'grep "^version"' in text:
         errors.append("publication must not resolve versions with a manifest grep")
-    predicate = (
-        "github.event.inputs.publish_crates == 'true' || "
-        "startsWith(github.ref, 'refs/tags/v')"
+    if yaml is None:
+        errors.append("PyYAML 6.0.3 is required for publish-gate validation")
+        return errors
+    try:
+        document = yaml.safe_load(text)
+        jobs = document["jobs"]
+    except Exception as error:  # noqa: BLE001 - YAML diagnostics vary
+        errors.append(f"publish.yml is not a parseable job mapping: {error}")
+        return errors
+
+    crates_if = (
+        "${{ github.event.inputs.publish_crates == 'true' || "
+        "startsWith(github.ref, 'refs/tags/v') }}"
     )
-    expected_crates = "if: ${{ " + predicate + " }}"
-    expected_npm = (
-        "if: ${{ github.event.inputs.publish_npm == 'true' || "
+    npm_if = (
+        "${{ github.event.inputs.publish_npm == 'true' || "
         "startsWith(github.ref, 'refs/tags/v') }}"
     )
     validate = jobs.get("validate")
-    if validate is None:
+    if not isinstance(validate, dict):
         errors.append("publish workflow is missing validate")
     else:
-        if any(
-            re.match(r'^    ["\']?continue-on-error["\']?\s*:', line)
-            for line in validate.splitlines()
-        ):
+        if "continue-on-error" in validate:
             errors.append("validate must not use job-level continue-on-error")
-        step = step_lines(validate, "Verify rewrite publication readiness")
-        actual = step_condition(validate, "Verify rewrite publication readiness")
-        if actual != expected_crates:
-            errors.append(
-                f"preflight condition {actual!r} != expected {expected_crates!r}"
-            )
-        expected_command = "python3 scripts/verify-rewrite-release.py --publish-preflight"
-        if step is None or expected_command not in step_run_values(step):
-            errors.append("preflight step must run exactly the strict verifier command")
-        if step is not None and any(
-            re.match(r'^\s*-?\s*["\']?continue-on-error["\']?\s*:', line)
-            for line in step
-        ):
-            errors.append("preflight must not use continue-on-error")
+        steps = validate.get("steps", [])
+        step = next(
+            (
+                candidate
+                for candidate in steps
+                if isinstance(candidate, dict)
+                and candidate.get("name") == "Verify rewrite publication readiness"
+            ),
+            None,
+        )
+        if step is None:
+            errors.append("validate is missing the strict preflight step")
+        else:
+            if step.get("if") != crates_if:
+                errors.append("preflight condition does not match the crates.io predicate")
+            if step.get("run") != (
+                "python3 scripts/verify-rewrite-release.py --publish-preflight"
+            ):
+                errors.append("preflight step must run exactly the strict verifier command")
+            if "continue-on-error" in step:
+                errors.append("preflight must not use continue-on-error")
+
     for name in ("publish-crates", "build-wasm", "publish-npm"):
-        body = jobs.get(name)
-        if body is None:
+        job = jobs.get(name)
+        if not isinstance(job, dict):
             errors.append(f"publish workflow is missing {name}")
             continue
-        if not any(
-            re.match(r'^    ["\']?needs["\']?\s*:\s*validate\s*$', line)
-            for line in body.splitlines()
-        ):
+        if job.get("needs") != "validate":
             errors.append(f"{name} must depend on validate")
-        if any(
-            re.match(r'^    ["\']?continue-on-error["\']?\s*:', line)
-            for line in body.splitlines()
-        ):
+        if "continue-on-error" in job:
             errors.append(f"{name} must not use continue-on-error")
-        expected = expected_crates if name == "publish-crates" else expected_npm
-        actual = job_condition(body)
-        if actual != expected:
-            errors.append(f"{name} condition {actual!r} != expected {expected!r}")
+        expected = crates_if if name == "publish-crates" else npm_if
+        if job.get("if") != expected:
+            errors.append(f"{name} condition does not match its publication predicate")
     return errors
 
 
@@ -1008,7 +1062,7 @@ def index_self_test():
     assert index_state('{"vers":"1.0.0","yanked":false}\n', "1.0.0") == "active"
     assert index_state('{"vers":"1.0.0","yanked":true}\n', "1.0.0") == "yanked"
     assert index_state('{"vers":"0.9.0","yanked":false}\n', "1.0.0") == "missing"
-    bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false}\n'
+    bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false,"cksum":"0000000000000000000000000000000000000000000000000000000000000000"}\n'
     assert index_state(bound, "0.20.2", "amari-z3") == "active"
     for wrong in (
         ('{"name":"other","vers":"0.20.2","yanked":false}\n', "0.20.2"),
@@ -1292,6 +1346,19 @@ def run_self_test():
     )
     expect_ci_rejected(conditional_row, "a conditional required Cargo row")
 
+    uncalled_function = real.replace(
+        "      - name: Run rewrite feature matrix\n        run: |\n",
+        "      - name: Run rewrite feature matrix\n        run: |\n"
+        "          matrix() {\n",
+        1,
+    ).replace(
+        "          cargo test -p amari-rewrite --features completion,neural,network,holographic-guidance\n",
+        "          cargo test -p amari-rewrite --features completion,neural,network,holographic-guidance\n"
+        "          }\n",
+        1,
+    )
+    expect_ci_rejected(uncalled_function, "an uncalled function containing required rows")
+
     path_cargo = real.replace(
         "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
         "        run: \"$HOME/.cargo/bin/cargo\" test -p amari-rewrite --features smt\n",
@@ -1336,6 +1403,18 @@ def run_self_test():
     )
     expect_ci_rejected(provider_build, "a direct provider build job")
 
+    provider_workdir = real.replace(
+        "  msrv:\n",
+        "  provider-workdir:\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - working-directory: vendor/z3\n"
+        "        run: cargo test --features vendored\n\n"
+        "  msrv:\n",
+        1,
+    )
+    expect_ci_rejected(provider_workdir, "a provider working-directory job")
+
     disabled_errexit = real.replace(
         "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
         "          set -euo pipefail\n          set +e\n"
@@ -1376,6 +1455,24 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: unindented heredoc YAML was accepted")
+
+    duplicate_yanked = (
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"yanked":true,"cksum":"0000000000000000000000000000000000000000000000000000000000000000"}'
+    )
+    try:
+        index_state(duplicate_yanked, "0.20.2", "amari-z3")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("self-test: duplicate yanked fields were accepted")
+    missing_checksum = '{"name":"amari-z3","vers":"0.20.2","yanked":false}'
+    try:
+        index_state(missing_checksum, "0.20.2", "amari-z3")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("self-test: missing checksum was accepted")
 
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
@@ -1496,6 +1593,12 @@ def run_self_test():
     if not publish_condition_errors(spaced_validate_continue):
         raise AssertionError("self-test: whitespace-colon continue-on-error was accepted")
 
+    escaped_validate_continue = publish.replace(
+        "  validate:\n", "  validate:\n    \"\\u0063ontinue-on-error\": true\n", 1
+    )
+    if not publish_condition_errors(escaped_validate_continue):
+        raise AssertionError("self-test: Unicode-escaped continue-on-error was accepted")
+
     unbounded_curl = publish.replace(' --max-time "$max_time"', "", 1)
     if not publish_condition_errors(unbounded_curl):
         raise AssertionError("self-test: unbounded sparse-index curl was accepted")
@@ -1534,6 +1637,18 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: appended TIERS assignment was accepted")
+
+    indexed_tiers = publish.replace(
+        "          )\n\n          sparse_index_url()",
+        "          )\n          TIERS[10]=\"amari-wasm\"\n\n          sparse_index_url()",
+        1,
+    )
+    try:
+        parse_tiers(indexed_tiers)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: indexed TIERS assignment was accepted")
 
     nested_run = publish.replace(
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
