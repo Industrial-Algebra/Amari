@@ -67,6 +67,8 @@ Z3_JOB = "test-z3-vendored"
 def validate_yaml_documents():
     if yaml is None:
         return ["PyYAML 6.0.3 is required for workflow validation"]
+    if yaml.__version__ != "6.0.3":
+        return [f"PyYAML 6.0.3 is required, found {yaml.__version__}"]
     errors = []
     for path in (CI, PUBLISH):
         try:
@@ -500,8 +502,8 @@ def validate_ci(text):
         errors.append("ci.yml must expose the isolated validation target through PYTHONPATH")
     if 'rm -rf "$RUNNER_TEMP/amari-verify-python"' not in text:
         errors.append("ci.yml must remove stale validation targets before provisioning")
-    if 'assert yaml.__version__ == "6.0.3"' not in text:
-        errors.append("ci.yml must verify the imported PyYAML version")
+    if 'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)' not in text:
+        errors.append("ci.yml must exit nonzero for an incorrect PyYAML version")
     jobs = job_bodies(text)
     if REWRITE_FEATURES_JOB not in jobs:
         errors.append(f"ci.yml is missing the `{REWRITE_FEATURES_JOB}` job")
@@ -548,6 +550,8 @@ def validate_ci(text):
         if job == Z3_JOB:
             if 'if "$@"; then' not in body:
                 errors.append("SMT row helper must execute the unguarded Cargo row")
+            if body.count("status=$?") != 1:
+                errors.append("SMT row helper must capture the row status exactly once")
             if 'return "$status"' not in body or "status=$?" not in body:
                 errors.append("SMT row helper must capture and return the row status")
             if re.search(r"return\s+(?:0|\"0\"|'0')(?:\s|$)", body):
@@ -597,8 +601,12 @@ def validate_ci(text):
                 errors.append(f"{job}: unexpected rewrite command `{command}`")
 
     for job, body in jobs.items():
-        if job != Z3_JOB and cargo_commands(body):
-            job_document = parsed_jobs.get(job, {})
+        commands = set(cargo_commands(body))
+        job_document = parsed_jobs.get(job, {})
+        for step in job_document.get("steps", []):
+            if isinstance(step, dict) and isinstance(step.get("run"), str):
+                commands.update(cargo_commands(step["run"]))
+        if job != Z3_JOB and commands:
             workdirs = [
                 parsed_defaults.get("run", {}).get("working-directory"),
                 job_document.get("working-directory"),
@@ -616,7 +624,7 @@ def validate_ci(text):
                 if normalized.startswith("vendor/z3") or "amari-z3" in normalized:
                     errors.append(f"{job}: solver provider working-directory is not allowed")
                     break
-        for command in cargo_commands(body):
+        for command in commands:
             if is_smt_command(command) and job != Z3_JOB:
                 errors.append(
                     f"{job}: SMT/all-features command must only run in "
@@ -739,12 +747,36 @@ def unique_json_object(pairs):
     return result
 
 
+VERSION_REQ_PART = re.compile(
+    r"(?:=|\^|~|>=|<=|>|<)?\s*"
+    r"((?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){0,2})"
+    r"(?:\.\*)?"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+
+
+def valid_version_req(requirement):
+    if requirement == "*":
+        return True
+    for part in requirement.split(","):
+        match = VERSION_REQ_PART.fullmatch(part.strip())
+        if match is None:
+            return False
+        core = match.group(1)
+        if any(int(component) > 18_446_744_073_709_551_615 for component in core.split(".")):
+            return False
+    return True
+
+
 def validate_index_dependency(dependency):
     if not isinstance(dependency, dict):
         raise ValueError("index dependency must be an object")
     for key in ("name", "req"):
         if not isinstance(dependency.get(key), str) or not dependency[key]:
             raise ValueError(f"index dependency requires a non-empty string {key}")
+    if not valid_version_req(dependency["req"]):
+        raise ValueError(f"invalid Cargo version requirement {dependency['req']!r}")
     if not isinstance(dependency.get("features"), list) or any(
         not isinstance(feature, str) for feature in dependency["features"]
     ):
@@ -1041,8 +1073,8 @@ def publish_condition_errors(text):
         errors.append("publish.yml must expose the isolated validation target through PYTHONPATH")
     if 'rm -rf "$RUNNER_TEMP/amari-verify-python"' not in text:
         errors.append("publish.yml must remove stale validation targets before provisioning")
-    if 'assert yaml.__version__ == "6.0.3"' not in text:
-        errors.append("publish.yml must verify the imported PyYAML version")
+    if 'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)' not in text:
+        errors.append("publish.yml must exit nonzero for an incorrect PyYAML version")
     if "--max-time \"$max_time\"" not in text:
         errors.append("sparse-index curl must bound each request by max_time")
     if 'index_state "$crate" "$version" "$remaining"' not in text:
@@ -1055,6 +1087,8 @@ def publish_condition_errors(text):
         errors.append("publication must iterate exactly the validated TIERS array")
     if text.count('for crate in $tier; do') != 1:
         errors.append("publication must iterate exactly each tier's validated word list")
+    if re.search(r"(?m)^\s*tier\s*(?:\+?=)", text):
+        errors.append("publication must not mutate tier contents during iteration")
     if "cargo metadata --format-version 1 --all-features > \"$PACKAGE_METADATA\"" not in text:
         errors.append("publication must resolve package versions through Cargo metadata")
     if 'grep "^version"' in text:
@@ -1490,6 +1524,22 @@ def run_self_test():
     )
     expect_ci_rejected(folded_third, "a folded third-job SMT command")
 
+    quoted_folded = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        - \"run\": >-\n"
+        "          cargo test -p amari-rewrite --features smt\n",
+        1,
+    )
+    expect_ci_rejected(quoted_folded, "a quoted folded run key")
+
+    indented_folded = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: >2-\n"
+        "          cargo test -p amari-rewrite --features smt\n",
+        1,
+    )
+    expect_ci_rejected(indented_folded, "an indentation-indicator folded run")
+
     quoted_job = real.replace(
         "  msrv:\n",
         "  \"smt-smoke\":\n"
@@ -1559,6 +1609,9 @@ def run_self_test():
     guarded_helper = real.replace('if "$@"; then', 'if "$@" || true; then', 1)
     expect_ci_rejected(guarded_helper, "a helper with a guarded Cargo call")
 
+    duplicate_status = real.replace("status=$?", "status=$?\n            status=$?", 1)
+    expect_ci_rejected(duplicate_status, "a duplicated status capture")
+
     disabled_step = real.replace(
         "      - name: Run rewrite feature matrix\n        run: |\n",
         "      - name: Run rewrite feature matrix\n"
@@ -1601,8 +1654,8 @@ def run_self_test():
     if not publish_condition_errors(stale_target):
         raise AssertionError("self-test: stale validation target was accepted")
     unchecked_version = publish.replace(
-        'assert yaml.__version__ == "6.0.3", yaml.__version__',
-        'assert yaml.__version__',
+        'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)',
+        'sys.exit(0)',
         1,
     )
     if not publish_condition_errors(unchecked_version):
@@ -1613,6 +1666,12 @@ def run_self_test():
     )
     if not publish_condition_errors(outer_loop):
         raise AssertionError("self-test: outer-loop schedule mutation was accepted")
+
+    tier_mutation = publish.replace(
+        'for crate in $tier; do', 'tier+=" amari-wasm"\n            for crate in $tier; do', 1
+    )
+    if not publish_condition_errors(tier_mutation):
+        raise AssertionError("self-test: tier+= schedule mutation was accepted")
 
     invalid_yaml = publish.replace("          import json\n", "import json\n", 1)
     try:
@@ -1660,6 +1719,22 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: null dependency was accepted")
+    invalid_req = (
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"cksum":"0000000000000000000000000000000000000000000000000000000000000000",'
+        '"deps":[{"name":"dep","req":"not-a-cargo-req","features":[],'
+        '"optional":false,"default_features":true,"target":null,'
+        '"kind":"normal","registry":null,"package":null}],"features":{}}'
+    )
+    try:
+        index_state(invalid_req, "0.20.2", "amari-z3")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("self-test: invalid Cargo requirement was accepted")
+    for valid in ("*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", ">=1.2, <2"):
+        if not valid_version_req(valid):
+            raise AssertionError(f"self-test: valid Cargo requirement rejected: {valid}")
 
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
