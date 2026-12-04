@@ -623,6 +623,7 @@ def validate_ci(text):
             "<<" in provisioning_run
             or "python3 -m pip install" not in provisioning_run
             or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
+            or '>> "$GITHUB_ENV"' not in provisioning_run
         ):
             errors.append("YAML provisioning must execute installation and export PYTHONPATH")
         if verify.get("if") != "matrix.rust == 'stable'":
@@ -954,15 +955,29 @@ def valid_version_req(requirement):
 def valid_cargo_target(target):
     if target is None:
         return True
-    if not isinstance(target, str) or any(character.isspace() for character in target):
+    if not isinstance(target, str):
         return False
     if target.startswith("cfg("):
-        return (
-            target.endswith(")")
-            and len(target) > len("cfg()")
-            and target.count("(") == target.count(")")
-        )
-    return "(" not in target and ")" not in target
+        if not target.endswith(")") or len(target) <= len("cfg()"):
+            return False
+        inner = target[4:-1].strip()
+        if not inner or re.fullmatch(r"[!&|,\s]+", inner):
+            return False
+        depth = 0
+        for character in inner:
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth < 0:
+                    return False
+            elif not (
+                character.isalnum()
+                or character in "_.,!&| \t\""
+            ):
+                return False
+        return depth == 0
+    return not any(character.isspace() or character in "()" for character in target)
 
 
 def valid_registry_url(registry):
@@ -970,10 +985,11 @@ def valid_registry_url(registry):
         return True
     if not isinstance(registry, str):
         return False
-    return re.fullmatch(
-        r"(?:https?|sparse\+https?|registry\+https?|file|sparse\+file|git\+https|git\+file)://\S+",
+    match = re.fullmatch(
+        r"(?:https?|sparse\+https?|registry\+https?|file|sparse\+file|git\+https|git\+file)://(\S+)",
         registry,
-    ) is not None
+    )
+    return match is not None and not match.group(1).startswith(("?", "#"))
 
 
 def validate_index_dependency(dependency):
@@ -1238,12 +1254,14 @@ def read_plan_file_with_digest(metadata, path):
         if len(fields) != 4:
             raise AssertionError(f"malformed plan record {line!r}")
         tier, name, version, directory = fields
+        if not tier.isascii() or not tier.isdigit() or str(int(tier)) != tier:
+            raise AssertionError(f"non-canonical plan tier {tier!r}")
         if not directory:
             raise AssertionError("plan record directory must not be empty")
         if directory != "." and (
             directory.startswith("/")
             or directory.endswith("/")
-            or any(part in {".", ".."} for part in pathlib.PurePosixPath(directory).parts)
+            or any(part in {".", "..", ""} for part in directory.split("/"))
         ):
             raise AssertionError(f"non-canonical plan directory {directory!r}")
         manifest = (ROOT / directory / "Cargo.toml").resolve()
@@ -1431,6 +1449,10 @@ def publish_condition_errors(text):
         errors.append("publication must exit nonzero on preflight failure")
     if re.search(r"\|\|\s*(?::|true)(?=\s|$)", text):
         errors.append("publication commands must not mask preflight or digest failures")
+    for line in text.splitlines():
+        stripped = line.strip()
+        if re.match(r"set(?:\s|$)", stripped) and stripped != "set -euo pipefail":
+            errors.append(f"publication must not change shell failure policy: {stripped}")
     if yaml is None:
         errors.append("PyYAML 6.0.3 is required for publish-gate validation")
         return errors
@@ -1486,6 +1508,7 @@ def publish_condition_errors(text):
                     "<<" in provisioning_run
                     or "python3 -m pip install" not in provisioning_run
                     or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
+                    or '>> "$GITHUB_ENV"' not in provisioning_run
                 ):
                     errors.append("publish YAML provisioning must execute installation and export PYTHONPATH")
                 if "continue-on-error" in install:
@@ -1648,6 +1671,10 @@ def index_self_test():
     assert index_state('{"vers":"0.9.0","yanked":false}\n', "1.0.0") == "missing"
     bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false,"cksum":"0000000000000000000000000000000000000000000000000000000000000000","deps":[],"features":{}}\n'
     assert index_state(bound, "0.20.2", "amari-z3") == "active"
+    if valid_cargo_target("cfg(!)") or valid_registry_url("https://?query"):
+        raise AssertionError("self-test: invalid target/registry was accepted")
+    if not valid_cargo_target("cfg(any(unix, windows))"):
+        raise AssertionError("self-test: valid cfg expression was rejected")
     if not valid_rust_version("1") or not valid_rust_version(" 1.89 "):
         raise AssertionError("self-test: valid Rust version was rejected")
     for wrong in (
@@ -2191,6 +2218,9 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(inert_provisioning, "an inert provisioning heredoc")
+
+    redirected_export = real.replace('>> "$GITHUB_ENV"', ">> /dev/null", 1)
+    expect_ci_rejected(redirected_export, "a provisioning export to /dev/null")
     soft_verifier = real.replace(
         "      - name: Verify rewrite release gates\n",
         "      - name: Verify rewrite release gates\n"
@@ -2236,6 +2266,9 @@ def run_self_test():
     )
     if not publish_condition_errors(publish_inert):
         raise AssertionError("self-test: inert publish provisioning was accepted")
+    publish_redirect = publish.replace('>> "$GITHUB_ENV"', ">> /dev/null", 1)
+    if not publish_condition_errors(publish_redirect):
+        raise AssertionError("self-test: publish export to /dev/null was accepted")
     publish_step_override = publish.replace(
         "      - name: Verify rewrite publication readiness\n",
         "      - name: Verify rewrite publication readiness\n"
@@ -2309,6 +2342,9 @@ def run_self_test():
     masked_exit = publish.replace("            exit 1", "            :", 1)
     if not publish_condition_errors(masked_exit):
         raise AssertionError("self-test: masked preflight exit was accepted")
+    soft_digest = publish.replace("set -euo pipefail", "set +e", 1)
+    if not publish_condition_errors(soft_digest):
+        raise AssertionError("self-test: disabled digest failure policy was accepted")
     uppercase_output = publish.replace("plan_sha256=", "PLAN_SHA256=", 1)
     if not publish_condition_errors(uppercase_output):
         raise AssertionError("self-test: incorrectly named plan output was accepted")
@@ -2776,6 +2812,20 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: non-canonical plan directory was accepted")
+    plan_path.write_text(plan_output.getvalue().replace("1\tamari-core", "01\tamari-core", 1))
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: non-canonical plan tier was accepted")
+    plan_path.write_text(plan_output.getvalue().replace("vendor/z3-sys", "vendor/./z3-sys", 1))
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: dotted plan directory was accepted")
     plan_path.unlink()
 
     smoke_features = copy.deepcopy(metadata)
