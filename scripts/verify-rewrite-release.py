@@ -624,7 +624,7 @@ def validate_ci(text):
             "<<" in provisioning_run
             or "python3 -m pip install" not in provisioning_run
             or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
-            or '>> "$GITHUB_ENV"' not in provisioning_run
+            or 'echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"' not in provisioning_run
         ):
             errors.append("YAML provisioning must execute installation and export PYTHONPATH")
         if verify.get("if") != "matrix.rust == 'stable'":
@@ -964,6 +964,8 @@ def valid_cargo_target(target):
         inner = target[4:-1].strip()
         if not inner or re.fullmatch(r"[!&|,\s]+", inner):
             return False
+        if re.search(r"\b(?:unix|windows)\s+(?:unix|windows)\b", inner):
+            return False
         if "=" in inner:
             for match in re.finditer("=", inner):
                 remainder = inner[match.end() :].lstrip()
@@ -979,7 +981,7 @@ def valid_cargo_target(target):
                     return False
             elif not (
                 character.isalnum()
-                or character in "_.,!&|= \t\""
+                or character in "_.,!&|=- \t\""
             ):
                 return False
         return depth == 0
@@ -996,6 +998,10 @@ def valid_registry_url(registry):
         registry,
     )
     if match is None or match.group(1).startswith((":", "?", "#")):
+        return False
+    if any(ord(character) < 32 or ord(character) == 127 for character in registry):
+        return False
+    if re.search(r"%0[0-9a-fA-F]", registry):
         return False
     try:
         parts = urllib.parse.urlsplit(registry)
@@ -1428,6 +1434,8 @@ def publish_condition_errors(text):
         errors.append("publication must reject a digest mismatch with an explicit branch")
     if "Plan digest mismatch" not in text:
         errors.append("publication must exit nonzero on digest mismatch")
+    if not re.search(r"Plan digest mismatch.*\n\s*exit 1", text):
+        errors.append("digest mismatch must terminate with exit 1")
     digest_check = 'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"'
     plan_loop = "while IFS=$'\\t' read -r tier crate version dir; do"
     if digest_check in text and plan_loop in text and (
@@ -1537,7 +1545,7 @@ def publish_condition_errors(text):
                     "<<" in provisioning_run
                     or "python3 -m pip install" not in provisioning_run
                     or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
-                    or '>> "$GITHUB_ENV"' not in provisioning_run
+                    or 'echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"' not in provisioning_run
                 ):
                     errors.append("publish YAML provisioning must execute installation and export PYTHONPATH")
                 if "continue-on-error" in install:
@@ -1596,6 +1604,10 @@ def publish_condition_errors(text):
             )
             if emit_shell is not None and emit_shell != "bash":
                 errors.append("plan emission must use bash")
+            emit_environment = emit_step.get("env", {})
+            for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+                if emit_environment.get(variable) not in ("", None):
+                    errors.append(f"plan emission {variable} must be empty")
         if not isinstance(upload_step, dict):
             errors.append("validate is missing the plan upload step")
         else:
@@ -1670,6 +1682,10 @@ def publish_condition_errors(text):
                     )
                     if publish_shell is not None and publish_shell != "bash":
                         errors.append("publication must use bash")
+                    publish_environment = publish_step.get("env", {})
+                    for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+                        if publish_environment.get(variable) not in ("", None):
+                            errors.append(f"publication {variable} must be empty")
     return errors
 
 
@@ -1726,6 +1742,12 @@ def index_self_test():
         raise AssertionError("self-test: valid keyed cfg was rejected")
     if not valid_cargo_target('cfg(all(unix, target_os = "linux"))'):
         raise AssertionError("self-test: nested keyed cfg was rejected")
+    if not valid_cargo_target('cfg(target_feature = "crt-static")'):
+        raise AssertionError("self-test: hyphenated cfg value was rejected")
+    if valid_cargo_target("cfg(any(unix windows))"):
+        raise AssertionError("self-test: missing-cfg-comma was accepted")
+    if valid_registry_url("https://example%00.invalid"):
+        raise AssertionError("self-test: encoded-NUL registry was accepted")
     if valid_registry_url("https://example.com:badport"):
         raise AssertionError("self-test: invalid registry port was accepted")
     if valid_cargo_target("cfg(os = linux)"):
@@ -2278,6 +2300,9 @@ def run_self_test():
 
     redirected_export = real.replace('>> "$GITHUB_ENV"', ">> /dev/null", 1)
     expect_ci_rejected(redirected_export, "a provisioning export to /dev/null")
+
+    wrong_export = real.replace('echo "PYTHONPATH=', 'echo "NOT_PYTHONPATH=', 1)
+    expect_ci_rejected(wrong_export, "a NOT_PYTHONPATH export")
     soft_verifier = real.replace(
         "      - name: Verify rewrite release gates\n",
         "      - name: Verify rewrite release gates\n"
@@ -2326,6 +2351,11 @@ def run_self_test():
     publish_redirect = publish.replace('>> "$GITHUB_ENV"', ">> /dev/null", 1)
     if not publish_condition_errors(publish_redirect):
         raise AssertionError("self-test: publish export to /dev/null was accepted")
+    publish_wrong_export = publish.replace(
+        'echo "PYTHONPATH=', 'echo "NOT_PYTHONPATH=', 1
+    )
+    if not publish_condition_errors(publish_wrong_export):
+        raise AssertionError("self-test: publish NOT_PYTHONPATH export was accepted")
     publish_step_override = publish.replace(
         "      - name: Verify rewrite publication readiness\n",
         "      - name: Verify rewrite publication readiness\n"
@@ -2423,6 +2453,13 @@ def run_self_test():
     masked_exit = publish.replace("            exit 1", "            :", 1)
     if not publish_condition_errors(masked_exit):
         raise AssertionError("self-test: masked preflight exit was accepted")
+    masked_digest_exit = publish.replace(
+        'Plan digest mismatch" >&2\n            exit 1',
+        'Plan digest mismatch" >&2\n            :',
+        1,
+    )
+    if not publish_condition_errors(masked_digest_exit):
+        raise AssertionError("self-test: masked digest exit was accepted")
     soft_digest = publish.replace("set -euo pipefail", "set +e", 1)
     if not publish_condition_errors(soft_digest):
         raise AssertionError("self-test: disabled digest failure policy was accepted")
@@ -2723,6 +2760,24 @@ def run_self_test():
     )
     if not publish_condition_errors(emitter_shell):
         raise AssertionError("self-test: no-execute plan emitter was accepted")
+    emitter_noexec = publish.replace(
+        "      - name: Emit validated rewrite publication plan\n",
+        "      - name: Emit validated rewrite publication plan\n"
+        "        env:\n"
+        "          SHELLOPTS: noexec\n",
+        1,
+    )
+    if not publish_condition_errors(emitter_noexec):
+        raise AssertionError("self-test: emitter noexec override was accepted")
+    publisher_noexec = publish.replace(
+        "      - name: Publish crates to crates.io\n",
+        "      - name: Publish crates to crates.io\n"
+        "        env:\n"
+        "          SHELLOPTS: noexec\n",
+        1,
+    )
+    if not publish_condition_errors(publisher_noexec):
+        raise AssertionError("self-test: publisher noexec override was accepted")
     publisher_shell = publish.replace(
         "      - name: Publish crates to crates.io\n",
         "      - name: Publish crates to crates.io\n"
