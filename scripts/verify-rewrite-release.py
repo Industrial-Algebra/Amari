@@ -296,7 +296,7 @@ def job_bodies(text):
     jobs = {}
     current = None
     for line in lines[start + 1 :]:
-        match = re.match(r"^  ([A-Za-z0-9_-]+):(?:\s+#.*)?$", line)
+        match = re.match(r'^  ["\']?([A-Za-z0-9_-]+)["\']?\s*:(?:\s+#.*)?$', line)
         if match:
             current = match.group(1)
             jobs[current] = []
@@ -478,7 +478,7 @@ def validate_ci(text):
             for step in step_bodies(body):
                 if command not in cargo_commands(step):
                     continue
-                if re.search(r"\bcargo\b.*(?:\|\||&&|;)", step):
+                if re.search(r"\bcargo\b.*(?:\|\||&&|;|&)", step):
                     errors.append(
                         f"{job}: required Cargo command must not be guarded: `{command}`"
                     )
@@ -511,12 +511,19 @@ def validate_ci(text):
 # ---------------------------------------------------------------------------
 # Publish tiers
 # ---------------------------------------------------------------------------
-def parse_tiers():
-    workflow = PUBLISH.read_text()
+def parse_tiers(text=None):
+    workflow = text or PUBLISH.read_text()
     match = re.search(r"TIERS=\(\n(?P<body>.*?)\n\s*\)", workflow, re.DOTALL)
     if match is None:
         raise AssertionError("publish workflow TIERS array not found")
-    lines = re.findall(r'^\s*"([^"]+)"\s*$', match.group("body"), re.MULTILINE)
+    lines = []
+    for line in match.group("body").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        tier = re.fullmatch(r'\s*"([^"]+)"(?:\s*#.*)?', line)
+        if tier is None:
+            raise AssertionError(f"unparsed publish tier row {line.strip()!r}")
+        lines.append(tier.group(1))
     if not lines:
         raise AssertionError("publish workflow TIERS array is empty")
     return [line.split() for line in lines]
@@ -607,8 +614,7 @@ def index_state(body, version, crate_name=None):
     states = []
     records = 0
     for line in body.split("\n"):
-        line = line.strip()
-        if not line:
+        if not line.strip():
             continue
         row = json.loads(line, parse_constant=reject_json_constant)
         if not isinstance(row, dict):
@@ -864,6 +870,10 @@ def publish_condition_errors(text):
         errors.append("index polling must recheck the deadline after lookup")
     if 'sleep "$remaining"' not in text:
         errors.append("index polling must cap sleep to the remaining deadline")
+    if "cargo metadata --format-version 1 --all-features > \"$PACKAGE_METADATA\"" not in text:
+        errors.append("publication must resolve package versions through Cargo metadata")
+    if 'grep "^version"' in text:
+        errors.append("publication must not resolve versions with a manifest grep")
     predicate = (
         "github.event.inputs.publish_crates == 'true' || "
         "startsWith(github.ref, 'refs/tags/v')"
@@ -1000,6 +1010,7 @@ def index_self_test():
         "[]",
         '{"name":"amari-z3","vers":"1.0.0","yanked":false,"features":NaN}',
         '{"name":"amari-z3","vers":"1.0.0","yanked":false}\u2028{"name":"amari-z3","vers":"1.0.0","yanked":false}',
+        '\u00a0{"name":"amari-z3","vers":"1.0.0","yanked":false}',
     ):
         try:
             index_state(invalid, "1.0.0")
@@ -1222,6 +1233,13 @@ def run_self_test():
     )
     expect_ci_rejected(and_guarded_row, "an AND-guarded required Cargo row")
 
+    background_row = real.replace(
+        "          cargo test -p amari-rewrite --features completion\n",
+        "          cargo test -p amari-rewrite --features completion &\n          wait\n",
+        1,
+    )
+    expect_ci_rejected(background_row, "a background required Cargo row")
+
     path_cargo = real.replace(
         "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
         "        run: \"$HOME/.cargo/bin/cargo\" test -p amari-rewrite --features smt\n",
@@ -1243,6 +1261,17 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(extra_job, "a commented third SMT job")
+
+    quoted_job = real.replace(
+        "  msrv:\n",
+        "  \"smt-smoke\":\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: cargo check -p amari-rewrite --features smt\n\n"
+        "  msrv:\n",
+        1,
+    )
+    expect_ci_rejected(quoted_job, "a quoted third SMT job")
 
     disabled_errexit = real.replace(
         "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
@@ -1403,6 +1432,25 @@ def run_self_test():
     uncapped_sleep = publish.replace('sleep "$remaining"', "sleep 10", 1)
     if not publish_condition_errors(uncapped_sleep):
         raise AssertionError("self-test: uncapped index sleep was accepted")
+
+    grep_version = publish.replace(
+        "          PACKAGE_METADATA=$(mktemp)\n",
+        "          PACKAGE_METADATA=$(mktemp)\n"
+        "          grep \"^version\" amari-rewrite/Cargo.toml\n",
+        1,
+    )
+    if not publish_condition_errors(grep_version):
+        raise AssertionError("self-test: manifest-grep version resolution was accepted")
+
+    unparsed_tier = publish.replace(
+        'amari-z3-sys"', 'amari-z3-sys"\n                amari-z3', 1
+    )
+    try:
+        parse_tiers(unparsed_tier)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: unparsed publish tier row was accepted")
 
     nested_run = publish.replace(
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
