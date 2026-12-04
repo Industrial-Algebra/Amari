@@ -31,6 +31,7 @@ and prints exactly ``active``, ``yanked``, or ``missing``.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import pathlib
 import re
@@ -140,6 +141,13 @@ def verify_manifest(metadata):
         package = local.get(provider)
         if package is None:
             continue
+        expected_manifest = (ROOT / WORKFLOW_DIRS[provider] / "Cargo.toml").resolve()
+        actual_manifest = pathlib.Path(package["manifest_path"]).resolve()
+        if actual_manifest != expected_manifest:
+            errors.append(
+                f"{provider} manifest {actual_manifest} does not match the "
+                f"publish mapping {expected_manifest}"
+            )
         dependency = normal.get(provider)
         expected = f"={package['version']}"
         if dependency is None:
@@ -150,10 +158,32 @@ def verify_manifest(metadata):
                 f"amari-rewrite dependency {provider} requirement "
                 f"{dependency['req']!r} != {expected!r}"
             )
-        if not dependency.get("path"):
+        dependency_path = dependency.get("path")
+        if not dependency_path:
             errors.append(
                 f"amari-rewrite dependency {provider} must keep its local path edge"
             )
+        elif pathlib.Path(dependency_path).resolve() != actual_manifest.parent:
+            errors.append(
+                f"amari-rewrite dependency {provider} path {dependency_path} "
+                f"does not resolve to {actual_manifest.parent}"
+            )
+
+    wrapper = local.get("amari-z3")
+    sys_provider = local.get("amari-z3-sys")
+    if wrapper is not None and sys_provider is not None:
+        sys_edges = [
+            dependency
+            for dependency in wrapper["dependencies"]
+            if dependency["name"] == "amari-z3-sys" and dependency.get("kind") is None
+        ]
+        expected = f"={sys_provider['version']}"
+        if len(sys_edges) != 1 or sys_edges[0]["req"] != expected:
+            errors.append(f"amari-z3 must pin amari-z3-sys to {expected}")
+        elif not sys_edges[0].get("path") or pathlib.Path(
+            sys_edges[0]["path"]
+        ).resolve() != pathlib.Path(sys_provider["manifest_path"]).resolve().parent:
+            errors.append("amari-z3 must use the mapped local amari-z3-sys path")
 
     katakuri = normal.get("katakuri")
     if katakuri is None:
@@ -165,6 +195,11 @@ def verify_manifest(metadata):
         if f"rev={KATAKURI_REV}" not in source:
             errors.append(
                 f"Katakuri Git pin must use rev {KATAKURI_REV} (found {source!r})"
+            )
+        if katakuri["req"] != "*":
+            errors.append(
+                "Katakuri must remain unversioned until an optimizer-capable "
+                "registry release is verified"
             )
 
     borsalino = normal.get("borsalino-tensor")
@@ -217,15 +252,27 @@ def job_bodies(text):
     return {name: "\n".join(body) for name, body in jobs.items()}
 
 
-def rewrite_commands(job_text):
+def cargo_commands(job_text):
     commands = []
     for line in job_text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if stripped.startswith("cargo test -p amari-rewrite"):
+        if stripped.startswith("run:"):
+            stripped = stripped.removeprefix("run:").strip()
+        if stripped.startswith("run_smt_row "):
+            stripped = stripped.split(None, 2)[2]
+        if stripped.startswith("cargo "):
             commands.append(re.sub(r"\s+", " ", stripped))
     return commands
+
+
+def rewrite_commands(job_text):
+    return [
+        command
+        for command in cargo_commands(job_text)
+        if command.startswith("cargo test -p amari-rewrite")
+    ]
 
 
 def feature_set(command):
@@ -262,7 +309,7 @@ def validate_ci(text):
                 errors.append(f"{job}: unexpected rewrite command `{command}`")
 
     for job, body in jobs.items():
-        for command in rewrite_commands(body):
+        for command in cargo_commands(body):
             if is_smt_command(command) and job != Z3_JOB:
                 errors.append(
                     f"{job}: SMT/all-features command must only run in "
@@ -353,6 +400,10 @@ def fetch_index(name, timeout=30):
     url = sparse_index_url(name)
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
+            if response.status != 200:
+                raise AssertionError(
+                    f"sparse index query for {name} returned HTTP {response.status}"
+                )
             return response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
         if error.code == 404:
@@ -365,23 +416,6 @@ def fetch_index(name, timeout=30):
 # ---------------------------------------------------------------------------
 # Publication preflight
 # ---------------------------------------------------------------------------
-def manifest_version(name):
-    directory = ROOT / WORKFLOW_DIRS.get(name, name)
-    manifest_path = directory / "Cargo.toml"
-    manifest = manifest_path.read_text()
-    if re.search(r"(?m)^version\.workspace = true", manifest):
-        root_manifest = (ROOT / "Cargo.toml").read_text()
-        section = root_manifest.split("[workspace.package]", 1)[1]
-        match = re.search(r'(?m)^version = "([^"]+)"', section)
-        if match is None:
-            raise AssertionError("workspace.package version not found")
-        return match.group(1)
-    match = re.search(r'(?m)^version = "([^"]+)"', manifest)
-    if match is None:
-        raise AssertionError(f"version not found in {manifest_path}")
-    return match.group(1)
-
-
 def external_blocker_errors(metadata, fetch=None):
     """Strict preflight failures for external Git/version dependencies."""
     fetch = fetch or fetch_index
@@ -393,6 +427,12 @@ def external_blocker_errors(metadata, fetch=None):
         source = dependency.get("source") or ""
         if not source.startswith("git+"):
             continue
+        if dependency["name"] == "katakuri" and dependency["req"] != "*":
+            errors.append(
+                "katakuri: no optimizer-capable registry release is verified; "
+                f"the unversioned Git rev {KATAKURI_REV} is mandatory"
+            )
+            continue
         if dependency["req"] == "*":
             errors.append(
                 f"{dependency['name']}: unversioned external Git dependency "
@@ -402,12 +442,12 @@ def external_blocker_errors(metadata, fetch=None):
         version = dependency["req"].lstrip("=^~")
         try:
             body = fetch(dependency["name"])
+            state = index_state(body, version)
         except Exception as error:  # noqa: BLE001 - surface the index failure
             errors.append(
-                f"{dependency['name']} {version}: sparse index query failed: {error}"
+                f"{dependency['name']} {version}: sparse index query/parse failed: {error}"
             )
             continue
-        state = index_state(body, version)
         if state != "active":
             errors.append(
                 f"{dependency['name']} {version}: required registry version is "
@@ -421,12 +461,25 @@ def publish_plan(metadata):
     entries = []
     for tier_index, tier in enumerate(parse_tiers(), start=1):
         for name in tier:
+            package = local.get(name)
+            if package is None:
+                raise AssertionError(f"scheduled crate {name} is not a local package")
+            mapped_manifest = (
+                ROOT / WORKFLOW_DIRS.get(name, name) / "Cargo.toml"
+            ).resolve()
+            actual_manifest = pathlib.Path(package["manifest_path"]).resolve()
+            if actual_manifest != mapped_manifest:
+                raise AssertionError(
+                    f"{name} metadata manifest {actual_manifest} does not match "
+                    f"the publish mapping {mapped_manifest}"
+                )
             entries.append(
                 {
                     "tier": tier_index,
                     "name": name,
-                    "version": manifest_version(name),
-                    "local": name in local,
+                    "version": package["version"],
+                    "manifest": str(actual_manifest),
+                    "local": True,
                 }
             )
     return entries
@@ -463,13 +516,12 @@ def run_publish_preflight(metadata):
     for entry in entries:
         try:
             body = fetch_index(entry["name"])
+            entry["state"] = index_state(body, entry["version"])
         except Exception as error:  # noqa: BLE001 - surface the index failure
             errors.append(
-                f"{entry['name']}: sparse index query failed: {error}"
+                f"{entry['name']}: sparse index query/parse failed: {error}"
             )
             entry["state"] = "error"
-            continue
-        entry["state"] = index_state(body, entry["version"])
 
     plan_errors, writes = evaluate_plan(entries, external_errors=errors)
 
@@ -497,17 +549,64 @@ def crates_publish_requested(publish_crates_input, ref):
     return publish_crates_input or ref.startswith("refs/tags/v")
 
 
-def publish_condition_self_test():
-    condition = (
+def step_condition(job_text, step_name):
+    marker = f"      - name: {step_name}"
+    lines = job_text.splitlines()
+    for index, line in enumerate(lines):
+        if line != marker:
+            continue
+        for candidate in lines[index + 1 :]:
+            if candidate.startswith("      - name:"):
+                break
+            if candidate.strip().startswith("if:"):
+                return candidate.strip()
+    return None
+
+
+def job_condition(job_text):
+    for line in job_text.splitlines():
+        if line.strip().startswith("if:"):
+            return line.strip()
+    return None
+
+
+def publish_condition_errors(text):
+    jobs = job_bodies(text)
+    predicate = (
         "github.event.inputs.publish_crates == 'true' || "
         "startsWith(github.ref, 'refs/tags/v')"
     )
-    publish = PUBLISH.read_text()
-    if publish.count(condition) < 2:
-        raise AssertionError(
-            "self-test: preflight/publish job conditions do not share the "
-            "crates.io predicate"
-        )
+    expected_crates = "if: ${{ " + predicate + " }}"
+    expected_npm = (
+        "if: ${{ github.event.inputs.publish_npm == 'true' || "
+        "startsWith(github.ref, 'refs/tags/v') }}"
+    )
+    errors = []
+    validate = jobs.get("validate")
+    if validate is None:
+        errors.append("publish workflow is missing validate")
+    else:
+        actual = step_condition(validate, "Verify rewrite publication readiness")
+        if actual != expected_crates:
+            errors.append(
+                f"preflight condition {actual!r} != expected {expected_crates!r}"
+            )
+    for name in ("publish-crates", "build-wasm", "publish-npm"):
+        body = jobs.get(name)
+        if body is None:
+            errors.append(f"publish workflow is missing {name}")
+            continue
+        expected = expected_crates if name == "publish-crates" else expected_npm
+        actual = job_condition(body)
+        if actual != expected:
+            errors.append(f"{name} condition {actual!r} != expected {expected!r}")
+    return errors
+
+
+def publish_condition_self_test(text=None):
+    errors = publish_condition_errors(text or PUBLISH.read_text())
+    if errors:
+        raise AssertionError("self-test: publish conditions:\n- " + "\n- ".join(errors))
     if crates_publish_requested(False, "refs/heads/master"):
         raise AssertionError("self-test: branch npm-only recovery enables crates.io")
     if not crates_publish_requested(True, "refs/heads/master"):
@@ -554,6 +653,12 @@ def index_self_test():
     body.extend(json.dumps({"vers": f"0.0.{i}", "yanked": False}) for i in range(5000))
     body.append(json.dumps({"vers": "1.0.0", "yanked": False}))
     assert index_state("\n".join(body) + "\n", "1.0.0") == "active"
+    try:
+        index_state('{"vers":', "1.0.0")
+    except json.JSONDecodeError:
+        pass
+    else:
+        raise AssertionError("malformed sparse-index JSON was accepted")
 
 
 def preflight_self_test():
@@ -610,6 +715,15 @@ def preflight_self_test():
     )
     assert errors and "missing" in errors[0], errors
 
+    # Versioned Katakuri metadata is not a way around the missing optimizer.
+    versioned = copy.deepcopy(unversioned)
+    versioned["req"] = "^0.2.0"
+    errors = external_blocker_errors(
+        fake_external_metadata(versioned),
+        fetch=lambda name: '{"vers":"0.2.0","yanked":false}\n',
+    )
+    assert errors and "optimizer-capable" in errors[0], errors
+
     # A tier-1 missing/tier-2 yanked plan must produce errors and no writes.
     errors, writes = evaluate_plan(
         [
@@ -642,7 +756,7 @@ def run_self_test():
         )
 
     omitted = real.replace(
-        "          cargo test -p amari-rewrite --no-default-features --features smt\n",
+        "          run_smt_row no-default-smt cargo test -p amari-rewrite --no-default-features --features smt\n",
         "",
     )
     expect_ci_rejected(omitted, "an omitted no-default SMT row")
@@ -663,6 +777,66 @@ def run_self_test():
     expect_ci_rejected(
         injected_third_job, "an aggregate Z3 command injected into a third CI job"
     )
+
+    injected_scalar = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n"
+        "        run: cargo test -p amari-rewrite --all-features\n",
+    )
+    expect_ci_rejected(injected_scalar, "a scalar-run third-job Z3 command")
+
+    injected_workspace = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: cargo check --workspace --all-features\n",
+    )
+    expect_ci_rejected(injected_workspace, "a third-job workspace all-features check")
+
+    publish = PUBLISH.read_text()
+    negated_preflight = publish.replace(
+        "github.event.inputs.publish_crates == 'true'",
+        "github.event.inputs.publish_crates != 'true'",
+        1,
+    )
+    if not publish_condition_errors(negated_preflight):
+        raise AssertionError("self-test: a negated preflight condition was accepted")
+
+    metadata = cargo_metadata()
+    versioned_katakuri = copy.deepcopy(metadata)
+    for dependency in rewrite_package(versioned_katakuri)["dependencies"]:
+        if dependency["name"] == "katakuri":
+            dependency["req"] = "^0.2.0"
+    if not any(
+        "unversioned" in error for error in verify_manifest(versioned_katakuri)
+    ):
+        raise AssertionError("self-test: versioned Katakuri passed manifest verification")
+
+    relocated = copy.deepcopy(metadata)
+    provider = local_packages(relocated)["amari-z3"]
+    provider["manifest_path"] = str(ROOT / "vendor/z3-alt/Cargo.toml")
+    provider["version"] = "0.20.3"
+    for dependency in rewrite_package(relocated)["dependencies"]:
+        if dependency["name"] == "amari-z3":
+            dependency["req"] = "=0.20.3"
+    if not any(
+        "publish mapping" in error for error in verify_manifest(relocated)
+    ):
+        raise AssertionError("self-test: relocated provider passed binding verification")
+    try:
+        publish_plan(relocated)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: publish plan accepted a relocated provider")
+
+    wrong_wrapper_pin = copy.deepcopy(metadata)
+    wrapper = local_packages(wrong_wrapper_pin)["amari-z3"]
+    for dependency in wrapper["dependencies"]:
+        if dependency["name"] == "amari-z3-sys":
+            dependency["req"] = "^0.11.0"
+    if not any(
+        "amari-z3 must pin" in error for error in verify_manifest(wrong_wrapper_pin)
+    ):
+        raise AssertionError("self-test: wrong wrapper-to-sys pin was accepted")
 
     index_self_test()
     preflight_self_test()

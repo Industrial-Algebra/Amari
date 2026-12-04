@@ -362,10 +362,34 @@ jobs:
       - name: Test rewrite smt feature
         run: |
           set -euo pipefail
-          cargo test -p amari-rewrite --features smt
-          cargo test -p amari-rewrite --no-default-features --features smt
-          cargo test -p amari-rewrite --features smt,completion
-          cargo test -p amari-rewrite --all-features
+          run_smt_row() {
+            local label="$1" status
+            shift
+            echo "=== rewrite $label ==="
+            if "$@"; then
+              status=0
+            else
+              status=$?
+            fi
+            echo "Storage after $label, before rewrite-artifact cleanup:"
+            du -sh target || true
+            df -h . || true
+            # Retire test executables, harness OUT_DIRs, and incremental
+            # artifacts between feature rows. Preserve target/debug/build's
+            # amari-z3-sys output and fingerprints so the solver is not rebuilt.
+            if [ -d target/debug/deps ]; then
+              find target/debug/deps -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            fi
+            rm -rf target/debug/incremental target/debug/build/amari-rewrite-*
+            rm -rf target/debug/.fingerprint/amari-rewrite-*
+            echo "Storage after $label rewrite-artifact cleanup:"
+            du -sh target || true
+            return "$status"
+          }
+          run_smt_row smt cargo test -p amari-rewrite --features smt
+          run_smt_row no-default-smt cargo test -p amari-rewrite --no-default-features --features smt
+          run_smt_row smt-completion cargo test -p amari-rewrite --features smt,completion
+          run_smt_row all-features cargo test -p amari-rewrite --all-features
 
   benchmark:
     name: Performance Benchmarks

@@ -179,7 +179,20 @@ jobs:
             fi
             case "$http_code" in
               200)
-                state=$(cat "$body_file" | python3 scripts/verify-rewrite-release.py --index-state "$version")
+                if ! state=$(python3 scripts/verify-rewrite-release.py \
+                    --index-state "$version" < "$body_file"); then
+                  rm -f "$body_file"
+                  echo "Sparse index response for $crate was not valid JSONL" >&2
+                  return 1
+                fi
+                case "$state" in
+                  active|yanked|missing) ;;
+                  *)
+                    rm -f "$body_file"
+                    echo "Sparse index response for $crate produced unknown state '$state'" >&2
+                    return 1
+                    ;;
+                esac
                 ;;
               404)
                 state=missing
@@ -209,6 +222,10 @@ jobs:
                   return 1
                   ;;
                 missing) ;;
+                *)
+                  echo "Sparse index lookup for $crate returned unknown state '$state'" >&2
+                  return 1
+                  ;;
               esac
               if [ "$SECONDS" -ge "$deadline" ]; then
                 echo "Timed out waiting for $crate $version to index"
@@ -256,6 +273,10 @@ jobs:
                   exit 1
                   ;;
                 missing) ;;
+                *)
+                  echo "Sparse index lookup for $crate returned unknown state '$STATE'" >&2
+                  exit 1
+                  ;;
               esac
 
               echo "Verifying $crate version $ACTUAL_VERSION package..."
