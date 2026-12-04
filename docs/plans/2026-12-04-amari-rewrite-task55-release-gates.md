@@ -1,4 +1,4 @@
-# Amari rewrite Task 55 publication, packaging, and CI contract (r3)
+# Amari rewrite Task 55 publication, packaging, and CI contract (r4)
 
 - **Unit:** Task 55 — audit publication, packaging, and CI matrices.
 - **Depends on:** Tasks 50–54, merged through `1166e898`.
@@ -10,6 +10,9 @@ Contract review r1 refuted the Katakuri registry restoration, plain full metadat
 
 ## r3 revision note
 Contract review r2 found that aggregate publication could write earlier tiers before hitting known rewrite blockers. R3 adds a strict publish-validate preflight that fails before any registry write while ordinary CI remains green. Sparse-index handling now consumes/parses the full response and distinguishes active, yanked, and missing versions. Archive evidence distinguishes manifest-normalization from registry-resolution failure and uses fresh output directories. CI self-test adds third-job Z3 injection.
+
+## r4 revision note
+Contract review r3 found two preflight scope defects. R4 requires a sparse-index check of every scheduled crate/version before any write: active or missing is permitted, yanked fails even for local providers. Strict crates.io preflight runs only for tag runs or dispatches requesting crates.io, preserving the documented npm-only recovery path while shared smoke validation still runs.
 
 ## Verified premises
 - Workspace version/MSRV: 0.24.1/Rust 1.89; 0.25.0 is in flight.
@@ -72,16 +75,16 @@ Read-only stdlib + feature-enabled Cargo metadata verifier.
 - Assert no SMT command occurs in `rewrite-features` and every required row is present exactly once in its intended job.
 - Parse publish tiers and assert sys before z3 before rewrite, macro/holographic/network before rewrite, rewrite before discovery/root. The existing publish-order script remains complete dependency authority.
 - Support `--self-test`: validate the real workflow, then prove an omitted no-default-SMT row, an SMT command injected into `rewrite-features`, and an aggregate Z3 command injected into a third CI job are rejected using in-memory text. Normal CI invokes the verifier; completion runs both modes.
-- Support `--publish-preflight`: fail strictly on unversioned external Git dependencies (Katakuri) and unavailable/yanked external version requirements (Borsalino), while exempting local providers scheduled in earlier publish tiers. Ordinary CI remains non-failing on documented external blockers; publish `validate` invokes this strict mode before the publish job can perform its first registry write. Include in-memory tests for the local-provider exemption and both external blocker classes.
+- Support `--publish-preflight`: fail strictly on unversioned external Git dependencies (Katakuri) and unavailable/yanked external version requirements (Borsalino). Additionally resolve every scheduled crate's mapped manifest version and query its sparse-index state before any write: `active` means already occupied and skippable, `missing` is publishable, and `yanked` fails even for a local provider. Only a missing local provider is exempt from current registry availability by virtue of its earlier tier; a yanked local provider is not. Ordinary CI remains non-failing on documented external blockers. Include in-memory tests for the local-missing exemption, local-yanked rejection, both external blocker classes, and a tier-1-missing/tier-2-yanked model whose write list must remain empty.
 - Support `--index-state VERSION` on stdin: consume the entire sparse-index response, parse each JSON line, print exactly `active`, `yanked`, or `missing`, and never use early-exit `grep -q`. Exact version matches with any non-yanked row are active; matches only with yanked rows are yanked; no match is missing. Self-test active/yanked/missing and a large streamed response.
 
 ## Workflow contracts
 ### `publish.yml`
 - Tier 1 adds `amari-z3-sys`; tier 2 adds `amari-z3`; rewrite remains after both and macro/network/holographic; discovery/root order unchanged.
-- Add `python3 scripts/verify-rewrite-release.py --publish-preflight` to `validate`. It must fail on the current known external blockers before `publish-crates` can write any earlier tier. Local providers scheduled in earlier tiers are not mistaken for unavailable external dependencies.
+- Add `python3 scripts/verify-rewrite-release.py --publish-preflight` to `validate` with condition `${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}`. It fails current known external blockers and any scheduled yanked crate/version before `publish-crates` can write. Tag/crates.io dispatches run it; npm-only dispatches skip only this strict crates.io step while shared smoke validation, build-wasm, and publish-npm remain eligible. Self-test both conditions against the workflow text.
 - Map `amari-z3 -> vendor/z3`, `amari-z3-sys -> vendor/z3-sys`, root `amari -> .`.
 - Skip checks, logs, and polling always use the mapped manifest's `ACTUAL_VERSION`. Manual input/tag release version is validated for workspace packages by the existing validate job; it never overrides independent provider versions.
-- Replace `curl | grep -q` with full-response HTTP handling: network/non-200 except 404 fails, 404 is missing, and a 200 body is piped to `verify-rewrite-release.py --index-state`. `active` skips/waits successfully; `yanked` fails explicitly as an occupied, unusable version; `missing` proceeds/waits. Consume the full body so pipefail cannot turn a successful match into SIGPIPE failure.
+- Replace `curl | grep -q` with full-response HTTP handling: network/non-200 except 404 fails, 404 is missing, and a 200 body is piped to `verify-rewrite-release.py --index-state`. `active` skips/waits successfully; `yanked` fails explicitly as an occupied, unusable version; `missing` proceeds/waits. Consume the full body so pipefail cannot turn a successful match into SIGPIPE failure. Retain per-tier checks/polling for registry changes after preflight.
 - Preserve sparse-index polling, credentials, dry-run before publish, and human Gates A/B. Do not run publication.
 
 ### `ci.yml`
@@ -92,7 +95,7 @@ Read-only stdlib + feature-enabled Cargo metadata verifier.
 
 ## Release-gate document required sections
 Create `docs/releases/v0.25.0-rewrite-feature-gates.md` with dated command-backed tables:
-1. Dependency-derived publish order, provider independent versions, and actual-version polling behavior.
+1. Dependency-derived publish order, provider independent versions, actual-version polling behavior, all-scheduled-version yanked preflight, and the npm-only recovery condition.
 2. Default/no-default graph exclusions: no Candle, Z3/cc/CMake, network, holographic, Katakuri, or Borsalino backend.
 3. Every individual feature and all-features package file listing, archive creation, and extracted build verification as three separate evidence rows. Use a fresh package output directory per attempt so a stale `.crate` cannot count as evidence. Allow and label **blocked — manifest normalization** separately from **blocked — registry resolution**; extracted build is **not run — no archive** in either case. Never equate `--list` with an archive or `--no-verify` with normalization.
 4. Vendored Z3 proof with `Z3_SRC_SOURCE_DIR` unset and the resolved CMake source path recorded; no `gh-release`/external solver on rewrite's selected route. Cold/warm timings name toolchain/target context. Reject compiled solver payloads, vendored solver archives, solver executables, and stale imported registry artifacts; accept Cargo-generated archive manifest/provenance files.
