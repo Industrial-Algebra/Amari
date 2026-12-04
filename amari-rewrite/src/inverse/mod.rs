@@ -1,8 +1,66 @@
 //! Bounded inverse rewriting for term rewriting systems.
 //!
 //! Inverse rewriting is predecessor generation, not a true functional inverse.
-//! A rule `lhs -> rhs` is explored backward by matching `rhs` against a
-//! subterm and instantiating `lhs` with the same substitution.
+//! `symbolic_predecessors` explores a rule `lhs -> rhs` backward by freshening
+//! its variables, unifying `rhs` with a target subterm, and instantiating
+//! `lhs`. A rule/position pair emits at most one result; non-unifying pairs
+//! emit none. The legacy matcher-based `predecessors` API is distinct.
+//!
+//! # Relational, not functional
+//!
+//! Two rules with the same right-hand side can give one target multiple
+//! distinct predecessors. There is no "the" inverse image:
+//!
+//! ```
+//! # use amari_rewrite::inverse::symbolic_predecessors;
+//! # use amari_rewrite::relation::RelationLimits;
+//! # use amari_rewrite::trs::{Rule, Term, TermSystem};
+//! # use amari_rewrite::RewriteResult;
+//! # fn main() -> RewriteResult<()> {
+//! let system = TermSystem::new(vec![
+//!     Rule::new(Term::constant("a"), Term::constant("b"))?,
+//!     Rule::new(Term::constant("c"), Term::constant("b"))?,
+//! ]);
+//! let predecessors = symbolic_predecessors(
+//!     &system,
+//!     &Term::constant("b"),
+//!     &RelationLimits::default(),
+//!     0,
+//! )?;
+//! let terms: Vec<Term> = predecessors.iter().map(|p| p.term.clone()).collect();
+//! assert_eq!(terms, [Term::constant("a"), Term::constant("c")]);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Existential holes
+//!
+//! A left-hand-side variable that the right-hand side erases becomes a
+//! scoped existential hole, not a guessed ground term. Backward application
+//! yields ONE symbolic predecessor; every grounding of the hole is a distinct
+//! concrete predecessor:
+//!
+//! ```
+//! # use amari_rewrite::inverse::symbolic_predecessors;
+//! # use amari_rewrite::relation::RelationLimits;
+//! # use amari_rewrite::trs::{Rule, Term, TermSystem};
+//! # use amari_rewrite::RewriteResult;
+//! # fn main() -> RewriteResult<()> {
+//! let system = TermSystem::new(vec![Rule::new(
+//!     Term::sym("f", [Term::var("X"), Term::var("Y")]),
+//!     Term::sym("g", [Term::var("X")]),
+//! )?]);
+//! let holes = symbolic_predecessors(
+//!     &system,
+//!     &Term::sym("g", [Term::constant("a")]),
+//!     &RelationLimits::default(),
+//!     0,
+//! )?;
+//! assert_eq!(holes.len(), 1);
+//! assert_eq!(holes[0].existentials.len(), 1);
+//! # Ok(())
+//! # }
+//! ```
 
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::ToString;

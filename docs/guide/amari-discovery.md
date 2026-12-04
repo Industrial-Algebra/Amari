@@ -303,6 +303,110 @@ the inherited environment, uses a neutral working directory, drains stdout and
 stderr concurrently under independent caps, and kills and reaps on deadline or
 cap violation. Raw diagnostics never become public errors.
 
+## Rewrite/inverse discovery and bounded probes (0.25)
+
+The 0.25 rewrite expansion registers 14 bounded rewrite probes. They appear in
+the catalog whether or not this binary was built with `standard-probes`, so
+consumers must read compiled availability from `amari capabilities` or
+`amari probe list` rather than infer execution from a descriptor.
+
+Discovery and probes are deliberately separate authorities:
+
+- `amari discover` / `amari recommend` read the checked-in catalog and a
+  bounded project inspection. They return capability metadata, plans, and
+  references. They do not execute a rewrite, call Z3, or prove a mathematical
+  obligation.
+- `amari probe run` executes one registered bounded adapter in the restricted
+  process worker. Success is evidence for that probe's typed request/response
+  contract, reported with `isolation: "process"`. It is not a general proof and
+  not a publication signal.
+
+Build and use the CLI from this checkout, not an installed binary:
+
+```bash
+target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
+if [[ "$target_dir" != /* ]]; then target_dir="$PWD/$target_dir"; fi
+export CARGO_TARGET_DIR="$target_dir"
+amari() {
+  cargo run --quiet -p amari-discovery --features standard-probes --bin amari -- "$@"
+}
+amari discover search "symbolic predecessor" --json
+amari discover detail amari:amari-rewrite:inverse:symbolic-predecessors --json
+amari discover graph amari:amari-rewrite:inverse:symbolic-predecessors --json
+amari recommend . \
+  --goal "derive symbolic predecessors with existential holes for inverse term rewriting" \
+  --json
+```
+
+`recommend` is top-level (`amari recommend`), not `amari discover recommend`.
+The recommendation's `preferred.capability_id` is planning evidence; run its
+probe only through an explicit typed input file.
+
+Every registered rewrite probe declares `required_features = ["standard-probes"]`
+and carries at least one `x-amari-examples` fixture in its input schema. The
+fixture is the canonical runnable request. Resolve it, write it to a regular
+temporary file, and run it:
+
+```bash
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+probe=amari-probe:rewrite:symbolic-predecessors:v1
+
+amari probe schema "$probe" --direction input --json > "$work/schema.json"
+jq '.data.document["x-amari-examples"][0].value' "$work/schema.json" > "$work/input.json"
+amari probe run "$probe" --input "$work/input.json" --json > "$work/result.json"
+
+jq -e '.data.isolation == "process"' "$work/result.json" >/dev/null
+jq -e '(.data.result.output.predecessors | length) == 1
+       and (.data.result.output.predecessors[0].existentials | length) == 1' \
+  "$work/result.json" >/dev/null
+```
+
+The registered rewrite probes are:
+
+| Probe | Stable capability |
+| --- | --- |
+| `rewrite:normalize:v1` | `trs:normalization` |
+| `rewrite:predecessors:v1` | `inverse:predecessors` |
+| `rewrite:infer-rule:v1` | `synthesis:infer-rule` |
+| `rewrite:backward-search:v1` | `inverse:backward-search` |
+| `rewrite:bidirectional-search:v1` | `inverse:bidirectional-search` |
+| `rewrite:symbolic-predecessors:v1` | `inverse:symbolic-predecessors` |
+| `rewrite:inverse-analysis:v1` | `inverse:analysis` |
+| `rewrite:residual-replay:v1` | `reversible:residual-replay` |
+| `rewrite:languages:v1` | `language:automata` |
+| `rewrite:preimages:v1` | `language:preimages` |
+| `rewrite:analysis:v1` | `analysis:local-confluence` |
+| `rewrite:completion:v1` | `completion:knuth-bendix` |
+| `rewrite:specialize:v1` | `synthesis:specialize` |
+| `rewrite:synthesize-inverse:v1` | `synthesis:inverse` |
+
+`amari-discovery/examples/rewrite-inverse-discovery.sh` runs the full set from
+their checked-in fixtures, asserts `isolation == "process"`, and applies one
+meaningful outcome assertion per probe:
+
+```bash
+bash amari-discovery/examples/rewrite-inverse-discovery.sh
+```
+
+**Solver boundary.** There is no solver probe and no claim of runtime Z3
+execution through discovery in 0.25. The `smt` capability is metadata-only:
+`smt` is non-default, links the vendored `amari-z3`/`amari-z3-sys` provider,
+and requires CMake plus a C++20 toolchain to build. Probe schemas describe
+solver-adjacent evidence types, but a discovery plan never causes a solver run.
+
+**Security boundary.** The CLI caps input-file bytes, then parses and hashes
+the JSON. The worker subsequently performs iterative node/depth validation
+before the adapter's recursive DTO processing. Bounded output DTOs may echo
+request-derived terms, rules, reconstructed terms, or erased bindings
+alongside counts, typed tags, and framed hashes; they are not
+privacy-sanitized. Raw solver models and host diagnostics remain suppressed.
+Discovery never edits the inspected project and never runs project code,
+build scripts, lifecycle scripts, or the network.
+
+See [`docs/guide/amari-rewrite-inverse.md`](amari-rewrite-inverse.md) for the
+rewrite-side authority vocabulary and the closure matrix.
+
 ## Optional AI contract
 
 Feature `ai` exposes the provider-neutral `GoalInterpreter` trait and

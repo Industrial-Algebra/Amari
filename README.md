@@ -46,6 +46,42 @@ release-status caveats. The workspace and catalogs are synchronized to 0.24.0;
 source metadata alone is not proof of crates.io/npm publication, registry
 installation, or the `v0.24.0` tag.
 
+## 0.25.0 rewrite/inverse work (in flight, `[Unreleased]`)
+
+The 0.25.0 cycle expands `amari-rewrite` into a first-class inverse-rewriting
+surface. The workspace version is still 0.24.1 and every change is recorded
+under `[Unreleased]`; **this is not a shipped release**. Publication,
+packaging, registry installation, and tagging are separate Task 55/56 gates.
+
+Highlights of the source contract:
+
+- Predecessor generation is relational, never a functional inverse. Symbolic
+  predecessors carry provenance, constraints, and scoped existential holes for
+  variables the forward rule erases.
+- Typed residuals record rule identity, position, erased bindings, and
+  source/target hashes; replay reconstructs the source described by a
+  consistent residual. This is a consistency check, not source authentication.
+- Backward outcomes distinguish `Witness`, certified `Exhausted`, honest
+  `Partial`, `Approximate`, and `Unsupported`. Bidirectional outcomes have
+  `Witness`, `Exhausted`, `Partial`, and `Unsupported`, but no `Approximate`.
+- Validated tree automata and regular tree grammars back the ADR 0001 preimage
+  taxonomy: exact one-step, reflexive finite horizon, and saturation cells are
+  separated from approximation-only cells, and membership is three-valued.
+- Bounded Knuth–Bendix completion (`completion`) and completion-assisted inverse
+  search keep original-system replay as the only witness authority.
+- Bounded inverse synthesis promotes only on forward replay, negative
+  rejection, and residual round-trip evidence.
+- Optional neural (`neural`), geometric (`network`), holographic recall
+  (`holographic-guidance`), and hybrid guidance order engine-built candidates
+  without ever creating a transition.
+- Vendored-Z3 evidence (`smt`) distinguishes `Proved`, `Refuted`, and
+  `Unknown`; solver evidence never becomes authority.
+
+Start with the [crate README](amari-rewrite/README.md) for the feature/example
+matrix and [the inverse guide](docs/guide/amari-rewrite-inverse.md) for the
+contract details. The task-54 examples are listed there with their exact
+feature flags.
+
 ## v0.22.0 Highlights
 
 - **`amari-cgt`** is now a first-class short combinatorial game theory crate with arena-backed games, canonicalization, outcome/comparison helpers, nimbers, bounded/exact layer generation, and growth-reporting utilities.

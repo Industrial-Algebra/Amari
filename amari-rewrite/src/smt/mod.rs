@@ -38,6 +38,53 @@
 //! strings, statistics, and native build details stay inside this module;
 //! the public vocabulary is counts, static tags, and framed digests.
 //!
+//! ```
+//! # use amari_rewrite::smt::{
+//! #     EquivalenceEvidence, RankedSymbol, Signature, SmtConfig, Z3RewriteSolver,
+//! # };
+//! # use amari_rewrite::trs::{Rule, Term, TermSystem};
+//! # use amari_rewrite::RewriteResult;
+//! # fn main() -> RewriteResult<()> {
+//! // Exclusive process-global ownership: initialize before solving.
+//! Z3RewriteSolver::initialize().expect("exclusive Z3 ownership");
+//! let signature = Signature::new(vec![
+//!     RankedSymbol::new("f", 1),
+//!     RankedSymbol::new("g", 1),
+//!     RankedSymbol::new("a", 0),
+//!     RankedSymbol::new("b", 0),
+//! ])
+//! .expect("valid signature");
+//! let system = TermSystem::new(vec![Rule::new(
+//!     Term::sym("f", [Term::var("x")]),
+//!     Term::sym("g", [Term::var("x")]),
+//! )?]);
+//! let solver = Z3RewriteSolver::new(signature, system, SmtConfig::default())
+//!     .expect("admitted system");
+//!
+//! // unsat of the disequality: the only proof.
+//! let proved = solver
+//!     .check_equivalence(
+//!         &Term::sym("f", [Term::constant("a")]),
+//!         &Term::sym("g", [Term::constant("a")]),
+//!     )
+//!     .expect("admitted obligation");
+//! assert_eq!(proved.evidence(), &EquivalenceEvidence::Proved);
+//!
+//! // sat is a refutation, and unknown is a no-claim. Neither proves.
+//! let other = solver
+//!     .check_equivalence(
+//!         &Term::sym("f", [Term::constant("a")]),
+//!         &Term::sym("f", [Term::constant("b")]),
+//!     )
+//!     .expect("admitted obligation");
+//! assert!(matches!(
+//!     other.evidence(),
+//!     EquivalenceEvidence::Refuted(_) | EquivalenceEvidence::Unknown(_)
+//! ));
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # Integration evidence (0.25, Task 52)
 //!
 //! `integrate_completion_candidates`, `check_completion_preservation`, and

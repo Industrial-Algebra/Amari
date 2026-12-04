@@ -44,6 +44,96 @@
 //! truncated lower bound: truncation means unenumerated candidates
 //! were never replayed, so their absence proves nothing.
 //!
+//! ```
+//! # use amari_rewrite::language::{
+//! #     classify_and_query, MembershipVerdict, PreimageOperation, RankedSymbol, TreeAutomaton,
+//! #     TreeAutomatonLimits, TreeState, TreeTransition,
+//! # };
+//! # use amari_rewrite::relation::RelationLimits;
+//! # use amari_rewrite::trs::{Rule, Symbol, Term, TermSystem};
+//! # use amari_rewrite::RewriteResult;
+//! # fn a() -> Term { Term::constant("a") }
+//! # fn g(t: Term) -> Term { Term::sym("g", [t]) }
+//! # fn f(x: Term, y: Term) -> Term { Term::sym("f", [x, y]) }
+//! # fn main() -> RewriteResult<()> {
+//! // Exact cell: `a -> g(a)`. The one-step preimage of {g(a)} is {a}.
+//! let qa = TreeState::new("qa");
+//! let qg = TreeState::new("qg");
+//! let exact = TreeAutomaton::new(
+//!     vec![RankedSymbol::new(Symbol::new("a"), 0), RankedSymbol::new(Symbol::new("g"), 1)],
+//!     vec![qa.clone(), qg.clone()],
+//!     vec![
+//!         TreeTransition::new(Symbol::new("a"), vec![], qa.clone()),
+//!         TreeTransition::new(Symbol::new("g"), vec![qa], qg.clone()),
+//!     ],
+//!     vec![qg],
+//!     TreeAutomatonLimits::default(),
+//! )?;
+//! let system = TermSystem::new(vec![Rule::new(a(), g(a()))?]);
+//! let limits = RelationLimits::default();
+//! let automaton_limits = TreeAutomatonLimits::default();
+//! assert!(matches!(
+//!     classify_and_query(&system, &exact, PreimageOperation::OneStep, &a(), &limits, &automaton_limits)?
+//!         .verdict(),
+//!     MembershipVerdict::Proven(_)
+//! ));
+//! assert_eq!(
+//!     classify_and_query(&system, &exact, PreimageOperation::OneStep, &g(a()), &limits, &automaton_limits)?
+//!         .verdict(),
+//!     &MembershipVerdict::Excluded,
+//! );
+//!
+//! // Approximation cell: `f(x, x) -> a` is non-left-linear. A completed
+//! // enumeration excludes only inside its node-bounded domain.
+//! let ra = TreeState::new("ra");
+//! let rg = TreeState::new("rg");
+//! let rf = TreeState::new("rf");
+//! let approximate_language = TreeAutomaton::new(
+//!     vec![
+//!         RankedSymbol::new(Symbol::new("a"), 0),
+//!         RankedSymbol::new(Symbol::new("g"), 1),
+//!         RankedSymbol::new(Symbol::new("f"), 2),
+//!     ],
+//!     vec![ra.clone(), rg.clone(), rf.clone()],
+//!     vec![
+//!         TreeTransition::new(Symbol::new("a"), vec![], ra.clone()),
+//!         TreeTransition::new(Symbol::new("g"), vec![ra.clone()], rg),
+//!         TreeTransition::new(Symbol::new("f"), vec![ra.clone(), ra.clone()], rf),
+//!     ],
+//!     vec![ra],
+//!     TreeAutomatonLimits::default(),
+//! )?;
+//! let non_left_linear = TermSystem::new(vec![Rule::new(f(Term::var("x"), Term::var("x")), a())?]);
+//! let tiny = RelationLimits::new(3, 64, 4_096, 1_000_000)?;
+//! // A witness is Proven even under Partial authority.
+//! assert!(matches!(
+//!     classify_and_query(
+//!         &non_left_linear, &approximate_language, PreimageOperation::FiniteHorizon(1),
+//!         &f(a(), a()), &tiny, &automaton_limits,
+//!     )?.verdict(),
+//!     MembershipVerdict::Proven(_)
+//! ));
+//! // Inside the completed domain but not a witness: Excluded.
+//! assert_eq!(
+//!     classify_and_query(
+//!         &non_left_linear, &approximate_language, PreimageOperation::FiniteHorizon(1),
+//!         &g(a()), &tiny, &automaton_limits,
+//!     )?.verdict(),
+//!     &MembershipVerdict::Excluded,
+//! );
+//! // Outside the enumerated domain: Unknown, never Excluded.
+//! let outside = f(g(a()), g(a()));
+//! assert_eq!(
+//!     classify_and_query(
+//!         &non_left_linear, &approximate_language, PreimageOperation::FiniteHorizon(1),
+//!         &outside, &tiny, &automaton_limits,
+//!     )?.verdict(),
+//!     &MembershipVerdict::Unknown,
+//! );
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # Refinement
 //!
 //! [`refine_lower_bound`] re-runs the witnessed lower-bound

@@ -6,6 +6,62 @@
 //! constructible with certified finite/exact authority: the type has
 //! no public constructor, so no caller can claim unreachability from
 //! a depth, node, or operation ceiling — those are always `Partial`.
+//!
+//! # Authority vocabulary
+//!
+//! The four settled shapes are distinct values, and only certified
+//! exhaustion may claim a closed search:
+//!
+//! ```
+//! # use amari_rewrite::inverse::{
+//! #     BackwardExplorer, BackwardSearchOutcome, GuidanceMode, InverseSearchConfig, SearchMode,
+//! # };
+//! # use amari_rewrite::trs::{Rule, Term, TermSystem};
+//! # use amari_rewrite::RewriteResult;
+//! # fn config(max_depth: u64) -> InverseSearchConfig {
+//! #     InverseSearchConfig::new(
+//! #         max_depth, 1_024, 4_096, 4_096, 64, 4_096, 65_536, 100_000, 1 << 20, 1 << 20,
+//! #     ).unwrap()
+//! # }
+//! # fn main() -> RewriteResult<()> {
+//! // A finite constant cycle closes: certified exhaustion.
+//! let cycle = TermSystem::new(vec![
+//!     Rule::new(Term::constant("a"), Term::constant("b"))?,
+//!     Rule::new(Term::constant("b"), Term::constant("a"))?,
+//! ]);
+//! let outcome = BackwardExplorer::new(&cycle, config(8)).search(
+//!     &Term::constant("a"), &Term::constant("z"), SearchMode::BreadthFirst,
+//! )?;
+//! assert!(matches!(outcome, BackwardSearchOutcome::Exhausted(_)));
+//!
+//! // A depth ceiling cuts the chain: partial, never exhausted.
+//! let chain = TermSystem::new(vec![Rule::new(
+//!     Term::sym("add", [Term::var("X"), Term::constant("zero")]),
+//!     Term::var("X"),
+//! )?]);
+//! let outcome = BackwardExplorer::new(&chain, config(1)).search(
+//!     &Term::constant("a"), &Term::constant("z"), SearchMode::BreadthFirst,
+//! )?;
+//! assert!(matches!(outcome, BackwardSearchOutcome::Partial(_)));
+//!
+//! // Explicit beam pruning drops a candidate and is approximate.
+//! let two = TermSystem::new(vec![
+//!     Rule::new(Term::constant("b"), Term::constant("x"))?,
+//!     Rule::new(Term::constant("c"), Term::constant("x"))?,
+//! ]);
+//! let outcome = BackwardExplorer::new(&two, config(8)).search_with_guidance(
+//!     &Term::constant("x"),
+//!     &Term::constant("z"),
+//!     SearchMode::BreadthFirst,
+//!     &GuidanceMode::HeuristicPruning { beam_width: 1 },
+//! )?;
+//! let BackwardSearchOutcome::Approximate(evidence) = outcome else {
+//!     panic!("beam pruning is approximate");
+//! };
+//! assert_eq!(evidence.dropped_candidates, 1);
+//! # Ok(())
+//! # }
+//! ```
 
 use alloc::string::String;
 use alloc::vec::Vec;
