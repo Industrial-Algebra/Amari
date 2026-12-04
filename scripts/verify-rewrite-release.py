@@ -490,11 +490,36 @@ def is_smt_command(command):
 
 def validate_ci(text):
     errors = []
+    if "pip install --user" in text:
+        errors.append("ci.yml must use an isolated validation venv, not pip --user")
+    if '--target "$RUNNER_TEMP/amari-verify-python"' not in text:
+        errors.append("ci.yml must provision an isolated validation target directory")
+    if "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in text:
+        errors.append("ci.yml must expose the isolated validation target through PYTHONPATH")
     jobs = job_bodies(text)
     if REWRITE_FEATURES_JOB not in jobs:
         errors.append(f"ci.yml is missing the `{REWRITE_FEATURES_JOB}` job")
     if Z3_JOB not in jobs:
         errors.append(f"ci.yml is missing the `{Z3_JOB}` job")
+
+    if yaml is None:
+        errors.append("PyYAML 6.0.3 is required for CI field validation")
+        parsed_jobs = {}
+    else:
+        try:
+            parsed_jobs = yaml.safe_load(text)["jobs"]
+        except Exception as error:  # noqa: BLE001 - YAML diagnostics vary
+            errors.append(f"ci.yml is not a parseable job mapping: {error}")
+            parsed_jobs = {}
+    for name in EXPECTED_COMMANDS:
+        job = parsed_jobs.get(name)
+        if not isinstance(job, dict):
+            continue
+        if "if" in job or "continue-on-error" in job:
+            errors.append(f"{name}: required rewrite job must be unconditional and hard-failing")
+        for step in job.get("steps", []):
+            if isinstance(step, dict) and ("if" in step or "continue-on-error" in step):
+                errors.append(f"{name}: required rewrite steps must be unconditional and hard-failing")
 
     for job, expected in EXPECTED_COMMANDS.items():
         if job not in jobs:
@@ -511,6 +536,11 @@ def validate_ci(text):
             errors.append(f"{job}: required rewrite job must not use continue-on-error")
         if "set -euo pipefail" not in body:
             errors.append(f"{job}: required rewrite script must use `set -euo pipefail`")
+        if job == Z3_JOB:
+            if 'return "$status"' not in body or "status=$?" not in body:
+                errors.append("SMT row helper must capture and return the row status")
+            if re.search(r"return\s+(?:0|\"0\"|'0')(?:\s|$)", body):
+                errors.append("SMT row helper must not mask failures with return 0")
         for line in body.splitlines():
             stripped = line.strip()
             if re.match(r"set(?:\s|$)", stripped) and stripped != "set -euo pipefail":
@@ -556,12 +586,21 @@ def validate_ci(text):
                 errors.append(f"{job}: unexpected rewrite command `{command}`")
 
     for job, body in jobs.items():
-        if (
-            job != Z3_JOB
-            and re.search(r"working-directory:\s*(?:vendor/z3|[^\n]*amari-z3)", body)
-            and cargo_commands(body)
-        ):
-            errors.append(f"{job}: solver provider working-directory is not allowed")
+        if job != Z3_JOB and cargo_commands(body):
+            job_document = parsed_jobs.get(job, {})
+            workdirs = [job_document.get("working-directory")]
+            workdirs.extend(
+                step.get("working-directory")
+                for step in job_document.get("steps", [])
+                if isinstance(step, dict)
+            )
+            for workdir in workdirs:
+                if not isinstance(workdir, str):
+                    continue
+                normalized = workdir.replace("\\", "/").removeprefix("./")
+                if normalized.startswith("vendor/z3") or "amari-z3" in normalized:
+                    errors.append(f"{job}: solver provider working-directory is not allowed")
+                    break
         for command in cargo_commands(body):
             if is_smt_command(command) and job != Z3_JOB:
                 errors.append(
@@ -578,6 +617,8 @@ def validate_ci(text):
 def parse_tiers(text=None):
     workflow = text or PUBLISH.read_text()
     assignments = re.findall(r'(?m)^\s*TIERS(?:\[[^\]]+\])?\s*(\+?=)', workflow)
+    if re.search(r'(?m)^\s*declare\b[^#\n]*\bTIERS\b', workflow):
+        raise AssertionError("publish TIERS must not be mutated through declare")
     if assignments != ["="]:
         raise AssertionError("publish TIERS must have exactly one initializer")
     match = re.search(r"TIERS=\(\n(?P<body>.*?)\n\s*\)", workflow, re.DOTALL)
@@ -714,6 +755,8 @@ def index_state(body, version, crate_name=None):
             or re.fullmatch(r"[0-9a-f]{64}", row["cksum"]) is None
         ):
             raise ValueError("sparse-index row requires a 64-hex `cksum`")
+        if crate_name is not None and not isinstance(row.get("deps"), list):
+            raise ValueError("sparse-index row requires a `deps` array")
         records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
@@ -946,6 +989,12 @@ def step_run_values(step):
 
 def publish_condition_errors(text):
     errors = []
+    if "pip install --user" in text:
+        errors.append("publish.yml must use an isolated validation venv, not pip --user")
+    if '--target "$RUNNER_TEMP/amari-verify-python"' not in text:
+        errors.append("publish.yml must provision an isolated validation target directory")
+    if "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in text:
+        errors.append("publish.yml must expose the isolated validation target through PYTHONPATH")
     if "--max-time \"$max_time\"" not in text:
         errors.append("sparse-index curl must bound each request by max_time")
     if 'index_state "$crate" "$version" "$remaining"' not in text:
@@ -1062,7 +1111,7 @@ def index_self_test():
     assert index_state('{"vers":"1.0.0","yanked":false}\n', "1.0.0") == "active"
     assert index_state('{"vers":"1.0.0","yanked":true}\n', "1.0.0") == "yanked"
     assert index_state('{"vers":"0.9.0","yanked":false}\n', "1.0.0") == "missing"
-    bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false,"cksum":"0000000000000000000000000000000000000000000000000000000000000000"}\n'
+    bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false,"cksum":"0000000000000000000000000000000000000000000000000000000000000000","deps":[]}\n'
     assert index_state(bound, "0.20.2", "amari-z3") == "active"
     for wrong in (
         ('{"name":"other","vers":"0.20.2","yanked":false}\n', "0.20.2"),
@@ -1408,7 +1457,7 @@ def run_self_test():
         "  provider-workdir:\n"
         "    runs-on: ubuntu-latest\n"
         "    steps:\n"
-        "      - working-directory: vendor/z3\n"
+        "      - working-directory: ./vendor/z3\n"
         "        run: cargo test --features vendored\n\n"
         "  msrv:\n",
         1,
@@ -1431,6 +1480,9 @@ def run_self_test():
     )
     expect_ci_rejected(disabled_errexit_long, "long-form disabled errexit")
 
+    masked_helper = real.replace('return "$status"', "return 0", 1)
+    expect_ci_rejected(masked_helper, "a helper that masks row failures")
+
     disabled_step = real.replace(
         "      - name: Run rewrite feature matrix\n        run: |\n",
         "      - name: Run rewrite feature matrix\n"
@@ -1447,7 +1499,28 @@ def run_self_test():
     )
     expect_ci_rejected(disabled_step_first, "a step with a leading false condition")
 
+    escaped_if = real.replace(
+        "      - name: Run rewrite feature matrix\n",
+        "      - \"\\u0069f\": false\n        name: Run rewrite feature matrix\n",
+        1,
+    )
+    expect_ci_rejected(escaped_if, "a Unicode-escaped step condition")
+
     publish = PUBLISH.read_text()
+    ci_user_pip = real.replace(
+        '--target "$RUNNER_TEMP/amari-verify-python"',
+        "python3 -m pip install --user PyYAML==6.0.3",
+        1,
+    )
+    expect_ci_rejected(ci_user_pip, "a user-level pip install")
+    publish_user_pip = publish.replace(
+        '--target "$RUNNER_TEMP/amari-verify-python"',
+        "python3 -m pip install --user PyYAML==6.0.3",
+        1,
+    )
+    if not publish_condition_errors(publish_user_pip):
+        raise AssertionError("self-test: publish user-level pip install was accepted")
+
     invalid_yaml = publish.replace("          import json\n", "import json\n", 1)
     try:
         yaml.safe_load(invalid_yaml)
@@ -1473,6 +1546,16 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: missing checksum was accepted")
+    missing_deps = (
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"cksum":"0000000000000000000000000000000000000000000000000000000000000000"}'
+    )
+    try:
+        index_state(missing_deps, "0.20.2", "amari-z3")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("self-test: missing deps array was accepted")
 
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
@@ -1649,6 +1732,18 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: indexed TIERS assignment was accepted")
+
+    declared_tiers = publish.replace(
+        "          )\n\n          sparse_index_url()",
+        "          )\n          declare -a 'TIERS[9]=amari-wasm'\n\n          sparse_index_url()",
+        1,
+    )
+    try:
+        parse_tiers(declared_tiers)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: declared TIERS mutation was accepted")
 
     nested_run = publish.replace(
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",

@@ -68,7 +68,10 @@ jobs:
         if: matrix.rust == 'stable'
 
       - name: Install YAML validation dependency
-        run: python3 -m pip install --user PyYAML==6.0.3
+        run: |
+          python3 -m pip install --disable-pip-version-check \
+            --target "$RUNNER_TEMP/amari-verify-python" PyYAML==6.0.3
+          echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"
         if: matrix.rust == 'stable'
 
       - name: Verify rewrite release gates

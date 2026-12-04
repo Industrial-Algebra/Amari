@@ -81,7 +81,10 @@ jobs:
         run: python3 scripts/verify-publish-order.py
 
       - name: Install YAML validation dependency
-        run: python3 -m pip install --user PyYAML==6.0.3
+        run: |
+          python3 -m pip install --disable-pip-version-check \
+            --target "$RUNNER_TEMP/amari-verify-python" PyYAML==6.0.3
+          echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"
 
       - name: Verify rewrite publication readiness
         if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
