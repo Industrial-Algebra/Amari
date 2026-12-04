@@ -911,7 +911,7 @@ def valid_version_req(requirement):
         return False
     if len(requirement.split(",")) > 32:
         return False
-    if requirement.lower() in {"*", "x"}:
+    if requirement.strip(" ").lower() in {"*", "x"}:
         return True
     for part in requirement.split(","):
         match = VERSION_REQ_PART.fullmatch(part.strip())
@@ -965,6 +965,7 @@ def index_state(body, version, crate_name=None):
     if not valid_semver(version):
         raise ValueError(f"invalid requested semantic version {version!r}")
     states = []
+    seen_versions = set()
     records = 0
     for line in body.split("\n"):
         if not line.strip(" \t\r"):
@@ -1025,6 +1026,9 @@ def index_state(body, version, crate_name=None):
                 row["rust_version"]
             ):
                 raise ValueError("sparse-index rust_version is not a valid Rust version")
+        if row["vers"] in seen_versions:
+            raise ValueError(f"duplicate sparse-index version {row['vers']!r}")
+        seen_versions.add(row["vers"])
         records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
@@ -1319,6 +1323,14 @@ def publish_condition_errors(text):
         errors.append("index polling must recheck the deadline after lookup")
     if 'sleep "$remaining"' not in text:
         errors.append("index polling must cap sleep to the remaining deadline")
+    if 'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"' not in text:
+        errors.append("publication must verify the downloaded plan SHA-256")
+    if 'plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}' not in text:
+        errors.append("validate must expose the preflighted plan SHA-256")
+    if 'EXPECTED_PLAN_SHA256="${{ needs.validate.outputs.plan_sha256 }}"' not in text:
+        errors.append("publish-crates must consume the validate plan SHA-256")
+    if 'id: plan' not in text:
+        errors.append("preflight step must identify its plan output")
     if "python3 scripts/verify-rewrite-release.py --emit-plan" not in text:
         errors.append("publication must consume the emitted Cargo plan")
     if "while IFS=$'\\t' read -r tier crate version dir; do" not in text:
@@ -1406,11 +1418,15 @@ def publish_condition_errors(text):
                     errors.append("publish YAML provisioning must precede preflight")
             if step.get("if") != crates_if:
                 errors.append("preflight condition does not match the crates.io predicate")
-            if step.get("run") != (
+            run = step.get("run", "")
+            expected_command = (
                 "python3 scripts/verify-rewrite-release.py --publish-preflight "
                 '--plan-file "$RUNNER_TEMP/rewrite-plan.tsv"'
+            )
+            if not run.lstrip().startswith(expected_command) or (
+                'plan_sha256=$(sha256sum "$RUNNER_TEMP/rewrite-plan.tsv"' not in run
             ):
-                errors.append("preflight step must validate the exact uploaded plan file")
+                errors.append("preflight must validate and hash the exact uploaded plan file")
             effective_shell = (
                 step.get("shell")
                 or validate.get("defaults", {}).get("run", {}).get("shell")
@@ -1568,10 +1584,20 @@ def index_self_test():
 
     # A large streamed response with a yanked exact match early and a live
     # exact match far later must classify active: no early-exit grep.
-    body = [json.dumps({"vers": "1.0.0", "yanked": True})]
+    body = [json.dumps({"vers": "0.9.9", "yanked": True})]
     body.extend(json.dumps({"vers": f"0.0.{i}", "yanked": False}) for i in range(5000))
     body.append(json.dumps({"vers": "1.0.0", "yanked": False}))
     assert index_state("\n".join(body) + "\n", "1.0.0") == "active"
+    duplicate_version = (
+        '{"vers":"1.0.0","yanked":true}\n'
+        '{"vers":"1.0.0","yanked":false}\n'
+    )
+    try:
+        index_state(duplicate_version, "1.0.0")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("duplicate index version was accepted")
     try:
         index_state('{"vers":', "1.0.0")
     except json.JSONDecodeError:
@@ -2139,6 +2165,13 @@ def run_self_test():
     missing_download = publish.replace("actions/download-artifact@v7", "", 1)
     if not publish_condition_errors(missing_download):
         raise AssertionError("self-test: missing plan download was accepted")
+    missing_digest = publish.replace(
+        'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"',
+        'test -n "$EXPECTED_PLAN_SHA256"',
+        1,
+    )
+    if not publish_condition_errors(missing_digest):
+        raise AssertionError("self-test: missing plan digest check was accepted")
     disabled_publish = publish.replace(
         "      - name: Publish crates to crates.io\n",
         "      - name: Publish crates to crates.io\n"
@@ -2263,7 +2296,7 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: invalid Cargo requirement was accepted")
-    for valid in ("*", "x", "1.*.*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
+    for valid in ("*", " * ", "x", "1.*.*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
         if not valid_version_req(valid):
             raise AssertionError(f"self-test: valid Cargo requirement rejected: {valid}")
     for invalid in ("1.2.3-01", "1.2.3.*", "18446744073709551616.*", "18446744073709551616.*.*", "1.2+meta", "^\t1"):
@@ -2345,12 +2378,15 @@ def run_self_test():
 
     moved_condition = publish.replace(
         "      - name: Verify rewrite publication readiness\n"
+        "        id: plan\n"
         "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n"
         "        env:\n"
         "          SHELLOPTS: \"\"\n"
         "          BASH_ENV: \"\"\n"
         "          ENV: \"\"\n"
-        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
+        "        run: |\n"
+        "          python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n"
+        "          echo \"plan_sha256=$(sha256sum \"$RUNNER_TEMP/rewrite-plan.tsv\" | awk '{print $1}')\" >> \"$GITHUB_OUTPUT\"\n",
         "      - name: Verify rewrite publication readiness\n"
         "        env:\n"
         "          SHELLOPTS: \"\"\n"
@@ -2387,8 +2423,8 @@ def run_self_test():
         raise AssertionError("self-test: continue-on-error preflight was accepted")
 
     echo_preflight = publish.replace(
-        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
-        "        run: echo python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"",
+        "echo python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"",
         1,
     )
     if not publish_condition_errors(echo_preflight):
@@ -2491,7 +2527,8 @@ def run_self_test():
         raise AssertionError("self-test: declared TIERS mutation was accepted")
 
     nested_run = publish.replace(
-        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
+        "        run: |\n"
+        "          python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         "        env:\n"
         "          run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         1,
