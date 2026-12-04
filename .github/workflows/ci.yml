@@ -380,7 +380,8 @@ jobs:
             if [ -d target/debug/deps ]; then
               find target/debug/deps -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
             fi
-            rm -rf target/debug/incremental target/debug/build/amari-rewrite-*
+            rm -rf target/debug/incremental target/debug/build/amari-rewrite
+            rm -rf target/debug/build/amari-rewrite-*
             rm -rf target/debug/.fingerprint/amari-rewrite-*
             echo "Storage after $label rewrite-artifact cleanup:"
             du -sh target || true

@@ -57,6 +57,35 @@ WORKFLOW_DIRS = {
 REWRITE_FEATURES_JOB = "rewrite-features"
 Z3_JOB = "test-z3-vendored"
 
+
+def workflow_manifest_dirs(text=None):
+    """Resolve workflow case mappings and pin them to validated directories."""
+    text = text or PUBLISH.read_text()
+    errors = []
+    for name, expected in WORKFLOW_DIRS.items():
+        match = re.search(
+            rf'(?m)^\s*{re.escape(name)}\) dir="([^"]+)"\s*;;', text
+        )
+        if match is None:
+            errors.append(f"publish workflow has no directory mapping for {name}")
+        elif match.group(1) != expected:
+            errors.append(
+                f"publish workflow maps {name} to {match.group(1)!r}, "
+                f"expected {expected!r}"
+            )
+    if errors:
+        raise AssertionError("; ".join(errors))
+    return dict(WORKFLOW_DIRS)
+
+
+def verify_workflow_dirs(text=None):
+    try:
+        workflow_manifest_dirs(text)
+    except AssertionError as error:
+        return [str(error)]
+    return []
+
+
 EXPECTED_COMMANDS = {
     REWRITE_FEATURES_JOB: [
         "cargo test -p amari-rewrite",
@@ -253,13 +282,48 @@ def job_bodies(text):
 
 
 def cargo_commands(job_text):
-    commands = []
-    for line in job_text.splitlines():
-        stripped = line.strip()
+    logical = []
+    folded_parts = []
+    folded_indent = None
+    continuation = ""
+    for raw in job_text.splitlines() + [""]:
+        stripped = raw.strip()
+        indent = len(raw) - len(raw.lstrip())
+        if folded_indent is not None:
+            if stripped and indent <= folded_indent:
+                logical.append(" ".join(folded_parts))
+                folded_parts = []
+                folded_indent = None
+            else:
+                if stripped and not stripped.startswith("#"):
+                    folded_parts.append(stripped)
+                continue
         if not stripped or stripped.startswith("#"):
             continue
+        if re.fullmatch(r"run:\s*>[+-]?", stripped):
+            folded_indent = indent
+            folded_parts = []
+            continue
+        if re.fullmatch(r"run:\s*\|[+-]?", stripped):
+            continue
+        if continuation:
+            stripped = continuation + " " + stripped
+            continuation = ""
+        if stripped.endswith("\\"):
+            continuation = stripped[:-1].rstrip()
+            continue
+        logical.append(stripped)
+    if folded_indent is not None:
+        logical.append(" ".join(folded_parts))
+    if continuation:
+        logical.append(continuation)
+
+    commands = []
+    for stripped in logical:
         if stripped.startswith("run:"):
             stripped = stripped.removeprefix("run:").strip()
+        if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "'\"":
+            stripped = stripped[1:-1]
         if stripped.startswith("run_smt_row "):
             stripped = stripped.split(None, 2)[2]
         if stripped.startswith("cargo "):
@@ -279,7 +343,8 @@ def feature_set(command):
     match = re.search(r"--features(?:=|\s+)(\S+)", command)
     if match is None:
         return set()
-    return set(match.group(1).split(","))
+    value = match.group(1).strip("'\"")
+    return {feature.rsplit("/", 1)[-1] for feature in value.split(",")}
 
 
 def is_smt_command(command):
@@ -387,8 +452,14 @@ def index_state(body, version):
         if not line:
             continue
         row = json.loads(line)
-        if row.get("vers") == version:
-            states.append(bool(row.get("yanked", False)))
+        if not isinstance(row, dict):
+            raise ValueError("sparse-index row must be a JSON object")
+        if not isinstance(row.get("vers"), str) or not row["vers"]:
+            raise ValueError("sparse-index row requires a non-empty string `vers`")
+        if not isinstance(row.get("yanked"), bool):
+            raise ValueError("sparse-index row requires a boolean `yanked`")
+        if row["vers"] == version:
+            states.append(row["yanked"])
     if not states:
         return "missing"
     if any(not yanked for yanked in states):
@@ -458,6 +529,7 @@ def external_blocker_errors(metadata, fetch=None):
 
 def publish_plan(metadata):
     local = local_packages(metadata)
+    mapped_dirs = workflow_manifest_dirs()
     entries = []
     for tier_index, tier in enumerate(parse_tiers(), start=1):
         for name in tier:
@@ -465,7 +537,7 @@ def publish_plan(metadata):
             if package is None:
                 raise AssertionError(f"scheduled crate {name} is not a local package")
             mapped_manifest = (
-                ROOT / WORKFLOW_DIRS.get(name, name) / "Cargo.toml"
+                ROOT / mapped_dirs.get(name, name) / "Cargo.toml"
             ).resolve()
             actual_manifest = pathlib.Path(package["manifest_path"]).resolve()
             if actual_manifest != mapped_manifest:
@@ -549,17 +621,28 @@ def crates_publish_requested(publish_crates_input, ref):
     return publish_crates_input or ref.startswith("refs/tags/v")
 
 
-def step_condition(job_text, step_name):
+def step_lines(job_text, step_name):
     marker = f"      - name: {step_name}"
     lines = job_text.splitlines()
     for index, line in enumerate(lines):
         if line != marker:
             continue
+        body = []
         for candidate in lines[index + 1 :]:
-            if candidate.startswith("      - name:"):
+            if re.match(r"^      - ", candidate):
                 break
-            if candidate.strip().startswith("if:"):
-                return candidate.strip()
+            body.append(candidate)
+        return body
+    return None
+
+
+def step_condition(job_text, step_name):
+    body = step_lines(job_text, step_name)
+    if body is None:
+        return None
+    for candidate in body:
+        if candidate.strip().startswith("if:"):
+            return candidate.strip()
     return None
 
 
@@ -586,16 +669,30 @@ def publish_condition_errors(text):
     if validate is None:
         errors.append("publish workflow is missing validate")
     else:
+        step = step_lines(validate, "Verify rewrite publication readiness")
         actual = step_condition(validate, "Verify rewrite publication readiness")
         if actual != expected_crates:
             errors.append(
                 f"preflight condition {actual!r} != expected {expected_crates!r}"
             )
+        if step is None or not any(
+            "python3 scripts/verify-rewrite-release.py --publish-preflight" in line
+            for line in step
+        ):
+            errors.append("preflight step is missing its strict verifier command")
+        if step is not None and any(
+            "continue-on-error: true" in line for line in step
+        ):
+            errors.append("preflight must not use continue-on-error")
     for name in ("publish-crates", "build-wasm", "publish-npm"):
         body = jobs.get(name)
         if body is None:
             errors.append(f"publish workflow is missing {name}")
             continue
+        if "needs: validate" not in body:
+            errors.append(f"{name} must depend on validate")
+        if "continue-on-error: true" in body:
+            errors.append(f"{name} must not use continue-on-error")
         expected = expected_crates if name == "publish-crates" else expected_npm
         actual = job_condition(body)
         if actual != expected:
@@ -659,6 +756,19 @@ def index_self_test():
         pass
     else:
         raise AssertionError("malformed sparse-index JSON was accepted")
+    for invalid in (
+        "{}",
+        '{"vers":"1.0.0"}',
+        '{"vers":1,"yanked":false}',
+        '{"vers":"1.0.0","yanked":null}',
+        "[]",
+    ):
+        try:
+            index_state(invalid, "1.0.0")
+        except (ValueError, json.JSONDecodeError):
+            pass
+        else:
+            raise AssertionError(f"invalid sparse-index row was accepted: {invalid}")
 
 
 def preflight_self_test():
@@ -791,6 +901,34 @@ def run_self_test():
     )
     expect_ci_rejected(injected_workspace, "a third-job workspace all-features check")
 
+    injected_quoted = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: 'cargo check --workspace --all-features'\n",
+    )
+    expect_ci_rejected(injected_quoted, "a quoted third-job workspace check")
+
+    injected_continued = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: |\n"
+        "          cargo check --workspace \\\n"
+        "            --all-features\n",
+    )
+    expect_ci_rejected(injected_continued, "a continued third-job workspace check")
+
+    injected_folded = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: >\n"
+        "          cargo check --workspace\n"
+        "          --all-features\n",
+    )
+    expect_ci_rejected(injected_folded, "a folded third-job workspace check")
+
+    injected_package_feature = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: cargo test -p amari-rewrite --features amari-rewrite/smt\n",
+    )
+    expect_ci_rejected(injected_package_feature, "a package-qualified SMT feature")
+
     publish = PUBLISH.read_text()
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
@@ -799,6 +937,40 @@ def run_self_test():
     )
     if not publish_condition_errors(negated_preflight):
         raise AssertionError("self-test: a negated preflight condition was accepted")
+
+    mismatched_mapping = publish.replace(
+        'amari-z3) dir="vendor/z3" ;;',
+        'amari-z3) dir="vendor/z3-sys" ;;',
+        1,
+    )
+    if not verify_workflow_dirs(mismatched_mapping):
+        raise AssertionError("self-test: mismatched workflow provider mapping was accepted")
+
+    moved_condition = publish.replace(
+        "      - name: Verify rewrite publication readiness\n"
+        "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n"
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "      - name: Verify rewrite publication readiness\n"
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n"
+        "      - run: echo unrelated\n"
+        "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n",
+        1,
+    )
+    if not publish_condition_errors(moved_condition):
+        raise AssertionError("self-test: a displaced preflight condition was accepted")
+
+    missing_needs = publish.replace("    needs: validate\n", "", 1)
+    if not publish_condition_errors(missing_needs):
+        raise AssertionError("self-test: publish-crates without needs: validate was accepted")
+
+    continued_preflight = publish.replace(
+        "      - name: Verify rewrite publication readiness\n",
+        "      - name: Verify rewrite publication readiness\n"
+        "        continue-on-error: true\n",
+        1,
+    )
+    if not publish_condition_errors(continued_preflight):
+        raise AssertionError("self-test: continue-on-error preflight was accepted")
 
     metadata = cargo_metadata()
     versioned_katakuri = copy.deepcopy(metadata)
@@ -870,6 +1042,8 @@ def main():
     metadata = cargo_metadata()
     errors = []
     errors.extend(verify_manifest(metadata))
+    errors.extend(verify_workflow_dirs(PUBLISH.read_text()))
+    errors.extend(publish_condition_errors(PUBLISH.read_text()))
     errors.extend(validate_ci(CI.read_text()))
     errors.extend(verify_tiers(parse_tiers()))
 
