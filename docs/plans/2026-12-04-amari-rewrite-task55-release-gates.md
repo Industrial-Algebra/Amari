@@ -1,4 +1,4 @@
-# Amari rewrite Task 55 publication, packaging, and CI contract (r2)
+# Amari rewrite Task 55 publication, packaging, and CI contract (r3)
 
 - **Unit:** Task 55 — audit publication, packaging, and CI matrices.
 - **Depends on:** Tasks 50–54, merged through `1166e898`.
@@ -7,6 +7,9 @@
 
 ## r2 revision note
 Contract review r1 refuted the Katakuri registry restoration, plain full metadata, unchanged version-sync, input-version polling, and unchanged catalog assumptions. It also identified CI-verifier and archive-evidence gaps. This revision retains the optimizer-capable Katakuri Git pin, requires `--all-features` metadata and local-path edge identity, adds version-sync/catalog scope, uses actual manifest versions for publication polling, narrows the no-duplicate-Z3 claim to `ci.yml`, and separates file listing/archive/build evidence.
+
+## r3 revision note
+Contract review r2 found that aggregate publication could write earlier tiers before hitting known rewrite blockers. R3 adds a strict publish-validate preflight that fails before any registry write while ordinary CI remains green. Sparse-index handling now consumes/parses the full response and distinguishes active, yanked, and missing versions. Archive evidence distinguishes manifest-normalization from registry-resolution failure and uses fresh output directories. CI self-test adds third-job Z3 injection.
 
 ## Verified premises
 - Workspace version/MSRV: 0.24.1/Rust 1.89; 0.25.0 is in flight.
@@ -59,7 +62,7 @@ All three metadata verifiers below use `cargo metadata --format-version 1 --all-
 
 ### `scripts/version-sync.sh`
 - Workspace version set/verify ignores only `amari-z3` and `amari-z3-sys` dependency lines, whose exact independent pins must remain unchanged. All other internal path dependencies retain existing synchronized behavior.
-- Add/run a regression check that a simulated workspace version change leaves both provider pins byte-identical and the metadata verifier rejects a wrong provider pin. Use temporary copies; do not mutate the real manifests during the check.
+- Add/run a regression check that a simulated workspace version change leaves all three provider declarations byte-identical (rewrite's z3/sys lines and vendor/z3's table-form sys dependency), and the metadata verifier rejects a wrong provider pin. Use temporary copies; do not mutate the real manifests during the check.
 
 ## New `scripts/verify-rewrite-release.py`
 Read-only stdlib + feature-enabled Cargo metadata verifier.
@@ -68,13 +71,17 @@ Read-only stdlib + feature-enabled Cargo metadata verifier.
 - Define one exact, job-scoped CI command inventory: default, no-default, serialize, macros, completion, neural, network, holographic-guidance, non-SMT combined in `rewrite-features`; SMT, no-default SMT, SMT+completion, all-features only in `test-z3-vendored` within `ci.yml`.
 - Assert no SMT command occurs in `rewrite-features` and every required row is present exactly once in its intended job.
 - Parse publish tiers and assert sys before z3 before rewrite, macro/holographic/network before rewrite, rewrite before discovery/root. The existing publish-order script remains complete dependency authority.
-- Support `--self-test`: validate the real workflow, then prove an omitted no-default-SMT row and an SMT command injected into `rewrite-features` are rejected using in-memory text. Normal CI invokes the verifier; completion runs both modes.
+- Support `--self-test`: validate the real workflow, then prove an omitted no-default-SMT row, an SMT command injected into `rewrite-features`, and an aggregate Z3 command injected into a third CI job are rejected using in-memory text. Normal CI invokes the verifier; completion runs both modes.
+- Support `--publish-preflight`: fail strictly on unversioned external Git dependencies (Katakuri) and unavailable/yanked external version requirements (Borsalino), while exempting local providers scheduled in earlier publish tiers. Ordinary CI remains non-failing on documented external blockers; publish `validate` invokes this strict mode before the publish job can perform its first registry write. Include in-memory tests for the local-provider exemption and both external blocker classes.
+- Support `--index-state VERSION` on stdin: consume the entire sparse-index response, parse each JSON line, print exactly `active`, `yanked`, or `missing`, and never use early-exit `grep -q`. Exact version matches with any non-yanked row are active; matches only with yanked rows are yanked; no match is missing. Self-test active/yanked/missing and a large streamed response.
 
 ## Workflow contracts
 ### `publish.yml`
 - Tier 1 adds `amari-z3-sys`; tier 2 adds `amari-z3`; rewrite remains after both and macro/network/holographic; discovery/root order unchanged.
+- Add `python3 scripts/verify-rewrite-release.py --publish-preflight` to `validate`. It must fail on the current known external blockers before `publish-crates` can write any earlier tier. Local providers scheduled in earlier tiers are not mistaken for unavailable external dependencies.
 - Map `amari-z3 -> vendor/z3`, `amari-z3-sys -> vendor/z3-sys`, root `amari -> .`.
 - Skip checks, logs, and polling always use the mapped manifest's `ACTUAL_VERSION`. Manual input/tag release version is validated for workspace packages by the existing validate job; it never overrides independent provider versions.
+- Replace `curl | grep -q` with full-response HTTP handling: network/non-200 except 404 fails, 404 is missing, and a 200 body is piped to `verify-rewrite-release.py --index-state`. `active` skips/waits successfully; `yanked` fails explicitly as an occupied, unusable version; `missing` proceeds/waits. Consume the full body so pipefail cannot turn a successful match into SIGPIPE failure.
 - Preserve sparse-index polling, credentials, dry-run before publish, and human Gates A/B. Do not run publication.
 
 ### `ci.yml`
@@ -87,7 +94,7 @@ Read-only stdlib + feature-enabled Cargo metadata verifier.
 Create `docs/releases/v0.25.0-rewrite-feature-gates.md` with dated command-backed tables:
 1. Dependency-derived publish order, provider independent versions, and actual-version polling behavior.
 2. Default/no-default graph exclusions: no Candle, Z3/cc/CMake, network, holographic, Katakuri, or Borsalino backend.
-3. Every individual feature and all-features package file listing, archive creation, and extracted build verification as three separate evidence rows. Allow **blocked/no archive** when registry resolution fails, even with `--no-verify`; never equate `--list` with an archive.
+3. Every individual feature and all-features package file listing, archive creation, and extracted build verification as three separate evidence rows. Use a fresh package output directory per attempt so a stale `.crate` cannot count as evidence. Allow and label **blocked — manifest normalization** separately from **blocked — registry resolution**; extracted build is **not run — no archive** in either case. Never equate `--list` with an archive or `--no-verify` with normalization.
 4. Vendored Z3 proof with `Z3_SRC_SOURCE_DIR` unset and the resolved CMake source path recorded; no `gh-release`/external solver on rewrite's selected route. Cold/warm timings name toolchain/target context. Reject compiled solver payloads, vendored solver archives, solver executables, and stale imported registry artifacts; accept Cargo-generated archive manifest/provenance files.
 5. CI matrix mapping, the ci.yml-only no-duplicate rationale, and other workflow costs.
 6. Workflow/binary/publish-order/sharding verifier results and discovery release-binary size.
@@ -95,7 +102,7 @@ Create `docs/releases/v0.25.0-rewrite-feature-gates.md` with dated command-backe
 8. Remaining Task 56 and aggregate release gates. No shipped/published claim.
 
 ## Completion / evidence
-- Run modified/new verifiers, version-sync regression, workflow/sharding/scope checks, stable catalog regeneration twice with zero second-run diff, fmt/whitespace.
+- Run modified/new verifiers, version-sync regression, workflow/sharding/scope checks, stable catalog regeneration twice with zero second-run diff, fmt/whitespace. Run strict publish preflight and record its expected current blocker; run index-state fixtures without network/credentials.
 - Run rewrite default/no-default/neural/SMT/completion/all-features tests needed to prove retained Git APIs and feature behavior; use fresh shared intermediate targets under `/home/elliotthall/tmp`.
 - Run graph checks, every feature package-list/archive/extracted-build inspection, provider package checks, cold/warm Z3 builds with override unset, and release-binary measurement. Record blocked stages honestly; do not weaken failures or edit unrelated source.
 - Generation dispatch makes no git commits. Orchestrator audits the dirty diff/evidence, then commits `docs: add rewrite 0.25 release gates` and opens a PR.
