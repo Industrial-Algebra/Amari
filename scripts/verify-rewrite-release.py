@@ -48,6 +48,25 @@ try:
 except ImportError:  # --index-state remains stdlib-only
     yaml = None
 
+
+def parse_yaml(text):
+    class UniqueKeyLoader(yaml.SafeLoader):
+        pass
+
+    def unique_mapping(loader, node, deep=False):
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise ValueError(f"duplicate YAML key {key!r}")
+            mapping[key] = loader.construct_object(value_node, deep=deep)
+        return mapping
+
+    UniqueKeyLoader.add_constructor(
+        yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, unique_mapping
+    )
+    return yaml.load(text, Loader=UniqueKeyLoader)
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CI = ROOT / ".github/workflows/ci.yml"
 PUBLISH = ROOT / ".github/workflows/publish.yml"
@@ -82,7 +101,7 @@ def validate_yaml_documents():
     errors = []
     for path in (CI, PUBLISH):
         try:
-            document = yaml.safe_load(path.read_text())
+            document = parse_yaml(path.read_text())
             if not isinstance(document, dict) or not isinstance(
                 document.get("jobs"), dict
             ):
@@ -206,7 +225,6 @@ def feature_closure(features, root, aliases=None):
             continue
         seen.add(current)
         for item in features.get(current, []):
-            item = aliases.get(item, item)
             if item.startswith("dep:"):
                 alias = item.removeprefix("dep:")
                 dependencies.add(f"dep:{aliases.get(alias, alias)}")
@@ -568,15 +586,34 @@ def validate_ci(text):
     if yaml is None:
         errors.append("PyYAML 6.0.3 is required for CI field validation")
         parsed_jobs = {}
+        parsed_defaults = {}
     else:
         try:
-            document = yaml.safe_load(text)
+            document = parse_yaml(text)
             parsed_jobs = document["jobs"]
             parsed_defaults = document.get("defaults", {})
         except Exception as error:  # noqa: BLE001 - YAML diagnostics vary
             errors.append(f"ci.yml is not a parseable job mapping: {error}")
             parsed_jobs = {}
             parsed_defaults = {}
+    native = parsed_jobs.get("test-native", {})
+    native_steps = native.get("steps", [])
+    install = next(
+        (step for step in native_steps if step.get("name") == "Install YAML validation dependency"),
+        None,
+    )
+    verify = next(
+        (step for step in native_steps if step.get("name") == "Verify rewrite release gates"),
+        None,
+    )
+    if not isinstance(install, dict) or not isinstance(verify, dict):
+        errors.append("test-native must provision YAML before the release verifier")
+    else:
+        if install.get("if") != "matrix.rust == 'stable'":
+            errors.append("YAML provisioning must run only on the stable matrix leg")
+        if native_steps.index(install) > native_steps.index(verify):
+            errors.append("YAML provisioning must precede the release verifier")
+
     for name in EXPECTED_COMMANDS:
         if name not in parsed_jobs:
             errors.append(f"ci.yml is missing the `{name}` job")
@@ -596,6 +633,12 @@ def validate_ci(text):
                 )
                 if effective_shell is not None and effective_shell != "bash":
                     errors.append(f"{name}: rewrite steps must use bash, not {effective_shell!r}")
+                environment = step.get("env", {})
+                for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+                    if variable in environment and environment[variable] not in ("", None):
+                        errors.append(
+                            f"{name}: step-level {variable} must be empty, not {environment[variable]!r}"
+                        )
 
     for job, expected in EXPECTED_COMMANDS.items():
         if job not in jobs and job not in parsed_jobs:
@@ -794,8 +837,9 @@ SEMVER = re.compile(
 def valid_rust_version(value):
     if not isinstance(value, str):
         return False
+    value = value.strip(" \t")
     match = re.fullmatch(
-        r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}", value
+        r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){0,2}", value
     )
     return match is not None and all(
         int(component) <= 18_446_744_073_709_551_615
@@ -847,6 +891,8 @@ VERSION_REQ_PART = re.compile(
 
 
 def valid_version_req(requirement):
+    if any(character in requirement for character in "\t\r\n"):
+        return False
     if requirement.lower() in {"*", "x"}:
         return True
     for part in requirement.split(","):
@@ -1114,8 +1160,11 @@ def evaluate_plan(entries, external_errors=()):
 
 def read_plan_file(metadata, path):
     expected = publish_plan(metadata)
+    data = pathlib.Path(path).read_bytes()
+    if not data.endswith(b"\n") or b"\r" in data or b"\x00" in data:
+        raise AssertionError("plan file must be canonical LF-terminated UTF-8")
     entries = []
-    for line in pathlib.Path(path).read_text().splitlines():
+    for line in data.decode("utf-8").splitlines():
         tier, name, version, directory = line.split("\t")
         manifest = (ROOT / directory / "Cargo.toml").resolve()
         entries.append(
@@ -1251,6 +1300,8 @@ def publish_condition_errors(text):
         errors.append("publication must consume the emitted Cargo plan")
     if "while IFS=$'\\t' read -r tier crate version dir; do" not in text:
         errors.append("publication must iterate the emitted plan records")
+    if 'done < "$PLAN_FILE"' not in text:
+        errors.append("publication must read the validated plan file")
     if "actions/download-artifact@v7" not in text:
         errors.append("publish-crates must download the validated plan artifact")
     if 'PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"' not in text or 'test -s "$PLAN_FILE"' not in text:
@@ -1275,7 +1326,7 @@ def publish_condition_errors(text):
         errors.append("PyYAML 6.0.3 is required for publish-gate validation")
         return errors
     try:
-        document = yaml.safe_load(text)
+        document = parse_yaml(text)
         jobs = document["jobs"]
     except Exception as error:  # noqa: BLE001 - YAML diagnostics vary
         errors.append(f"publish.yml is not a parseable job mapping: {error}")
@@ -1308,6 +1359,21 @@ def publish_condition_errors(text):
         if step is None:
             errors.append("validate is missing the strict preflight step")
         else:
+            install = next(
+                (
+                    candidate
+                    for candidate in steps
+                    if candidate.get("name") == "Install YAML validation dependency"
+                ),
+                None,
+            )
+            if not isinstance(install, dict):
+                errors.append("validate is missing YAML provisioning")
+            else:
+                if "if" in install:
+                    errors.append("publish YAML provisioning must be unconditional")
+                if steps.index(install) > steps.index(step):
+                    errors.append("publish YAML provisioning must precede preflight")
             if step.get("if") != crates_if:
                 errors.append("preflight condition does not match the crates.io predicate")
             if step.get("run") != (
@@ -1322,6 +1388,10 @@ def publish_condition_errors(text):
             )
             if effective_shell is not None and effective_shell != "bash":
                 errors.append(f"preflight must use bash, not {effective_shell!r}")
+            environment = step.get("env", {})
+            for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+                if environment.get(variable) not in ("", None):
+                    errors.append(f"preflight {variable} must be empty")
             if "continue-on-error" in step:
                 errors.append("preflight must not use continue-on-error")
 
@@ -1393,6 +1463,12 @@ def publish_condition_errors(text):
                     errors.append("plan download path is incorrect")
                 if "continue-on-error" in download:
                     errors.append("plan download must not use continue-on-error")
+                publish_step = next(
+                    (candidate for candidate in steps if candidate.get("name") == "Publish crates to crates.io"),
+                    None,
+                )
+                if not isinstance(publish_step, dict) or steps.index(download) > steps.index(publish_step):
+                    errors.append("plan download must precede the publish step")
     return errors
 
 
@@ -1441,6 +1517,8 @@ def index_self_test():
     assert index_state('{"vers":"0.9.0","yanked":false}\n', "1.0.0") == "missing"
     bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false,"cksum":"0000000000000000000000000000000000000000000000000000000000000000","deps":[],"features":{}}\n'
     assert index_state(bound, "0.20.2", "amari-z3") == "active"
+    if not valid_rust_version("1") or not valid_rust_version(" 1.89 "):
+        raise AssertionError("self-test: valid Rust version was rejected")
     for wrong in (
         ('{"name":"other","vers":"0.20.2","yanked":false}\n', "0.20.2"),
         ('{"name":"amari-z3","vers":"not-a-semver","yanked":false}\n', "0.20.2"),
@@ -1904,6 +1982,15 @@ def run_self_test():
     missing_shellopts = real.replace('SHELLOPTS: ""\n', "", 1)
     expect_ci_rejected(missing_shellopts, "an uncleared SHELLOPTS override")
 
+    step_override = real.replace(
+        "      - name: Run rewrite feature matrix\n",
+        "      - name: Run rewrite feature matrix\n"
+        "        env:\n"
+        "          SHELLOPTS: noexec\n",
+        1,
+    )
+    expect_ci_rejected(step_override, "a step-level noexec override")
+
     escaped_if = real.replace(
         "      - name: Run rewrite feature matrix\n",
         "      - \"\\u0069f\": false\n        name: Run rewrite feature matrix\n",
@@ -1926,6 +2013,31 @@ def run_self_test():
     if not publish_condition_errors(publish_user_pip):
         raise AssertionError("self-test: publish user-level pip install was accepted")
 
+    disabled_provisioning = real.replace(
+        "      - name: Install YAML validation dependency\n",
+        "      - name: Install YAML validation dependency\n"
+        "        if: ${{ false }}\n",
+        1,
+    )
+    expect_ci_rejected(disabled_provisioning, "disabled YAML provisioning")
+    publish_disabled_provisioning = publish.replace(
+        "      - name: Install YAML validation dependency\n",
+        "      - name: Install YAML validation dependency\n"
+        "        if: ${{ false }}\n",
+        1,
+    )
+    if not publish_condition_errors(publish_disabled_provisioning):
+        raise AssertionError("self-test: disabled publish YAML provisioning was accepted")
+    publish_step_override = publish.replace(
+        "      - name: Verify rewrite publication readiness\n",
+        "      - name: Verify rewrite publication readiness\n"
+        "        env:\n"
+        "          SHELLOPTS: noexec\n",
+        1,
+    )
+    if not publish_condition_errors(publish_step_override):
+        raise AssertionError("self-test: publish step noexec override was accepted")
+
     stale_target = publish.replace('rm -rf "$RUNNER_TEMP/amari-verify-python"\n', "", 1)
     if not publish_condition_errors(stale_target):
         raise AssertionError("self-test: stale validation target was accepted")
@@ -1944,6 +2056,10 @@ def run_self_test():
     )
     if not publish_condition_errors(outer_loop):
         raise AssertionError("self-test: outer-loop schedule mutation was accepted")
+
+    null_plan = publish.replace('done < "$PLAN_FILE"', "done < /dev/null", 1)
+    if not publish_condition_errors(null_plan):
+        raise AssertionError("self-test: empty plan input was accepted")
 
     reassigned_dir = publish.replace(
         'STATE=$(index_state "$crate" "$version")',
@@ -2000,7 +2116,7 @@ def run_self_test():
         1,
     )
     try:
-        yaml.safe_load(invalid_yaml)
+        parse_yaml(invalid_yaml)
     except yaml.YAMLError:
         pass
     else:
@@ -2081,7 +2197,7 @@ def run_self_test():
     for valid in ("*", "x", "1.*.*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
         if not valid_version_req(valid):
             raise AssertionError(f"self-test: valid Cargo requirement rejected: {valid}")
-    for invalid in ("1.2.3-01", "1.2.3.*", "18446744073709551616.*", "18446744073709551616.*.*", "1.2+meta"):
+    for invalid in ("1.2.3-01", "1.2.3.*", "18446744073709551616.*", "18446744073709551616.*.*", "1.2+meta", "^\t1"):
         if valid_version_req(invalid):
             raise AssertionError(f"self-test: invalid Cargo requirement accepted: {invalid}")
 
@@ -2157,8 +2273,16 @@ def run_self_test():
     moved_condition = publish.replace(
         "      - name: Verify rewrite publication readiness\n"
         "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n"
+        "        env:\n"
+        "          SHELLOPTS: \"\"\n"
+        "          BASH_ENV: \"\"\n"
+        "          ENV: \"\"\n"
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         "      - name: Verify rewrite publication readiness\n"
+        "        env:\n"
+        "          SHELLOPTS: \"\"\n"
+        "          BASH_ENV: \"\"\n"
+        "          ENV: \"\"\n"
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n"
         "      - run: echo unrelated\n"
         "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n",
@@ -2316,13 +2440,20 @@ def run_self_test():
     plan_path.write_text(plan_output.getvalue())
     if len(read_plan_file(metadata, plan_path)) != 30:
         raise AssertionError("self-test: emitted plan does not round-trip")
-    plan_path.write_text(plan_output.getvalue().replace("0.20.2", "0.20.3", 1))
+    plan_path.write_bytes(plan_output.getvalue().rstrip("\n").encode())
     try:
         read_plan_file(metadata, plan_path)
     except AssertionError:
         pass
     else:
-        raise AssertionError("self-test: drifted plan file was accepted")
+        raise AssertionError("self-test: unterminated plan file was accepted")
+    plan_path.write_bytes(plan_output.getvalue().replace("\n", "\r\n").encode())
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: CRLF plan file was accepted")
     plan_path.unlink()
 
     smoke_features = copy.deepcopy(metadata)
@@ -2360,6 +2491,13 @@ def run_self_test():
     )
     if not any("default feature graph" in error for error in verify_manifest(alias_metadata)):
         raise AssertionError("self-test: aliased default backend was accepted")
+    bare_feature = copy.deepcopy(alias_metadata)
+    rewrite = rewrite_package(bare_feature)
+    rewrite["features"]["default"] = ["std", "bridge"]
+    rewrite["features"]["bridge"] = ["mesh"]
+    rewrite["features"]["mesh"] = ["dep:mesh"]
+    if not any("default feature graph" in error for error in verify_manifest(bare_feature)):
+        raise AssertionError("self-test: bare local feature alias was accepted")
 
     mismatched_rewrite = case_publish.replace(
         'amari-z3) dir="vendor/z3" ;;',
@@ -2420,6 +2558,15 @@ def run_self_test():
     index_self_test()
     preflight_self_test()
     publish_condition_self_test()
+
+    saved_yaml = globals()["yaml"]
+    try:
+        globals()["yaml"] = None
+        missing_yaml_errors = validate_ci(real)
+    finally:
+        globals()["yaml"] = saved_yaml
+    if not any("PyYAML" in error for error in missing_yaml_errors):
+        raise AssertionError("self-test: missing PyYAML did not produce a diagnostic")
 
     print(
         "rewrite release self-test passed "
