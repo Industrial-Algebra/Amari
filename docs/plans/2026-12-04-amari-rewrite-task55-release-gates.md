@@ -1,92 +1,104 @@
-# Amari rewrite Task 55 publication, packaging, and CI contract
+# Amari rewrite Task 55 publication, packaging, and CI contract (r2)
 
 - **Unit:** Task 55 — audit publication, packaging, and CI matrices.
 - **Depends on:** Tasks 50–54, merged through `1166e898`.
-- **Followed by:** Task 56 feature-branch acceptance; aggregate 0.25.0 release gates remain separate.
+- **Followed by:** Task 56 acceptance; aggregate 0.25.0 release gates remain separate.
 - **Branch/worktree:** `feature/rewrite-0.25-task55`, `.worktrees/amari-rewrite-task55`.
 
-## Verified premises (do not reclassify without new evidence)
-- Workspace version/MSRV are 0.24.1/Rust 1.89; 0.25.0 is in flight.
-- crates.io has `katakuri 0.2.0`; `cargo info katakuri --registry crates-io` succeeds.
-- crates.io has no `borsalino-tensor`; its Git dependency cannot be restored to a registry-only dependency in this task. Borsalino 0.9.0/provider publication remains a release blocker.
-- `cargo metadata --no-deps` lists 29 workspace packages and omits excluded vendor providers. Full `cargo metadata` is required to see `amari-z3` and `amari-z3-sys`.
-- Provider versions are independent: `amari-z3 0.20.2`, `amari-z3-sys 0.11.0`; they must not be forced to Amari's workspace version.
-- Both vendor crates contain registry artifacts including reserved `Cargo.toml.orig`; these are not source and block packaging.
-- Publish tiers currently assume `dir == crate`; vendor providers require explicit directory mapping.
+## r2 revision note
+Contract review r1 refuted the Katakuri registry restoration, plain full metadata, unchanged version-sync, input-version polling, and unchanged catalog assumptions. It also identified CI-verifier and archive-evidence gaps. This revision retains the optimizer-capable Katakuri Git pin, requires `--all-features` metadata and local-path edge identity, adds version-sync/catalog scope, uses actual manifest versions for publication polling, narrows the no-duplicate-Z3 claim to `ci.yml`, and separates file listing/archive/build evidence.
+
+## Verified premises
+- Workspace version/MSRV: 0.24.1/Rust 1.89; 0.25.0 is in flight.
+- Registry `katakuri 0.2.0` lacks `optimizer`; Amari requires the Git pin `b24c31a11ce4863513262ed5f6bd7cdc28261071`. Katakuri remains a publication blocker until an optimizer-capable registry release exists.
+- `borsalino-tensor` is absent from crates.io. Git-plus-`version = "0.1.0"` is valid Cargo normalization metadata, but registry publication remains blocked until that version exists.
+- `cargo metadata --format-version 1` has 29 local packages and omits excluded providers; adding `--all-features` yields 31 and includes both providers.
+- Provider versions are independent: `amari-z3 0.20.2`, `amari-z3-sys 0.11.0`.
+- Checked-in registry artifacts include reserved `Cargo.toml.orig`; no provider source/build script references the six files slated for deletion. Cargo may generate new `Cargo.toml.orig` and `.cargo_vcs_info.json` in output archives; those generated files are expected, not stale source copies.
+- Current version-sync verification rejects exact independent provider pins. Current publish manual dispatch polls the input release version instead of the providers' actual versions.
 
 ## Files (only these)
-1. Modify `amari-rewrite/Cargo.toml`.
-2. Modify `vendor/z3/Cargo.toml`.
-3. Delete `vendor/z3/Cargo.toml.orig`, `vendor/z3/.cargo-ok`, and `vendor/z3/.cargo_vcs_info.json`.
-4. Delete `vendor/z3-sys/Cargo.toml.orig`, `vendor/z3-sys/.cargo-ok`, and `vendor/z3-sys/.cargo_vcs_info.json`.
-5. Modify `.github/workflows/publish.yml`.
-6. Modify `.github/workflows/ci.yml`.
-7. Modify `scripts/verify-publish-order.py`.
-8. Modify `scripts/verify-release-metadata.py`.
-9. Modify `scripts/verify-workflow-crates.sh`.
-10. Add `scripts/verify-rewrite-release.py`.
-11. Add `docs/releases/v0.25.0-rewrite-feature-gates.md`.
-12. This plan file is committed separately; do not edit it during generation.
+1. `amari-rewrite/Cargo.toml`.
+2. `vendor/z3/Cargo.toml`.
+3. Delete `vendor/z3/Cargo.toml.orig`, `vendor/z3/.cargo-ok`, `vendor/z3/.cargo_vcs_info.json`.
+4. Delete `vendor/z3-sys/Cargo.toml.orig`, `vendor/z3-sys/.cargo-ok`, `vendor/z3-sys/.cargo_vcs_info.json`.
+5. `.github/workflows/publish.yml`.
+6. `.github/workflows/ci.yml`.
+7. `scripts/verify-publish-order.py`.
+8. `scripts/verify-release-metadata.py`.
+9. `scripts/verify-workflow-crates.sh`.
+10. `scripts/version-sync.sh`.
+11. Add `scripts/verify-rewrite-release.py`.
+12. Regenerate `amari-discovery/catalog/crates/amari-rewrite.json` and `amari-discovery/catalog/manifest.json` after manifest edits; commit zero-drift output.
+13. Add `docs/releases/v0.25.0-rewrite-feature-gates.md`.
 
-No implementation changes under `amari-rewrite/src`, no Task 56 `verify-rewrite-features.sh`, no release tag/publish/workflow dispatch, and no unrelated dependency upgrades.
+No implementation changes under `amari-rewrite/src`, no Task 56 verifier, no Test Status/status-badges edits, no publication/tag/workflow dispatch, and no unrelated dependency upgrades.
 
-## Required manifest changes
-- Restore Katakuri to `katakuri = { version = "0.2.0", default-features = false, features = ["std", "digest"], optional = true }`; update its stale temporary-git comment. Run neural tests to prove registry 0.2.0 provides the consumed checkpoint/optimizer APIs. If it does not, stop and report rather than weakening tests.
-- Keep Borsalino Git source but add `version = "0.1.0"` alongside it so Cargo has a publication requirement. Update the comment: registry publication is still blocked until Borsalino makes that version available; the Git source remains the development authority for now.
-- Add exact versions to rewrite's provider path deps: `amari-z3 = { version = "=0.20.2", path = "../vendor/z3", ... }`, `amari-z3-sys = { version = "=0.11.0", path = "../vendor/z3-sys", ... }`.
-- In `vendor/z3/Cargo.toml`, make `amari-z3-sys` a versioned path dependency (`version = "=0.11.0", path = "../z3-sys"`). Preserve library target names and feature mappings.
-- Delete registry artifacts rather than excluding them from archives.
+## Manifest contracts
+- Retain Katakuri's exact Git revision and required features. Update its comment to state that registry 0.2.0 lacks `optimizer` and remains blocked; do not add a registry version requirement that would normalize to the incapable crate.
+- Keep Borsalino Git source and add `version = "0.1.0"`; update its comment to distinguish development authority from blocked registry publication.
+- Rewrite provider deps add exact versions: `amari-z3 = "=0.20.2"` and `amari-z3-sys = "=0.11.0"` beside their existing paths/features.
+- `vendor/z3` depends on `amari-z3-sys` with `version = "=0.11.0", path = "../z3-sys"`; preserve target names/feature mappings.
+- Delete the six imported registry artifacts. Do not delete any source/build file.
 
-## Metadata/verifier contracts
+## Metadata and version-verifier contracts
+All three metadata verifiers below use `cargo metadata --format-version 1 --all-features` and assert both provider manifest paths are present. Local packages have `source is None`. Internal dependency edges are identified by resolved local path/source identity, not package name alone, so a same-named registry/Git package cannot become internal by accident.
+
 ### `scripts/verify-publish-order.py`
-- Use full `cargo metadata --format-version 1`.
-- Build the publishable package map only from local packages (`source is None`), including workspace members and excluded local providers; do not confuse registry/Git packages with local ones.
-- Preserve dev-dependency exclusion and strict earlier-tier checks. Every workflow crate must resolve to a local package.
+- Build the package map from local packages, including excluded providers; every workflow crate must resolve locally.
+- Preserve dev-dependency exclusion and strict earlier-tier checks.
 
 ### `scripts/verify-release-metadata.py`
-- Use full metadata. Require the expected release version only for package IDs in `workspace_members`.
-- Treat local non-workspace providers as independently versioned; derive their actual versions from metadata rather than hardcoding expected versions.
-- Internal dependency requirements must match the expected release version for workspace packages and the actual independent version for local providers (`*`, exact, or caret as documented). External registry/Git dependencies are out of this internal-version check.
-- Print separate workspace/independent counts.
+- Require the expected release version only for IDs in `workspace_members`.
+- Derive independent provider versions from local non-workspace packages; do not hardcode expected provider versions.
+- For local path dependency edges, require `*`, exact, or caret requirements matching the target package's workspace/independent version. Ignore external registry/Git edges.
+- Print separate workspace/independent counts and reject an incorrect provider pin.
 
 ### `scripts/verify-workflow-crates.sh`
-- Replace the one-line manifest grep with full Cargo metadata extraction of local package names, excluding `amari-wasm` and the root `amari` exactly as before. Include excluded local providers so publish/workflow comparison is metadata-derived.
+- Use feature-enabled Cargo metadata to enumerate local packages, including providers; exclude `amari-wasm` and root `amari` exactly as before. Compare against publish tiers without the stale one-line members grep.
 
-### New `scripts/verify-rewrite-release.py`
-Read-only verifier; use stdlib + Cargo metadata only.
-- Assert rewrite `smt` enables `dep:amari-z3` and `dep:amari-z3-sys`, not `dep:z3`; default does not enable SMT/neural/network/holographic backends.
-- Assert provider dependency requirements are exact and Katakuri is registry-versioned; assert Borsalino retains an explicit version requirement and report its Git source as a blocker rather than failing the audit.
-- Parse the CI workflow text and assert explicit commands for default, no-default, serialize, macros, completion, neural, network, holographic-guidance, non-SMT combined, SMT, SMT+completion, and all-features. Assert these commands occur only in their intended shared-target jobs (SMT only in `test-z3-vendored`).
-- Parse publish tiers and assert `amari-z3-sys` before `amari-z3` before `amari-rewrite`, macro/holographic/network before rewrite, rewrite before discovery/root. The existing publish-order script remains the complete dependency authority.
-- Exit nonzero with actionable messages on violation; print a concise success summary.
+### `scripts/version-sync.sh`
+- Workspace version set/verify ignores only `amari-z3` and `amari-z3-sys` dependency lines, whose exact independent pins must remain unchanged. All other internal path dependencies retain existing synchronized behavior.
+- Add/run a regression check that a simulated workspace version change leaves both provider pins byte-identical and the metadata verifier rejects a wrong provider pin. Use temporary copies; do not mutate the real manifests during the check.
+
+## New `scripts/verify-rewrite-release.py`
+Read-only stdlib + feature-enabled Cargo metadata verifier.
+- Assert `smt` enables `dep:amari-z3` and `dep:amari-z3-sys`, not `dep:z3`; default enables none of SMT/neural/network/holographic backends.
+- Assert exact provider pins, the exact Katakuri Git revision, and Borsalino's explicit version requirement. Report Katakuri and Borsalino registry publication as blockers, not verifier failures.
+- Define one exact, job-scoped CI command inventory: default, no-default, serialize, macros, completion, neural, network, holographic-guidance, non-SMT combined in `rewrite-features`; SMT, no-default SMT, SMT+completion, all-features only in `test-z3-vendored` within `ci.yml`.
+- Assert no SMT command occurs in `rewrite-features` and every required row is present exactly once in its intended job.
+- Parse publish tiers and assert sys before z3 before rewrite, macro/holographic/network before rewrite, rewrite before discovery/root. The existing publish-order script remains complete dependency authority.
+- Support `--self-test`: validate the real workflow, then prove an omitted no-default-SMT row and an SMT command injected into `rewrite-features` are rejected using in-memory text. Normal CI invokes the verifier; completion runs both modes.
 
 ## Workflow contracts
 ### `publish.yml`
-- Add `amari-z3-sys` to tier 1 and `amari-z3` to tier 2; `amari-rewrite` stays after both and after macro/network/holographic providers; discovery/root order unchanged.
-- Add package-directory mapping for `amari-z3 -> vendor/z3` and `amari-z3-sys -> vendor/z3-sys`; root `amari -> .` remains.
-- Preserve tiered sparse-index polling, existing publication credentials, dry-run before actual publish, and all human release gates. Do not run the workflow.
+- Tier 1 adds `amari-z3-sys`; tier 2 adds `amari-z3`; rewrite remains after both and macro/network/holographic; discovery/root order unchanged.
+- Map `amari-z3 -> vendor/z3`, `amari-z3-sys -> vendor/z3-sys`, root `amari -> .`.
+- Skip checks, logs, and polling always use the mapped manifest's `ACTUAL_VERSION`. Manual input/tag release version is validated for workspace packages by the existing validate job; it never overrides independent provider versions.
+- Preserve sparse-index polling, credentials, dry-run before publish, and human Gates A/B. Do not run publication.
 
 ### `ci.yml`
-- Add one `rewrite-features` shared-target job running explicit sequential commands: default, no-default, serialize, macros, completion, neural, network, holographic-guidance, and combined `completion,neural,network,holographic-guidance`.
-- Extend only `test-z3-vendored` with sequential commands for `smt`, no-default `smt`, `smt,completion`, and `all-features`. Do not create a second Z3 job or duplicate SMT in `rewrite-features`.
-- Preserve existing required check names and unrelated jobs.
+- Add one shared-target `rewrite-features` job with sequential default, no-default, serialize, macros, completion, neural, network, holographic-guidance, and `completion,neural,network,holographic-guidance` commands.
+- Extend only `test-z3-vendored` with sequential `smt`, no-default `smt`, `smt,completion`, and `all-features` commands. No SMT in `rewrite-features` and no second CI Z3 job.
+- Invoke `python3 scripts/verify-rewrite-release.py` from the stable native job. Preserve existing check names/unrelated jobs.
+- The no-duplicate-Z3 claim is scoped to `ci.yml`: Test Status, status-badges, and publish smoke have separate all-features costs that the release document must name; they are not edited here.
 
 ## Release-gate document required sections
-Create `docs/releases/v0.25.0-rewrite-feature-gates.md` with dated, command-backed tables:
-1. Dependency-derived publish order and provider independent versions.
-2. Default/no-default dependency graph exclusions: no Candle, Z3/cc/CMake, network, holographic, Katakuri, or Borsalino backend.
-3. Every individual feature and all-features package/archive inspection. Name each exact command and result; do not claim an archive exists if only `cargo package --list` succeeded.
-4. Vendored Z3 source/provider proof, no `gh-release` or external solver on rewrite's selected route, cold/warm build timings with target directory/toolchain context, and archive contents (no `libz3.a`, vendored Z3 source archive, solver executable, or registry artifacts).
-5. CI matrix mapping and no-duplicate-Z3 rationale.
+Create `docs/releases/v0.25.0-rewrite-feature-gates.md` with dated command-backed tables:
+1. Dependency-derived publish order, provider independent versions, and actual-version polling behavior.
+2. Default/no-default graph exclusions: no Candle, Z3/cc/CMake, network, holographic, Katakuri, or Borsalino backend.
+3. Every individual feature and all-features package file listing, archive creation, and extracted build verification as three separate evidence rows. Allow **blocked/no archive** when registry resolution fails, even with `--no-verify`; never equate `--list` with an archive.
+4. Vendored Z3 proof with `Z3_SRC_SOURCE_DIR` unset and the resolved CMake source path recorded; no `gh-release`/external solver on rewrite's selected route. Cold/warm timings name toolchain/target context. Reject compiled solver payloads, vendored solver archives, solver executables, and stale imported registry artifacts; accept Cargo-generated archive manifest/provenance files.
+5. CI matrix mapping, the ci.yml-only no-duplicate rationale, and other workflow costs.
 6. Workflow/binary/publish-order/sharding verifier results and discovery release-binary size.
-7. **Known blockers:** Borsalino registry publication; downstream provider registry availability until Task 55 providers are actually published under later Gates A/B; any `cargo package --no-verify` used for content inspection is explicitly diagnostic, not release acceptance. Katakuri restoration evidence must be recorded.
+7. **Known blockers:** optimizer-capable Katakuri registry release, Borsalino registry release, and provider availability until actual later publication under Gates A/B. Diagnostic `--no-verify` archive creation is not release acceptance.
 8. Remaining Task 56 and aggregate release gates. No shipped/published claim.
 
 ## Completion / evidence
-- Run the new and modified verifiers, workflow sharding/scope checks, stable fmt/whitespace.
-- Run rewrite default/no-default/neural/smt/completion/all-features tests as needed to prove dependency restoration; use shared fresh intermediate target under `/home/elliotthall/tmp`.
-- Run default/no-default dependency-tree checks, all feature package-list/archive inspections, provider package checks, cold/warm Z3 builds, and release-binary measurement. Record failures honestly in the release document; do not edit unrelated source to silence pre-existing blockers.
-- Generation dispatch makes no git commits. Orchestrator audits the dirty diff and evidence, then commits `docs: add rewrite 0.25 release gates` and opens a PR.
+- Run modified/new verifiers, version-sync regression, workflow/sharding/scope checks, stable catalog regeneration twice with zero second-run diff, fmt/whitespace.
+- Run rewrite default/no-default/neural/SMT/completion/all-features tests needed to prove retained Git APIs and feature behavior; use fresh shared intermediate targets under `/home/elliotthall/tmp`.
+- Run graph checks, every feature package-list/archive/extracted-build inspection, provider package checks, cold/warm Z3 builds with override unset, and release-binary measurement. Record blocked stages honestly; do not weaken failures or edit unrelated source.
+- Generation dispatch makes no git commits. Orchestrator audits the dirty diff/evidence, then commits `docs: add rewrite 0.25 release gates` and opens a PR.
 
 ## Out of scope
-Actual crates.io/npm publication, tags, GitHub releases, Borsalino publication, version bumps, Task 56 acceptance, and operator Gates A/B. A green audit is not a release.
+Actual crates.io/npm publication, tags, GitHub releases, Katakuri/Borsalino publication, version bumps, Task 56 acceptance, Test Status/status-badges redesign, and operator Gates A/B. A green audit is not a release.
