@@ -89,13 +89,13 @@ jobs:
             'import yaml, sys; sys.exit(0 if yaml.__version__ == "6.0.3" else 1)'
           echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"
 
-      - name: Verify rewrite publication readiness
-        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
-        run: python3 scripts/verify-rewrite-release.py --publish-preflight
-
       - name: Emit validated rewrite publication plan
         if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
         run: python3 scripts/verify-rewrite-release.py --emit-plan > "$RUNNER_TEMP/rewrite-plan.tsv"
+
+      - name: Verify rewrite publication readiness
+        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
+        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file "$RUNNER_TEMP/rewrite-plan.tsv"
 
       - name: Upload rewrite publication plan
         if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}

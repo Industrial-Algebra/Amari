@@ -31,7 +31,9 @@ and prints exactly ``active``, ``yanked``, or ``missing``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
+import io
 import json
 import pathlib
 import re
@@ -193,7 +195,8 @@ def rewrite_package(metadata):
     raise AssertionError("amari-rewrite local package not found in cargo metadata")
 
 
-def feature_closure(features, root):
+def feature_closure(features, root, aliases=None):
+    aliases = aliases or {}
     seen = set()
     dependencies = set()
     stack = [root]
@@ -203,10 +206,13 @@ def feature_closure(features, root):
             continue
         seen.add(current)
         for item in features.get(current, []):
+            item = aliases.get(item, item)
             if item.startswith("dep:"):
-                dependencies.add(item)
+                alias = item.removeprefix("dep:")
+                dependencies.add(f"dep:{aliases.get(alias, alias)}")
             elif "/" in item:
                 owner = item.split("/", 1)[0]
+                owner = aliases.get(owner, owner)
                 if owner in BACKEND_DEPENDENCIES:
                     dependencies.add(f"dep:{owner}")
             elif item in features:
@@ -233,7 +239,14 @@ def verify_manifest(metadata):
     if "dep:z3" in smt:
         errors.append("amari-rewrite feature `smt` must not enable `dep:z3`")
 
-    default_closure, default_dependencies = feature_closure(features, "default")
+    aliases = {
+        dependency["rename"]: dependency["name"]
+        for dependency in rewrite["dependencies"]
+        if dependency.get("rename")
+    }
+    default_closure, default_dependencies = feature_closure(
+        features, "default", aliases
+    )
     for backend in ("smt", "neural", "network", "holographic-guidance"):
         if backend in default_closure:
             errors.append(
@@ -246,7 +259,7 @@ def verify_manifest(metadata):
                 f"amari-rewrite default feature graph must not enable `{dependency}`"
             )
 
-    _, smt_dependencies = feature_closure(features, "smt")
+    _, smt_dependencies = feature_closure(features, "smt", aliases)
     for required in ("dep:amari-z3", "dep:amari-z3-sys"):
         if required not in smt_dependencies:
             errors.append(f"smt closure must enable `{required}`")
@@ -599,6 +612,9 @@ def validate_ci(text):
             errors.append(f"{job}: required rewrite job must not use continue-on-error")
         if "set -euo pipefail" not in body:
             errors.append(f"{job}: required rewrite script must use `set -euo pipefail`")
+        for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+            if f'{variable}: ""' not in body:
+                errors.append(f"{job}: must clear execution-altering `{variable}`")
         if job == Z3_JOB:
             if 'if "$@"; then' not in body:
                 errors.append("SMT row helper must execute the unguarded Cargo row")
@@ -775,6 +791,18 @@ SEMVER = re.compile(
 )
 
 
+def valid_rust_version(value):
+    if not isinstance(value, str):
+        return False
+    match = re.fullmatch(
+        r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}", value
+    )
+    return match is not None and all(
+        int(component) <= 18_446_744_073_709_551_615
+        for component in value.split(".")
+    )
+
+
 def valid_semver(value):
     if SEMVER.fullmatch(value) is None:
         return False
@@ -925,6 +953,14 @@ def index_state(body, version, crate_name=None):
                 )
             ):
                 raise ValueError("sparse-index features2 must map to string arrays")
+            if row.get("links") is not None and (
+                not isinstance(row["links"], str) or not row["links"]
+            ):
+                raise ValueError("sparse-index links must be a non-empty string or null")
+            if row.get("rust_version") is not None and not valid_rust_version(
+                row["rust_version"]
+            ):
+                raise ValueError("sparse-index rust_version is not a valid Rust version")
         records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
@@ -1076,9 +1112,37 @@ def evaluate_plan(entries, external_errors=()):
     return errors, writes
 
 
-def run_publish_preflight(metadata):
+def read_plan_file(metadata, path):
+    expected = publish_plan(metadata)
+    entries = []
+    for line in pathlib.Path(path).read_text().splitlines():
+        tier, name, version, directory = line.split("\t")
+        manifest = (ROOT / directory / "Cargo.toml").resolve()
+        entries.append(
+            {
+                "tier": int(tier),
+                "name": name,
+                "version": version,
+                "manifest": str(manifest),
+                "local": True,
+            }
+        )
+    expected_records = [
+        (entry["tier"], entry["name"], entry["version"], entry["manifest"])
+        for entry in expected
+    ]
+    actual_records = [
+        (entry["tier"], entry["name"], entry["version"], entry["manifest"])
+        for entry in entries
+    ]
+    if actual_records != expected_records:
+        raise AssertionError("plan file does not match the validated Cargo plan")
+    return entries
+
+
+def run_publish_preflight(metadata, plan_file=None):
     errors = external_blocker_errors(metadata)
-    entries = publish_plan(metadata)
+    entries = read_plan_file(metadata, plan_file) if plan_file else publish_plan(metadata)
     for entry in entries:
         try:
             body = fetch_index(entry["name"])
@@ -1195,6 +1259,10 @@ def publish_condition_errors(text):
         errors.append("index polling must use the plan crate and version")
     if '(cd "$dir" && cargo publish' not in text:
         errors.append("Cargo publication must use the plan directory")
+    if text.count('(cd "$dir" && cargo publish --dry-run --allow-dirty)') != 1:
+        errors.append("publication must dry-run exactly the plan directory")
+    if text.count('(cd "$dir" && cargo publish --allow-dirty)') != 1:
+        errors.append("publication must write exactly the plan directory")
     if re.search(r"(?m)^\s*(?:crate|version|dir)\s*=", text):
         errors.append("publication must not reassign plan crate/version/dir values")
     if re.search(r"(?m)^\s*tier\s*(?:\+?=)", text):
@@ -1243,9 +1311,10 @@ def publish_condition_errors(text):
             if step.get("if") != crates_if:
                 errors.append("preflight condition does not match the crates.io predicate")
             if step.get("run") != (
-                "python3 scripts/verify-rewrite-release.py --publish-preflight"
+                "python3 scripts/verify-rewrite-release.py --publish-preflight "
+                '--plan-file "$RUNNER_TEMP/rewrite-plan.tsv"'
             ):
-                errors.append("preflight step must run exactly the strict verifier command")
+                errors.append("preflight step must validate the exact uploaded plan file")
             effective_shell = (
                 step.get("shell")
                 or validate.get("defaults", {}).get("run", {}).get("shell")
@@ -1255,6 +1324,40 @@ def publish_condition_errors(text):
                 errors.append(f"preflight must use bash, not {effective_shell!r}")
             if "continue-on-error" in step:
                 errors.append("preflight must not use continue-on-error")
+
+        emit_step = next(
+            (candidate for candidate in steps if candidate.get("name") == "Emit validated rewrite publication plan"),
+            None,
+        )
+        upload_step = next(
+            (candidate for candidate in steps if candidate.get("name") == "Upload rewrite publication plan"),
+            None,
+        )
+        if not isinstance(emit_step, dict) or emit_step.get("run") != (
+            'python3 scripts/verify-rewrite-release.py --emit-plan > "$RUNNER_TEMP/rewrite-plan.tsv"'
+        ):
+            errors.append("validate must emit the plan to the uploaded path")
+        if not isinstance(upload_step, dict):
+            errors.append("validate is missing the plan upload step")
+        else:
+            if upload_step.get("uses") != "actions/upload-artifact@v7":
+                errors.append("plan upload must use actions/upload-artifact@v7")
+            upload_with = upload_step.get("with", {})
+            if upload_with.get("name") != "rewrite-publication-plan":
+                errors.append("plan upload name is incorrect")
+            if upload_with.get("path") != "${{ runner.temp }}/rewrite-plan.tsv":
+                errors.append("plan upload path is incorrect")
+            if upload_with.get("if-no-files-found") != "error":
+                errors.append("plan upload must fail when no plan exists")
+        if isinstance(emit_step, dict) and isinstance(upload_step, dict):
+            if not steps.index(emit_step) < steps.index(step) < steps.index(upload_step):
+                errors.append("validate must emit, preflight, then upload the same plan")
+        for plan_step in (emit_step, upload_step):
+            if isinstance(plan_step, dict):
+                if plan_step.get("if") != crates_if:
+                    errors.append("plan emit/upload must use the crates.io predicate")
+                if "continue-on-error" in plan_step:
+                    errors.append("plan emit/upload must not use continue-on-error")
 
     for name in ("publish-crates", "build-wasm", "publish-npm"):
         job = jobs.get(name)
@@ -1268,6 +1371,28 @@ def publish_condition_errors(text):
         expected = crates_if if name == "publish-crates" else npm_if
         if job.get("if") != expected:
             errors.append(f"{name} condition does not match its publication predicate")
+        if name == "publish-crates":
+            steps = job.get("steps", [])
+            download = next(
+                (
+                    candidate
+                    for candidate in steps
+                    if candidate.get("name") == "Download validated rewrite publication plan"
+                ),
+                None,
+            )
+            if not isinstance(download, dict):
+                errors.append("publish-crates is missing the plan download step")
+            else:
+                if download.get("uses") != "actions/download-artifact@v7":
+                    errors.append("plan download must use actions/download-artifact@v7")
+                download_with = download.get("with", {})
+                if download_with.get("name") != "rewrite-publication-plan":
+                    errors.append("plan download name is incorrect")
+                if download_with.get("path") != "${{ runner.temp }}":
+                    errors.append("plan download path is incorrect")
+                if "continue-on-error" in download:
+                    errors.append("plan download must not use continue-on-error")
     return errors
 
 
@@ -1776,6 +1901,9 @@ def run_self_test():
     )
     expect_ci_rejected(no_exec_shell, "a no-execute matrix shell")
 
+    missing_shellopts = real.replace('SHELLOPTS: ""\n', "", 1)
+    expect_ci_rejected(missing_shellopts, "an uncleared SHELLOPTS override")
+
     escaped_if = real.replace(
         "      - name: Run rewrite feature matrix\n",
         "      - \"\\u0069f\": false\n        name: Run rewrite feature matrix\n",
@@ -1824,9 +1952,29 @@ def run_self_test():
     )
     if not publish_condition_errors(reassigned_dir):
         raise AssertionError("self-test: reassigned publish directory was accepted")
+    wrong_write = publish.replace(
+        '(cd "$dir" && cargo publish --allow-dirty)',
+        '(cd vendor/z3 && cargo publish --allow-dirty)',
+        1,
+    )
+    if not publish_condition_errors(wrong_write):
+        raise AssertionError("self-test: wrong publish directory was accepted")
     missing_download = publish.replace("actions/download-artifact@v7", "", 1)
     if not publish_condition_errors(missing_download):
         raise AssertionError("self-test: missing plan download was accepted")
+    missing_upload = publish.replace(
+        "      - name: Upload rewrite publication plan",
+        "      - name: Skip rewrite publication plan",
+        1,
+    )
+    if not publish_condition_errors(missing_upload):
+        raise AssertionError("self-test: missing plan upload was accepted")
+    wrong_artifact = publish.replace("rewrite-publication-plan", "wrong-plan", 1)
+    if not publish_condition_errors(wrong_artifact):
+        raise AssertionError("self-test: wrong artifact name was accepted")
+    wrong_emit_path = publish.replace("rewrite-plan.tsv", "other-plan.tsv", 1)
+    if not publish_condition_errors(wrong_emit_path):
+        raise AssertionError("self-test: wrong plan output path was accepted")
 
     tier_mutation = publish.replace(
         "while IFS=$'\\t' read -r tier crate version dir; do",
@@ -1865,6 +2013,12 @@ def run_self_test():
         '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
         '"cksum":"0000000000000000000000000000000000000000000000000000000000000000",'
         '"deps":[],"features":{},"v":2,"features2":[]}',
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"cksum":"0000000000000000000000000000000000000000000000000000000000000000",'
+        '"deps":[],"features":{},"links":false}',
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"cksum":"0000000000000000000000000000000000000000000000000000000000000000",'
+        '"deps":[],"features":{},"rust_version":"banana"}',
     ):
         try:
             index_state(bad_schema, "0.20.2", "amari-z3")
@@ -2003,9 +2157,9 @@ def run_self_test():
     moved_condition = publish.replace(
         "      - name: Verify rewrite publication readiness\n"
         "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n"
-        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         "      - name: Verify rewrite publication readiness\n"
-        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n"
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n"
         "      - run: echo unrelated\n"
         "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n",
         1,
@@ -2036,7 +2190,7 @@ def run_self_test():
         raise AssertionError("self-test: continue-on-error preflight was accepted")
 
     echo_preflight = publish.replace(
-        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         "        run: echo python3 scripts/verify-rewrite-release.py --publish-preflight\n",
         1,
     )
@@ -2140,9 +2294,9 @@ def run_self_test():
         raise AssertionError("self-test: declared TIERS mutation was accepted")
 
     nested_run = publish.replace(
-        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         "        env:\n"
-        "          run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "          run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         1,
     )
     if not publish_condition_errors(nested_run):
@@ -2155,6 +2309,22 @@ def run_self_test():
         raise AssertionError("self-test: env-nested needs was accepted")
 
     metadata = cargo_metadata()
+    plan_output = io.StringIO()
+    with contextlib.redirect_stdout(plan_output):
+        emit_plan(metadata)
+    plan_path = pathlib.Path("/tmp/t55-self-plan.tsv")
+    plan_path.write_text(plan_output.getvalue())
+    if len(read_plan_file(metadata, plan_path)) != 30:
+        raise AssertionError("self-test: emitted plan does not round-trip")
+    plan_path.write_text(plan_output.getvalue().replace("0.20.2", "0.20.3", 1))
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: drifted plan file was accepted")
+    plan_path.unlink()
+
     smoke_features = copy.deepcopy(metadata)
     rewrite = rewrite_package(smoke_features)
     rewrite["features"]["default"] = ["std", "smoke"]
@@ -2174,6 +2344,22 @@ def run_self_test():
     ]
     if not any("default feature graph" in error for error in verify_manifest(default_provider)):
         raise AssertionError("self-test: default provider feature was accepted")
+    alias_metadata = copy.deepcopy(metadata)
+    rewrite = rewrite_package(alias_metadata)
+    rewrite["features"]["default"] = ["std", "dep:mesh"]
+    rewrite["dependencies"].append(
+        {
+            "name": "amari-network",
+            "rename": "mesh",
+            "kind": None,
+            "source": None,
+            "req": "=0.24.1",
+            "path": str(ROOT / "amari-network"),
+            "features": [],
+        }
+    )
+    if not any("default feature graph" in error for error in verify_manifest(alias_metadata)):
+        raise AssertionError("self-test: aliased default backend was accepted")
 
     mismatched_rewrite = case_publish.replace(
         'amari-z3) dir="vendor/z3" ;;',
@@ -2249,6 +2435,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--publish-preflight", action="store_true")
+    parser.add_argument("--plan-file", metavar="PATH")
     parser.add_argument("--emit-plan", action="store_true")
     parser.add_argument("--index-state", metavar="VERSION")
     parser.add_argument("--crate", metavar="NAME")
@@ -2281,7 +2468,7 @@ def main():
         return 1
 
     if arguments.publish_preflight:
-        return run_publish_preflight(metadata)
+        return run_publish_preflight(metadata, arguments.plan_file)
     if arguments.emit_plan:
         emit_plan(metadata)
         return 0

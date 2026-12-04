@@ -286,6 +286,9 @@ jobs:
     timeout-minutes: 45
     env:
       RUSTUP_TOOLCHAIN: stable
+      SHELLOPTS: ""
+      BASH_ENV: ""
+      ENV: ""
     steps:
       - uses: actions/checkout@v7
 
@@ -348,6 +351,9 @@ jobs:
     timeout-minutes: 45
     env:
       RUSTUP_TOOLCHAIN: stable
+      SHELLOPTS: ""
+      BASH_ENV: ""
+      ENV: ""
     steps:
       - uses: actions/checkout@v7
 
