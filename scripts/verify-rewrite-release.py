@@ -35,6 +35,7 @@ import copy
 import json
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import urllib.error
@@ -59,23 +60,26 @@ Z3_JOB = "test-z3-vendored"
 
 
 def workflow_manifest_dirs(text=None):
-    """Resolve workflow case mappings and pin them to validated directories."""
+    """Resolve every workflow case mapping and pin provider directories."""
     text = text or PUBLISH.read_text()
+    actual = {
+        name: directory
+        for name, directory in re.findall(
+            r'(?m)^\s*([A-Za-z0-9_-]+)\) dir="([^"]+)"\s*;;', text
+        )
+    }
     errors = []
     for name, expected in WORKFLOW_DIRS.items():
-        match = re.search(
-            rf'(?m)^\s*{re.escape(name)}\) dir="([^"]+)"\s*;;', text
-        )
-        if match is None:
+        if name not in actual:
             errors.append(f"publish workflow has no directory mapping for {name}")
-        elif match.group(1) != expected:
+        elif actual[name] != expected:
             errors.append(
-                f"publish workflow maps {name} to {match.group(1)!r}, "
+                f"publish workflow maps {name} to {actual[name]!r}, "
                 f"expected {expected!r}"
             )
     if errors:
         raise AssertionError("; ".join(errors))
-    return dict(WORKFLOW_DIRS)
+    return actual
 
 
 def verify_workflow_dirs(text=None):
@@ -281,6 +285,21 @@ def job_bodies(text):
     return {name: "\n".join(body) for name, body in jobs.items()}
 
 
+def step_bodies(job_text):
+    bodies = []
+    current = None
+    for line in job_text.splitlines():
+        if re.match(r"^      - ", line):
+            if current is not None:
+                bodies.append("\n".join(current))
+            current = [line]
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        bodies.append("\n".join(current))
+    return bodies
+
+
 def cargo_commands(job_text):
     logical = []
     folded_parts = []
@@ -340,11 +359,25 @@ def rewrite_commands(job_text):
 
 
 def feature_set(command):
-    match = re.search(r"--features(?:=|\s+)(\S+)", command)
-    if match is None:
-        return set()
-    value = match.group(1).strip("'\"")
-    return {feature.rsplit("/", 1)[-1] for feature in value.split(",")}
+    features = set()
+    tokens = shlex.split(command)
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        value = None
+        if token in {"-F", "--features"} and index + 1 < len(tokens):
+            index += 1
+            value = tokens[index]
+        elif token.startswith("--features="):
+            value = token.split("=", 1)[1]
+        elif token.startswith("-F") and token != "-F":
+            value = token[2:]
+        if value is not None:
+            for feature in re.split(r"[,\s]+", value):
+                if feature:
+                    features.add(feature.rsplit("/", 1)[-1])
+        index += 1
+    return features
 
 
 def is_smt_command(command):
@@ -362,13 +395,27 @@ def validate_ci(text):
     for job, expected in EXPECTED_COMMANDS.items():
         if job not in jobs:
             continue
-        actual = rewrite_commands(jobs[job])
+        body = jobs[job]
+        if any(line.startswith("    if:") for line in body.splitlines()):
+            errors.append(f"{job}: required rewrite job must be unconditional")
+        actual = rewrite_commands(body)
         for command in expected:
             count = actual.count(command)
             if count != 1:
                 errors.append(
                     f"{job}: expected exactly one `{command}` (found {count})"
                 )
+            for step in step_bodies(body):
+                if command not in cargo_commands(step):
+                    continue
+                if any(
+                    line.strip().startswith(("if:", "continue-on-error:"))
+                    for line in step.splitlines()
+                ):
+                    errors.append(
+                        f"{job}: required command must be unconditional and "
+                        f"failure-propagating: `{command}`"
+                    )
         for command in actual:
             if command not in expected:
                 errors.append(f"{job}: unexpected rewrite command `{command}`")
@@ -447,6 +494,7 @@ def sparse_index_url(name):
 def index_state(body, version):
     """Consume a full sparse-index response and classify one exact version."""
     states = []
+    records = 0
     for line in body.splitlines():
         line = line.strip()
         if not line:
@@ -458,8 +506,11 @@ def index_state(body, version):
             raise ValueError("sparse-index row requires a non-empty string `vers`")
         if not isinstance(row.get("yanked"), bool):
             raise ValueError("sparse-index row requires a boolean `yanked`")
+        records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
+    if records == 0:
+        raise ValueError("sparse-index HTTP 200 response contains no records")
     if not states:
         return "missing"
     if any(not yanked for yanked in states):
@@ -478,7 +529,7 @@ def fetch_index(name, timeout=30):
             return response.read().decode("utf-8")
     except urllib.error.HTTPError as error:
         if error.code == 404:
-            return ""
+            return None
         raise AssertionError(
             f"sparse index query for {name} failed with HTTP {error.code}"
         ) from error
@@ -513,7 +564,9 @@ def external_blocker_errors(metadata, fetch=None):
         version = dependency["req"].lstrip("=^~")
         try:
             body = fetch(dependency["name"])
-            state = index_state(body, version)
+            state = (
+                "missing" if body is None else index_state(body, version)
+            )
         except Exception as error:  # noqa: BLE001 - surface the index failure
             errors.append(
                 f"{dependency['name']} {version}: sparse index query/parse failed: {error}"
@@ -527,9 +580,9 @@ def external_blocker_errors(metadata, fetch=None):
     return errors
 
 
-def publish_plan(metadata):
+def publish_plan(metadata, text=None):
     local = local_packages(metadata)
-    mapped_dirs = workflow_manifest_dirs()
+    mapped_dirs = workflow_manifest_dirs(text)
     entries = []
     for tier_index, tier in enumerate(parse_tiers(), start=1):
         for name in tier:
@@ -555,6 +608,14 @@ def publish_plan(metadata):
                 }
             )
     return entries
+
+
+def verify_publish_plan_bindings(metadata, text=None):
+    try:
+        publish_plan(metadata, text)
+    except AssertionError as error:
+        return [str(error)]
+    return []
 
 
 def evaluate_plan(entries, external_errors=()):
@@ -588,7 +649,9 @@ def run_publish_preflight(metadata):
     for entry in entries:
         try:
             body = fetch_index(entry["name"])
-            entry["state"] = index_state(body, entry["version"])
+            entry["state"] = (
+                "missing" if body is None else index_state(body, entry["version"])
+            )
         except Exception as error:  # noqa: BLE001 - surface the index failure
             errors.append(
                 f"{entry['name']}: sparse index query/parse failed: {error}"
@@ -648,9 +711,24 @@ def step_condition(job_text, step_name):
 
 def job_condition(job_text):
     for line in job_text.splitlines():
-        if line.strip().startswith("if:"):
+        if line.startswith("    if:"):
             return line.strip()
     return None
+
+
+def step_run_values(step):
+    values = []
+    for line in step:
+        stripped = line.strip()
+        if not stripped.startswith("run:"):
+            continue
+        value = stripped.removeprefix("run:").strip()
+        if value in {"|", "|-", "|+", ">", ">-", ">+"}:
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        values.append(value)
+    return values
 
 
 def publish_condition_errors(text):
@@ -675,13 +753,11 @@ def publish_condition_errors(text):
             errors.append(
                 f"preflight condition {actual!r} != expected {expected_crates!r}"
             )
-        if step is None or not any(
-            "python3 scripts/verify-rewrite-release.py --publish-preflight" in line
-            for line in step
-        ):
-            errors.append("preflight step is missing its strict verifier command")
+        expected_command = "python3 scripts/verify-rewrite-release.py --publish-preflight"
+        if step is None or expected_command not in step_run_values(step):
+            errors.append("preflight step must run exactly the strict verifier command")
         if step is not None and any(
-            "continue-on-error: true" in line for line in step
+            "continue-on-error:" in line for line in step
         ):
             errors.append("preflight must not use continue-on-error")
     for name in ("publish-crates", "build-wasm", "publish-npm"):
@@ -689,9 +765,9 @@ def publish_condition_errors(text):
         if body is None:
             errors.append(f"publish workflow is missing {name}")
             continue
-        if "needs: validate" not in body:
+        if not any(line.strip() == "needs: validate" for line in body.splitlines()):
             errors.append(f"{name} must depend on validate")
-        if "continue-on-error: true" in body:
+        if "continue-on-error:" in body:
             errors.append(f"{name} must not use continue-on-error")
         expected = expected_crates if name == "publish-crates" else expected_npm
         actual = job_condition(body)
@@ -757,6 +833,8 @@ def index_self_test():
     else:
         raise AssertionError("malformed sparse-index JSON was accepted")
     for invalid in (
+        "",
+        "   \n\t",
         "{}",
         '{"vers":"1.0.0"}',
         '{"vers":1,"yanked":false}',
@@ -821,9 +899,14 @@ def preflight_self_test():
         "source": "git+https://example.invalid/Borsalino.git?branch=develop",
     }
     errors = external_blocker_errors(
-        fake_external_metadata(unavailable), fetch=lambda name: ""
+        fake_external_metadata(unavailable), fetch=lambda name: None
     )
     assert errors and "missing" in errors[0], errors
+
+    errors = external_blocker_errors(
+        fake_external_metadata(unavailable), fetch=lambda name: ""
+    )
+    assert errors and "no records" in errors[0], errors
 
     # Versioned Katakuri metadata is not a way around the missing optimizer.
     versioned = copy.deepcopy(unversioned)
@@ -929,6 +1012,33 @@ def run_self_test():
     )
     expect_ci_rejected(injected_package_feature, "a package-qualified SMT feature")
 
+    injected_short_feature = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: cargo test -p amari-rewrite -F smt\n",
+    )
+    expect_ci_rejected(injected_short_feature, "a short SMT feature flag")
+
+    injected_space_features = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: 'cargo test -p amari-rewrite --features \"std smt\"'\n",
+    )
+    expect_ci_rejected(injected_space_features, "space-separated SMT features")
+
+    injected_repeated_features = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: cargo test -p amari-rewrite --features std --features smt\n",
+    )
+    expect_ci_rejected(injected_repeated_features, "repeated feature flags")
+
+    disabled_step = real.replace(
+        "      - name: Run rewrite feature matrix\n        run: |\n",
+        "      - name: Run rewrite feature matrix\n"
+        "        if: ${{ false }}\n"
+        "        run: |\n",
+        1,
+    )
+    expect_ci_rejected(disabled_step, "a disabled required rewrite step")
+
     publish = PUBLISH.read_text()
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
@@ -972,7 +1082,33 @@ def run_self_test():
     if not publish_condition_errors(continued_preflight):
         raise AssertionError("self-test: continue-on-error preflight was accepted")
 
+    echo_preflight = publish.replace(
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "        run: echo python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        1,
+    )
+    if not publish_condition_errors(echo_preflight):
+        raise AssertionError("self-test: echo-only preflight was accepted")
+
+    expression_continue = publish.replace(
+        "      - name: Verify rewrite publication readiness\n",
+        "      - name: Verify rewrite publication readiness\n"
+        "        continue-on-error: ${{ true }}\n",
+        1,
+    )
+    if not publish_condition_errors(expression_continue):
+        raise AssertionError("self-test: expression continue-on-error was accepted")
+
     metadata = cargo_metadata()
+    mismatched_rewrite = publish.replace(
+        'amari-z3) dir="vendor/z3" ;;',
+        'amari-rewrite) dir="vendor/z3" ;;\n'
+        '                amari-z3) dir="vendor/z3" ;;',
+        1,
+    )
+    if not verify_publish_plan_bindings(metadata, mismatched_rewrite):
+        raise AssertionError("self-test: mismatched rewrite directory was accepted")
+
     versioned_katakuri = copy.deepcopy(metadata)
     for dependency in rewrite_package(versioned_katakuri)["dependencies"]:
         if dependency["name"] == "katakuri":
@@ -1043,6 +1179,7 @@ def main():
     errors = []
     errors.extend(verify_manifest(metadata))
     errors.extend(verify_workflow_dirs(PUBLISH.read_text()))
+    errors.extend(verify_publish_plan_bindings(metadata, PUBLISH.read_text()))
     errors.extend(publish_condition_errors(PUBLISH.read_text()))
     errors.extend(validate_ci(CI.read_text()))
     errors.extend(verify_tiers(parse_tiers()))
