@@ -1,4 +1,4 @@
-# Amari rewrite Task 55 publication, packaging, and CI contract (r4)
+# Amari rewrite Task 55 publication, packaging, and CI contract (r5)
 
 - **Unit:** Task 55 — audit publication, packaging, and CI matrices.
 - **Depends on:** Tasks 50–54, merged through `1166e898`.
@@ -13,6 +13,9 @@ Contract review r2 found that aggregate publication could write earlier tiers be
 
 ## r4 revision note
 Contract review r3 found two preflight scope defects. R4 requires a sparse-index check of every scheduled crate/version before any write: active or missing is permitted, yanked fails even for local providers. Strict crates.io preflight runs only for tag runs or dispatches requesting crates.io, preserving the documented npm-only recovery path while shared smoke validation still runs.
+
+## r5 revision note
+Contract review r4 clarified that npm-only recovery means a **branch** workflow dispatch with `publish_crates=false, publish_npm=true`. A `v*` tag ref triggers crates.io jobs regardless of the input pair and is not npm-only. The workflow-text test must pin both branch dispatch and tag-ref dispatch.
 
 ## Verified premises
 - Workspace version/MSRV: 0.24.1/Rust 1.89; 0.25.0 is in flight.
@@ -81,7 +84,7 @@ Read-only stdlib + feature-enabled Cargo metadata verifier.
 ## Workflow contracts
 ### `publish.yml`
 - Tier 1 adds `amari-z3-sys`; tier 2 adds `amari-z3`; rewrite remains after both and macro/network/holographic; discovery/root order unchanged.
-- Add `python3 scripts/verify-rewrite-release.py --publish-preflight` to `validate` with condition `${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}`. It fails current known external blockers and any scheduled yanked crate/version before `publish-crates` can write. Tag/crates.io dispatches run it; npm-only dispatches skip only this strict crates.io step while shared smoke validation, build-wasm, and publish-npm remain eligible. Self-test both conditions against the workflow text.
+- Add `python3 scripts/verify-rewrite-release.py --publish-preflight` to `validate` with condition `${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}`. It fails current known external blockers and any scheduled yanked crate/version before `publish-crates` can write. Tag/crates.io dispatches run it. Documented npm-only recovery is specifically a **branch** workflow dispatch with `publish_crates=false, publish_npm=true`: it skips only this strict crates.io step while shared smoke validation, build-wasm, and publish-npm remain eligible. A `v*` tag ref triggers crates.io regardless of those inputs and is not npm-only. Self-test both branch dispatch and tag-ref dispatch against the workflow conditions.
 - Map `amari-z3 -> vendor/z3`, `amari-z3-sys -> vendor/z3-sys`, root `amari -> .`.
 - Skip checks, logs, and polling always use the mapped manifest's `ACTUAL_VERSION`. Manual input/tag release version is validated for workspace packages by the existing validate job; it never overrides independent provider versions.
 - Replace `curl | grep -q` with full-response HTTP handling: network/non-200 except 404 fails, 404 is missing, and a 200 body is piped to `verify-rewrite-release.py --index-state`. `active` skips/waits successfully; `yanked` fails explicitly as an occupied, unusable version; `missing` proceeds/waits. Consume the full body so pipefail cannot turn a successful match into SIGPIPE failure. Retain per-tier checks/polling for registry changes after preflight.
@@ -95,7 +98,7 @@ Read-only stdlib + feature-enabled Cargo metadata verifier.
 
 ## Release-gate document required sections
 Create `docs/releases/v0.25.0-rewrite-feature-gates.md` with dated command-backed tables:
-1. Dependency-derived publish order, provider independent versions, actual-version polling behavior, all-scheduled-version yanked preflight, and the npm-only recovery condition.
+1. Dependency-derived publish order, provider independent versions, actual-version polling behavior, all-scheduled-version yanked preflight, and branch-only npm recovery versus tag-ref behavior.
 2. Default/no-default graph exclusions: no Candle, Z3/cc/CMake, network, holographic, Katakuri, or Borsalino backend.
 3. Every individual feature and all-features package file listing, archive creation, and extracted build verification as three separate evidence rows. Use a fresh package output directory per attempt so a stale `.crate` cannot count as evidence. Allow and label **blocked — manifest normalization** separately from **blocked — registry resolution**; extracted build is **not run — no archive** in either case. Never equate `--list` with an archive or `--no-verify` with normalization.
 4. Vendored Z3 proof with `Z3_SRC_SOURCE_DIR` unset and the resolved CMake source path recorded; no `gh-release`/external solver on rewrite's selected route. Cold/warm timings name toolchain/target context. Reject compiled solver payloads, vendored solver archives, solver executables, and stale imported registry artifacts; accept Cargo-generated archive manifest/provenance files.
