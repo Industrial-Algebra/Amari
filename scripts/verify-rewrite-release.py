@@ -62,13 +62,15 @@ Z3_JOB = "test-z3-vendored"
 def workflow_manifest_dirs(text=None):
     """Resolve every workflow case mapping and pin provider directories."""
     text = text or PUBLISH.read_text()
-    actual = {
-        name: directory
-        for name, directory in re.findall(
-            r'([A-Za-z0-9_*-]+)\)\s*dir="([^"]+)"\s*;;', text
-        )
-    }
+    arms = re.findall(r'([A-Za-z0-9_*-]+)\)\s*dir="([^"]+)"\s*;;', text)
+    actual = dict(arms)
     errors = []
+    names = [name for name, _ in arms]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        errors.append("duplicate publish directory arms: " + ", ".join(duplicates))
+    if not arms or arms[-1][0] != "*":
+        errors.append("publish workflow wildcard mapping must be the final case arm")
     if actual.get("*") != "$crate":
         errors.append('publish workflow wildcard mapping must remain `*) dir="$crate" ;;`')
     for name, expected in WORKFLOW_DIRS.items():
@@ -358,8 +360,25 @@ def cargo_commands(job_text):
             )
         if stripped.startswith("run_smt_row "):
             stripped = stripped.split(None, 2)[2]
-        if stripped.startswith("cargo "):
-            commands.append(re.sub(r"\s+", " ", stripped))
+        lexer = shlex.shlex(stripped, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+        segment = []
+        for token in tokens + [";"]:
+            if token in {";", "&&", "||", "|", "&"}:
+                if "cargo" in segment:
+                    normalized = [
+                        token[1:-1]
+                        if len(token) >= 2
+                        and token[0] == token[-1]
+                        and token[0] in "'\""
+                        else token
+                        for token in segment
+                    ]
+                    commands.append(re.sub(r"\s+", " ", shlex.join(normalized)))
+                segment = []
+            else:
+                segment.append(token)
     return commands
 
 
@@ -415,8 +434,13 @@ def validate_ci(text):
             errors.append(f"{job}: required rewrite job must be unconditional")
         if "set -euo pipefail" not in body:
             errors.append(f"{job}: required rewrite script must use `set -euo pipefail`")
-        if re.search(r"(?m)^\s*set\s+\+e(?:\s|$)", body):
-            errors.append(f"{job}: required rewrite script must not disable errexit")
+        for line in body.splitlines():
+            stripped = line.strip()
+            if re.match(r"set(?:\s|$)", stripped) and stripped != "set -euo pipefail":
+                errors.append(
+                    f"{job}: rewrite script may only use `set -euo pipefail`, "
+                    f"found `{stripped}`"
+                )
         actual = rewrite_commands(body)
         for command in expected:
             count = actual.count(command)
@@ -428,7 +452,7 @@ def validate_ci(text):
                 if command not in cargo_commands(step):
                     continue
                 if any(
-                    line.strip().startswith(("if:", "continue-on-error:"))
+                    re.match(r"^(?:- )?(?:if:|continue-on-error:)", line.strip())
                     for line in step.splitlines()
                 ):
                     errors.append(
@@ -517,9 +541,22 @@ SEMVER = re.compile(
 )
 
 
+def valid_semver(value):
+    if SEMVER.fullmatch(value) is None:
+        return False
+    without_build = value.split("+", 1)[0]
+    if "-" not in without_build:
+        return True
+    prerelease = without_build.split("-", 1)[1]
+    return all(
+        not (identifier.isdigit() and len(identifier) > 1 and identifier[0] == "0")
+        for identifier in prerelease.split(".")
+    )
+
+
 def index_state(body, version, crate_name=None):
     """Consume a full sparse-index response and classify one exact version."""
-    if SEMVER.fullmatch(version) is None:
+    if not valid_semver(version):
         raise ValueError(f"invalid requested semantic version {version!r}")
     states = []
     records = 0
@@ -532,7 +569,7 @@ def index_state(body, version, crate_name=None):
             raise ValueError("sparse-index row must be a JSON object")
         if not isinstance(row.get("vers"), str) or not row["vers"]:
             raise ValueError("sparse-index row requires a non-empty string `vers`")
-        if SEMVER.fullmatch(row["vers"]) is None:
+        if not valid_semver(row["vers"]):
             raise ValueError(f"sparse-index row has invalid `vers` {row['vers']!r}")
         if not isinstance(row.get("yanked"), bool):
             raise ValueError("sparse-index row requires a boolean `yanked`")
@@ -552,10 +589,16 @@ def index_state(body, version, crate_name=None):
     return "yanked"
 
 
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def fetch_index(name, timeout=30):
     url = sparse_index_url(name)
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        opener = urllib.request.build_opener(NoRedirectHandler)
+        with opener.open(url, timeout=timeout) as response:
             if response.status != 200:
                 raise AssertionError(
                     f"sparse index query for {name} returned HTTP {response.status}"
@@ -721,17 +764,9 @@ def crates_publish_requested(publish_crates_input, ref):
 
 
 def step_lines(job_text, step_name):
-    marker = f"      - name: {step_name}"
-    lines = job_text.splitlines()
-    for index, line in enumerate(lines):
-        if line != marker:
-            continue
-        body = []
-        for candidate in lines[index + 1 :]:
-            if re.match(r"^      - ", candidate):
-                break
-            body.append(candidate)
-        return body
+    for body in step_bodies(job_text):
+        if f"- name: {step_name}" in body:
+            return body.splitlines()
     return None
 
 
@@ -742,6 +777,8 @@ def step_condition(job_text, step_name):
     for candidate in body:
         if candidate.startswith("        if:"):
             return candidate.strip()
+        if candidate.startswith("      - if:"):
+            return candidate.strip().removeprefix("- ")
     return None
 
 
@@ -755,9 +792,12 @@ def job_condition(job_text):
 def step_run_values(step):
     values = []
     for line in step:
-        if not line.startswith("        run:"):
+        first_field = line.startswith("      - run:")
+        if not line.startswith("        run:") and not first_field:
             continue
         stripped = line.strip()
+        if first_field:
+            stripped = stripped.removeprefix("- ")
         value = stripped.removeprefix("run:").strip()
         if value in {"|", "|-", "|+", ">", ">-", ">+"}:
             continue
@@ -783,6 +823,11 @@ def publish_condition_errors(text):
     if validate is None:
         errors.append("publish workflow is missing validate")
     else:
+        if any(
+            line.startswith("    continue-on-error:")
+            for line in validate.splitlines()
+        ):
+            errors.append("validate must not use job-level continue-on-error")
         step = step_lines(validate, "Verify rewrite publication readiness")
         actual = step_condition(validate, "Verify rewrite publication readiness")
         if actual != expected_crates:
@@ -860,6 +905,7 @@ def index_self_test():
     for wrong in (
         ('{"name":"other","vers":"0.20.2","yanked":false}\n', "0.20.2"),
         ('{"name":"amari-z3","vers":"not-a-semver","yanked":false}\n', "0.20.2"),
+        ('{"name":"amari-z3","vers":"0.20.2-01","yanked":false}\n', "0.20.2"),
         (bound, "not-a-semver"),
     ):
         try:
@@ -1091,6 +1137,12 @@ def run_self_test():
     )
     expect_ci_rejected(injected_env_prefix, "an environment-prefixed SMT command")
 
+    injected_chained = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: cd amari-rewrite && cargo test --features smt\n",
+    )
+    expect_ci_rejected(injected_chained, "a chained SMT command")
+
     disabled_errexit = real.replace(
         "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
         "          set -euo pipefail\n          set +e\n"
@@ -1098,6 +1150,14 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(disabled_errexit, "disabled fail-fast behavior")
+
+    disabled_errexit_long = real.replace(
+        "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
+        "          set -euo pipefail\n          set +o errexit\n"
+        "          cargo test -p amari-rewrite\n",
+        1,
+    )
+    expect_ci_rejected(disabled_errexit_long, "long-form disabled errexit")
 
     disabled_step = real.replace(
         "      - name: Run rewrite feature matrix\n        run: |\n",
@@ -1107,6 +1167,13 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(disabled_step, "a disabled required rewrite step")
+
+    disabled_step_first = real.replace(
+        "      - name: Run rewrite feature matrix\n",
+        "      - if: ${{ false }}\n        name: Run rewrite feature matrix\n",
+        1,
+    )
+    expect_ci_rejected(disabled_step_first, "a step with a leading false condition")
 
     publish = PUBLISH.read_text()
     negated_preflight = publish.replace(
@@ -1130,6 +1197,25 @@ def run_self_test():
     )
     if not verify_workflow_dirs(wildcard_mapping):
         raise AssertionError("self-test: wildcard directory override was accepted")
+
+    duplicate_arm = publish.replace(
+        'amari-z3) dir="vendor/z3" ;;',
+        'amari-z3) dir="vendor/z3" ;;\n'
+        '                amari-z3) dir="vendor/z3-sys" ;;',
+        1,
+    )
+    if not verify_workflow_dirs(duplicate_arm):
+        raise AssertionError("self-test: duplicate provider case arm was accepted")
+
+    without_wildcard = publish.replace('                *) dir="$crate" ;;\n', "", 1)
+    wildcard_first = without_wildcard.replace(
+        '                amari) dir="." ;;',
+        '                *) dir="$crate" ;;\n'
+        '                amari) dir="." ;;',
+        1,
+    )
+    if not verify_workflow_dirs(wildcard_first):
+        raise AssertionError("self-test: non-final wildcard case arm was accepted")
 
     moved_condition = publish.replace(
         "      - name: Verify rewrite publication readiness\n"
@@ -1173,6 +1259,12 @@ def run_self_test():
     )
     if not publish_condition_errors(expression_continue):
         raise AssertionError("self-test: expression continue-on-error was accepted")
+
+    validate_continue = publish.replace(
+        "  validate:\n", "  validate:\n    continue-on-error: true\n", 1
+    )
+    if not publish_condition_errors(validate_continue):
+        raise AssertionError("self-test: validate job continue-on-error was accepted")
 
     nested_run = publish.replace(
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
