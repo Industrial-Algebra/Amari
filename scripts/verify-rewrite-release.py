@@ -634,6 +634,8 @@ def validate_ci(text):
             errors.append("release verification must run only on the stable matrix leg")
         if verify.get("run") != "python3 scripts/verify-rewrite-release.py":
             errors.append("release verification must run the exact verifier command")
+        if verify.get("env", {}).get("PYTHONPATH") != "${{ runner.temp }}/amari-verify-python":
+            errors.append("release verification must use the provisioned PYTHONPATH")
         for gate_step in (install, verify):
             if "continue-on-error" in gate_step:
                 errors.append("YAML provisioning/verification must not use continue-on-error")
@@ -967,13 +969,16 @@ def valid_cargo_target(target):
         inner = target[4:-1].strip()
         if not inner or re.fullmatch(r"[!&|,\s]+", inner):
             return False
-        if re.search(r"\b(?:unix|windows)\s+(?:unix|windows)\b", inner):
+        if "," in inner and not re.match(r"(?:any|all|not)\s*\(", inner):
             return False
         if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_][A-Za-z0-9_]*\b", inner):
             return False
-        if "=" in inner:
-            for match in re.finditer("=", inner):
-                remainder = inner[match.end() :].lstrip()
+        in_quotes = False
+        for index, character in enumerate(inner):
+            if character == '"':
+                in_quotes = not in_quotes
+            elif character == "=" and not in_quotes:
+                remainder = inner[index + 1 :].lstrip()
                 if not remainder.startswith('"'):
                     return False
         depth = 0
@@ -1015,8 +1020,14 @@ def valid_registry_url(registry):
         return False
     try:
         parts = urllib.parse.urlsplit(registry)
+        if parts.scheme == "file" and parts.path.startswith("/"):
+            return True
         if not parts.netloc or not parts.hostname:
             return False
+        if re.fullmatch(r"[0-9.]+", parts.hostname):
+            octets = parts.hostname.split(".")
+            if len(octets) != 4 or any(int(octet) > 255 for octet in octets):
+                return False
         _ = parts.port
     except ValueError:
         return False
@@ -1595,6 +1606,8 @@ def publish_condition_errors(text):
             if effective_shell is not None and effective_shell != "bash":
                 errors.append(f"preflight must use bash, not {effective_shell!r}")
             environment = step.get("env", {})
+            if environment.get("PYTHONPATH") != "${{ runner.temp }}/amari-verify-python":
+                errors.append("preflight must use the provisioned PYTHONPATH")
             for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
                 if environment.get(variable) not in ("", None):
                     errors.append(f"preflight {variable} must be empty")
@@ -1621,6 +1634,8 @@ def publish_condition_errors(text):
             )
             if emit_shell is not None and emit_shell != "bash":
                 errors.append("plan emission must use bash")
+            if emit_step.get("env", {}).get("PYTHONPATH") != "${{ runner.temp }}/amari-verify-python":
+                errors.append("plan emission must use the provisioned PYTHONPATH")
             emit_environment = emit_step.get("env", {})
             for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
                 if emit_environment.get(variable) != "":
@@ -1691,6 +1706,8 @@ def publish_condition_errors(text):
                     errors.append("plan download must precede the publish step")
                 if isinstance(publish_step, dict) and "if" in publish_step:
                     errors.append("publish step must inherit the job's crates.io predicate")
+                if isinstance(publish_step, dict) and "continue-on-error" in publish_step:
+                    errors.append("publish step must not use continue-on-error")
                 if isinstance(publish_step, dict):
                     publish_shell = (
                         publish_step.get("shell")
@@ -1699,6 +1716,8 @@ def publish_condition_errors(text):
                     )
                     if publish_shell is not None and publish_shell != "bash":
                         errors.append("publication must use bash")
+                    if publish_step.get("env", {}).get("PYTHONPATH") != "${{ runner.temp }}/amari-verify-python":
+                        errors.append("publication must use the provisioned PYTHONPATH")
                     publish_environment = publish_step.get("env", {})
                     for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
                         if publish_environment.get(variable) != "":
@@ -1763,6 +1782,14 @@ def index_self_test():
         raise AssertionError("self-test: hyphenated cfg value was rejected")
     if not valid_cargo_target('cfg(target_env = "a/b")'):
         raise AssertionError("self-test: slashed cfg value was rejected")
+    if not valid_cargo_target('cfg(target_env = "a=b")'):
+        raise AssertionError("self-test: equals-in-quotes cfg value was rejected")
+    if valid_cargo_target("cfg(unix,windows)"):
+        raise AssertionError("self-test: top-level cfg list was accepted")
+    if valid_registry_url("https://999.999.999.999"):
+        raise AssertionError("self-test: invalid IPv4 registry was accepted")
+    if not valid_registry_url("file:///tmp/registry"):
+        raise AssertionError("self-test: valid file registry was rejected")
     if valid_cargo_target("cfg(unix-like)") or valid_cargo_target(
         "cfg(all(target_arch target_os))"
     ):
@@ -2331,6 +2358,11 @@ def run_self_test():
 
     appended_redirect = real.replace('>> "$GITHUB_ENV"', '>> "$GITHUB_ENV" >/dev/null', 1)
     expect_ci_rejected(appended_redirect, "an appended export redirect")
+
+    empty_verifier_path = real.replace(
+        "PYTHONPATH: ${{ runner.temp }}/amari-verify-python", 'PYTHONPATH: ""', 1
+    )
+    expect_ci_rejected(empty_verifier_path, "an empty verifier PYTHONPATH")
     soft_verifier = real.replace(
         "      - name: Verify rewrite release gates\n",
         "      - name: Verify rewrite release gates\n"
@@ -2761,6 +2793,7 @@ def run_self_test():
         "          SHELLOPTS: \"\"\n"
         "          BASH_ENV: \"\"\n"
         "          ENV: \"\"\n"
+        "          PYTHONPATH: ${{ runner.temp }}/amari-verify-python\n"
         "        run: |\n"
         "          set -euo pipefail\n"
         "          PLAN_OUTPUT=$(mktemp)\n"
@@ -2775,6 +2808,7 @@ def run_self_test():
         "          SHELLOPTS: \"\"\n"
         "          BASH_ENV: \"\"\n"
         "          ENV: \"\"\n"
+        "          PYTHONPATH: ${{ runner.temp }}/amari-verify-python\n"
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n"
         "      - run: echo unrelated\n"
         "        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}\n",
@@ -2824,6 +2858,24 @@ def run_self_test():
     missing_publish_clear = publish.replace('SHELLOPTS: ""\n', "", 1)
     if not publish_condition_errors(missing_publish_clear):
         raise AssertionError("self-test: missing publisher shell clear was accepted")
+    publisher_soft = publish.replace(
+        "      - name: Publish crates to crates.io\n",
+        "      - name: Publish crates to crates.io\n"
+        "        continue-on-error: true\n",
+        1,
+    )
+    if not publish_condition_errors(publisher_soft):
+        raise AssertionError("self-test: continue-on-error publisher was accepted")
+    empty_emit_path = publish.replace(
+        "PYTHONPATH: ${{ runner.temp }}/amari-verify-python", 'PYTHONPATH: ""', 1
+    )
+    if not publish_condition_errors(empty_emit_path):
+        raise AssertionError("self-test: empty emitter PYTHONPATH was accepted")
+    empty_publish_path = publish.replace(
+        "PYTHONPATH: ${{ runner.temp }}/amari-verify-python", 'PYTHONPATH: ""', 1
+    )
+    if not publish_condition_errors(empty_publish_path):
+        raise AssertionError("self-test: empty publisher PYTHONPATH was accepted")
     publisher_shell = publish.replace(
         "      - name: Publish crates to crates.io\n",
         "      - name: Publish crates to crates.io\n"

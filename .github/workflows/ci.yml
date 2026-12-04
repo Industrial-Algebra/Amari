@@ -80,6 +80,8 @@ jobs:
       - name: Verify rewrite release gates
         run: python3 scripts/verify-rewrite-release.py
         if: matrix.rust == 'stable'
+        env:
+          PYTHONPATH: ${{ runner.temp }}/amari-verify-python
 
       - name: Verify discovery CI sharding
         run: python3 scripts/verify-discovery-ci-sharding.py
