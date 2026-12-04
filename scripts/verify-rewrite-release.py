@@ -36,11 +36,13 @@ import copy
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1017,7 +1019,10 @@ def parse_cfg_expression(text, position=0):
                         return index + 1
                     if text[index] != ",":
                         return None
-                    index = parse_node(index + 1)
+                    index = skip_spaces(index + 1)
+                    if index < length and text[index] == ")":
+                        return index + 1
+                    index = parse_node(index)
                     if index is None:
                         return None
         start = index
@@ -1080,7 +1085,12 @@ def valid_registry_url(registry):
         hostname = parts.hostname.rstrip(".")
         if re.fullmatch(r"[0-9.]+", hostname):
             octets = hostname.split(".")
-            if len(octets) not in {1, 2, 3, 4} or any(int(octet) > 255 for octet in octets):
+            if len(octets) not in {1, 2, 3, 4} or any(
+                not octet
+                or (len(octet) > 1 and octet.startswith("0"))
+                or int(octet) > 255
+                for octet in octets
+            ):
                 return False
         _ = parts.port
     except ValueError:
@@ -1859,6 +1869,10 @@ def index_self_test():
         raise AssertionError("self-test: nested not arity was accepted")
     if not valid_cargo_target("cfg(any())"):
         raise AssertionError("self-test: empty any predicate was rejected")
+    if not valid_cargo_target("cfg(any(unix,))"):
+        raise AssertionError("self-test: trailing-comma any predicate was rejected")
+    if valid_registry_url("https://127.001.001.001/x"):
+        raise AssertionError("self-test: leading-zero IPv4 authority was accepted")
     if valid_cargo_target("cfg(123)"):
         raise AssertionError("self-test: numeric cfg identifier was accepted")
     if not valid_registry_url("https://index.example/a%20b"):
@@ -2050,6 +2064,30 @@ def preflight_self_test():
     )
     assert errors, "tier-2 yanked crate must be rejected"
     assert writes == [], "a failing preflight must leave the write list empty"
+
+
+def version_failure_self_test():
+    with tempfile.TemporaryDirectory() as temporary:
+        root = pathlib.Path(temporary)
+        for version in ("6.0.2", "6.0.3"):
+            module = root / version / "yaml"
+            module.mkdir(parents=True)
+            (module / "__init__.py").write_text(f'__version__ = "{version}"\n')
+        env_file = root / "github-env"
+        script = (
+            "PYTHONPATH=\"$RUNNER_TEMP/6.0.2\" python3 -c 'import yaml, sys; sys.exit(0 if yaml.__version__ == \"6.0.3\" else 1)' &&\n"
+            'echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"\n'
+        )
+        env = dict(os.environ, RUNNER_TEMP=temporary, GITHUB_ENV=str(env_file))
+        failed = subprocess.run(["bash", "-c", script], env=env, check=False)
+        contents = env_file.read_text() if env_file.exists() else ""
+        if failed.returncode == 0 or "PYTHONPATH=" in contents:
+            raise AssertionError("self-test: wrong version allowed export")
+        env_file.write_text("")
+        script = script.replace("6.0.2", "6.0.3")
+        passed = subprocess.run(["bash", "-c", script], env=env, check=False)
+        if passed.returncode != 0 or "PYTHONPATH=" not in env_file.read_text():
+            raise AssertionError("self-test: correct version did not export")
 
 
 def run_self_test():
@@ -3334,6 +3372,7 @@ def run_self_test():
     index_self_test()
     preflight_self_test()
     publish_condition_self_test()
+    version_failure_self_test()
 
     saved_yaml = globals()["yaml"]
     try:
