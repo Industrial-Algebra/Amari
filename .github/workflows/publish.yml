@@ -298,7 +298,10 @@ jobs:
           EXPECTED_PLAN_SHA256="${{ needs.validate.outputs.plan_sha256 }}"
           ACTUAL_PLAN_SHA256=$(sha256sum "$PLAN_FILE" | awk '{print $1}')
           test -n "$EXPECTED_PLAN_SHA256"
-          test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"
+          if ! test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then
+            echo "Plan digest mismatch" >&2
+            exit 1
+          fi
 
           current_tier=0
           JUST_PUBLISHED=()

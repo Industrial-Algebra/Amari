@@ -42,6 +42,7 @@ import shlex
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 try:
@@ -964,9 +965,10 @@ def valid_cargo_target(target):
         if not inner or re.fullmatch(r"[!&|,\s]+", inner):
             return False
         if "=" in inner:
-            return re.fullmatch(
-                r"[A-Za-z_][A-Za-z0-9_]*\s*=\s*\"[^\"]+\"", inner
-            ) is not None
+            for match in re.finditer("=", inner):
+                remainder = inner[match.end() :].lstrip()
+                if not remainder.startswith('"'):
+                    return False
         depth = 0
         for character in inner:
             if character == "(":
@@ -993,7 +995,16 @@ def valid_registry_url(registry):
         r"(?:https?|sparse\+https?|registry\+https?|file|sparse\+file|git\+https|git\+file)://(\S+)",
         registry,
     )
-    return match is not None and not match.group(1).startswith((":", "?", "#"))
+    if match is None or match.group(1).startswith((":", "?", "#")):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(registry)
+        if not parts.netloc or not parts.hostname:
+            return False
+        _ = parts.port
+    except ValueError:
+        return False
+    return True
 
 
 def validate_index_dependency(dependency):
@@ -1413,8 +1424,10 @@ def publish_condition_errors(text):
         errors.append("index polling must recheck the deadline after lookup")
     if 'sleep "$remaining"' not in text:
         errors.append("index polling must cap sleep to the remaining deadline")
-    if 'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"' not in text:
-        errors.append("publication must verify the downloaded plan SHA-256")
+    if 'if ! test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then' not in text:
+        errors.append("publication must reject a digest mismatch with an explicit branch")
+    if "Plan digest mismatch" not in text:
+        errors.append("publication must exit nonzero on digest mismatch")
     digest_check = 'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"'
     plan_loop = "while IFS=$'\\t' read -r tier crate version dir; do"
     if digest_check in text and plan_loop in text and (
@@ -1575,6 +1588,14 @@ def publish_condition_errors(text):
             'python3 scripts/verify-rewrite-release.py --emit-plan > "$RUNNER_TEMP/rewrite-plan.tsv"'
         ):
             errors.append("validate must emit the plan to the uploaded path")
+        if isinstance(emit_step, dict):
+            emit_shell = (
+                emit_step.get("shell")
+                or validate.get("defaults", {}).get("run", {}).get("shell")
+                or document.get("defaults", {}).get("run", {}).get("shell")
+            )
+            if emit_shell is not None and emit_shell != "bash":
+                errors.append("plan emission must use bash")
         if not isinstance(upload_step, dict):
             errors.append("validate is missing the plan upload step")
         else:
@@ -1641,6 +1662,14 @@ def publish_condition_errors(text):
                     errors.append("plan download must precede the publish step")
                 if isinstance(publish_step, dict) and "if" in publish_step:
                     errors.append("publish step must inherit the job's crates.io predicate")
+                if isinstance(publish_step, dict):
+                    publish_shell = (
+                        publish_step.get("shell")
+                        or job.get("defaults", {}).get("run", {}).get("shell")
+                        or document.get("defaults", {}).get("run", {}).get("shell")
+                    )
+                    if publish_shell is not None and publish_shell != "bash":
+                        errors.append("publication must use bash")
     return errors
 
 
@@ -1695,6 +1724,10 @@ def index_self_test():
         raise AssertionError("self-test: valid cfg expression was rejected")
     if not valid_cargo_target('cfg(os = "linux")'):
         raise AssertionError("self-test: valid keyed cfg was rejected")
+    if not valid_cargo_target('cfg(all(unix, target_os = "linux"))'):
+        raise AssertionError("self-test: nested keyed cfg was rejected")
+    if valid_registry_url("https://example.com:badport"):
+        raise AssertionError("self-test: invalid registry port was accepted")
     if valid_cargo_target("cfg(os = linux)"):
         raise AssertionError("self-test: unquoted keyed cfg was accepted")
     if valid_registry_url("https://:443"):
@@ -2356,12 +2389,29 @@ def run_self_test():
     )
     if not publish_condition_errors(missing_digest):
         raise AssertionError("self-test: missing plan digest check was accepted")
+    unbranched_digest = publish.replace(
+        '          if ! test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then\n'
+        '            echo "Plan digest mismatch" >&2\n'
+        '            exit 1\n'
+        '          fi',
+        '          if test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then\n'
+        '          fi',
+        1,
+    )
+    if not publish_condition_errors(unbranched_digest):
+        raise AssertionError("self-test: digest check without failure branch was accepted")
     late_digest = publish.replace(
-        '          test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"\n',
+        '          if ! test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then\n'
+        '            echo "Plan digest mismatch" >&2\n'
+        '            exit 1\n'
+        '          fi\n',
         "",
         1,
     ) + '          test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"\n'
-    if not publish_condition_errors(late_digest):
+    if not any(
+        "digest verification must precede index and Cargo calls" in error
+        for error in publish_condition_errors(late_digest)
+    ):
         raise AssertionError("self-test: late digest comparison was accepted")
     unfatal_preflight = publish.replace(
         "if ! python3 scripts/verify-rewrite-release.py --publish-preflight",
@@ -2415,16 +2465,19 @@ def run_self_test():
     )
     if not publish_condition_errors(missing_upload):
         raise AssertionError("self-test: missing plan upload was accepted")
-    late_provisioning = publish.replace(
-        "      - name: Install YAML validation dependency\n",
-        "      - name: Placeholder\n",
-        1,
-    ).replace(
-        "      - name: Emit validated rewrite publication plan\n",
-        "      - name: Install YAML validation dependency\n",
-        1,
+    install_start = publish.index("      - name: Install YAML validation dependency")
+    emit_start = publish.index("      - name: Emit validated rewrite publication plan")
+    preflight_start = publish.index("      - name: Verify rewrite publication readiness")
+    late_provisioning = (
+        publish[:install_start]
+        + publish[emit_start:preflight_start]
+        + publish[install_start:emit_start]
+        + publish[preflight_start:]
     )
-    if not publish_condition_errors(late_provisioning):
+    if not any(
+        "YAML provisioning must precede plan emission" in error
+        for error in publish_condition_errors(late_provisioning)
+    ):
         raise AssertionError("self-test: provisioning after plan emission was accepted")
     wrong_artifact = publish.replace("rewrite-publication-plan", "wrong-plan", 1)
     if not publish_condition_errors(wrong_artifact):
@@ -2662,6 +2715,22 @@ def run_self_test():
     if not publish_condition_errors(bad_shell):
         raise AssertionError("self-test: unsupported preflight shell was accepted")
 
+    emitter_shell = publish.replace(
+        "      - name: Emit validated rewrite publication plan\n",
+        "      - name: Emit validated rewrite publication plan\n"
+        "        shell: bash -n {0}\n",
+        1,
+    )
+    if not publish_condition_errors(emitter_shell):
+        raise AssertionError("self-test: no-execute plan emitter was accepted")
+    publisher_shell = publish.replace(
+        "      - name: Publish crates to crates.io\n",
+        "      - name: Publish crates to crates.io\n"
+        "        shell: bash -n {0}\n",
+        1,
+    )
+    if not publish_condition_errors(publisher_shell):
+        raise AssertionError("self-test: no-execute publisher was accepted")
     missing_needs = publish.replace("    needs: validate\n", "", 1)
     if not publish_condition_errors(missing_needs):
         raise AssertionError("self-test: publish-crates without needs: validate was accepted")
