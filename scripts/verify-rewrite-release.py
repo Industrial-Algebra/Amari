@@ -60,11 +60,25 @@ Z3_JOB = "test-z3-vendored"
 
 
 def workflow_manifest_dirs(text=None):
-    """Resolve every workflow case mapping and pin provider directories."""
+    """Resolve and validate the complete publish case block."""
     text = text or PUBLISH.read_text()
-    arms = re.findall(r'(?m)^\s*([^)\n]+?)\)\s*dir="([^"]+)"\s*;;', text)
-    actual = dict(arms)
+    case = re.search(r'case\s+"\$crate"\s+in(?P<body>.*?)\n\s*esac', text, re.DOTALL)
     errors = []
+    arms = []
+    if case is None:
+        errors.append("publish workflow crate case block not found")
+    else:
+        for segment in case.group("body").split(";;"):
+            if not segment.strip():
+                continue
+            match = re.fullmatch(
+                r'\s*([^)\n]+?)\)\s*dir="([^"]+)"\s*', segment, re.DOTALL
+            )
+            if match is None:
+                errors.append(f"unsupported publish case arm {segment.strip()!r}")
+            else:
+                arms.append((match.group(1), match.group(2)))
+    actual = dict(arms)
     for pattern, _ in arms:
         if pattern != "*" and re.fullmatch(r"[A-Za-z0-9_-]+", pattern) is None:
             errors.append(f"unsupported publish case pattern {pattern!r}")
@@ -282,7 +296,7 @@ def job_bodies(text):
     jobs = {}
     current = None
     for line in lines[start + 1 :]:
-        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        match = re.match(r"^  ([A-Za-z0-9_-]+):(?:\s+#.*)?$", line)
         if match:
             current = match.group(1)
             jobs[current] = []
@@ -437,11 +451,11 @@ def validate_ci(text):
             continue
         body = jobs[job]
         if any(
-            re.match(r'^    ["\']?if["\']?:', line) for line in body.splitlines()
+            re.match(r'^    ["\']?if["\']?\s*:', line) for line in body.splitlines()
         ):
             errors.append(f"{job}: required rewrite job must be unconditional")
         if any(
-            re.match(r'^    ["\']?continue-on-error["\']?:', line)
+            re.match(r'^    ["\']?continue-on-error["\']?\s*:', line)
             for line in body.splitlines()
         ):
             errors.append(f"{job}: required rewrite job must not use continue-on-error")
@@ -464,13 +478,13 @@ def validate_ci(text):
             for step in step_bodies(body):
                 if command not in cargo_commands(step):
                     continue
-                if re.search(r"\bcargo\b.*(?:\|\||;)", step):
+                if re.search(r"\bcargo\b.*(?:\|\||&&|;)", step):
                     errors.append(
                         f"{job}: required Cargo command must not be guarded: `{command}`"
                     )
                 if any(
                     re.match(
-                        r'^(?:- )?["\']?(?:if|continue-on-error)["\']?:',
+                        r'^(?:- )?["\']?(?:if|continue-on-error)["\']?\s*:',
                         line.strip(),
                     )
                     for line in step.splitlines()
@@ -582,17 +596,21 @@ def valid_semver(value):
     )
 
 
+def reject_json_constant(value):
+    raise ValueError(f"non-JSON numeric constant {value!r}")
+
+
 def index_state(body, version, crate_name=None):
     """Consume a full sparse-index response and classify one exact version."""
     if not valid_semver(version):
         raise ValueError(f"invalid requested semantic version {version!r}")
     states = []
     records = 0
-    for line in body.splitlines():
+    for line in body.split("\n"):
         line = line.strip()
         if not line:
             continue
-        row = json.loads(line)
+        row = json.loads(line, parse_constant=reject_json_constant)
         if not isinstance(row, dict):
             raise ValueError("sparse-index row must be a JSON object")
         if not isinstance(row.get("vers"), str) or not row["vers"]:
@@ -803,16 +821,16 @@ def step_condition(job_text, step_name):
     if body is None:
         return None
     for candidate in body:
-        if re.match(r'^        ["\']?if["\']?:', candidate):
+        if re.match(r'^        ["\']?if["\']?\s*:', candidate):
             return candidate.strip()
-        if re.match(r'^      - ["\']?if["\']?:', candidate):
+        if re.match(r'^      - ["\']?if["\']?\s*:', candidate):
             return candidate.strip().removeprefix("- ")
     return None
 
 
 def job_condition(job_text):
     for line in job_text.splitlines():
-        if re.match(r'^    ["\']?if["\']?:', line):
+        if re.match(r'^    ["\']?if["\']?\s*:', line):
             return line.strip()
     return None
 
@@ -820,13 +838,13 @@ def job_condition(job_text):
 def step_run_values(step):
     values = []
     for line in step:
-        first_field = re.match(r'^      - ["\']?run["\']?:', line)
-        if not re.match(r'^        ["\']?run["\']?:', line) and not first_field:
+        first_field = re.match(r'^      - ["\']?run["\']?\s*:', line)
+        if not re.match(r'^        ["\']?run["\']?\s*:', line) and not first_field:
             continue
         stripped = line.strip()
         if first_field:
             stripped = stripped.removeprefix("- ")
-        value = re.sub(r'^(?:- )?["\']?run["\']?:', "", stripped).strip()
+        value = re.sub(r'^(?:- )?["\']?run["\']?\s*:', "", stripped).strip()
         if value in {"|", "|-", "|+", ">", ">-", ">+"}:
             continue
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
@@ -842,6 +860,10 @@ def publish_condition_errors(text):
         errors.append("sparse-index curl must bound each request by max_time")
     if 'index_state "$crate" "$version" "$remaining"' not in text:
         errors.append("index polling must pass the remaining deadline to curl")
+    if text.count("remaining=$((deadline - SECONDS))") < 3:
+        errors.append("index polling must recheck the deadline after lookup")
+    if 'sleep "$remaining"' not in text:
+        errors.append("index polling must cap sleep to the remaining deadline")
     predicate = (
         "github.event.inputs.publish_crates == 'true' || "
         "startsWith(github.ref, 'refs/tags/v')"
@@ -856,7 +878,7 @@ def publish_condition_errors(text):
         errors.append("publish workflow is missing validate")
     else:
         if any(
-            re.match(r'^    ["\']?continue-on-error["\']?:', line)
+            re.match(r'^    ["\']?continue-on-error["\']?\s*:', line)
             for line in validate.splitlines()
         ):
             errors.append("validate must not use job-level continue-on-error")
@@ -870,7 +892,7 @@ def publish_condition_errors(text):
         if step is None or expected_command not in step_run_values(step):
             errors.append("preflight step must run exactly the strict verifier command")
         if step is not None and any(
-            re.match(r'^\s*-?\s*["\']?continue-on-error["\']?:', line)
+            re.match(r'^\s*-?\s*["\']?continue-on-error["\']?\s*:', line)
             for line in step
         ):
             errors.append("preflight must not use continue-on-error")
@@ -880,12 +902,12 @@ def publish_condition_errors(text):
             errors.append(f"publish workflow is missing {name}")
             continue
         if not any(
-            re.match(r'^    ["\']?needs["\']?:\s*validate\s*$', line)
+            re.match(r'^    ["\']?needs["\']?\s*:\s*validate\s*$', line)
             for line in body.splitlines()
         ):
             errors.append(f"{name} must depend on validate")
         if any(
-            re.match(r'^    ["\']?continue-on-error["\']?:', line)
+            re.match(r'^    ["\']?continue-on-error["\']?\s*:', line)
             for line in body.splitlines()
         ):
             errors.append(f"{name} must not use continue-on-error")
@@ -976,6 +998,8 @@ def index_self_test():
         '{"vers":1,"yanked":false}',
         '{"vers":"1.0.0","yanked":null}',
         "[]",
+        '{"name":"amari-z3","vers":"1.0.0","yanked":false,"features":NaN}',
+        '{"name":"amari-z3","vers":"1.0.0","yanked":false}\u2028{"name":"amari-z3","vers":"1.0.0","yanked":false}',
     ):
         try:
             index_state(invalid, "1.0.0")
@@ -1191,6 +1215,13 @@ def run_self_test():
     )
     expect_ci_rejected(guarded_row, "a guarded required Cargo row")
 
+    and_guarded_row = real.replace(
+        "          cargo test -p amari-rewrite --features completion\n",
+        "          cargo test -p amari-rewrite --features completion && echo passed\n",
+        1,
+    )
+    expect_ci_rejected(and_guarded_row, "an AND-guarded required Cargo row")
+
     path_cargo = real.replace(
         "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
         "        run: \"$HOME/.cargo/bin/cargo\" test -p amari-rewrite --features smt\n",
@@ -1201,6 +1232,17 @@ def run_self_test():
         "  rewrite-features:\n", "  rewrite-features:\n    continue-on-error: true\n", 1
     )
     expect_ci_rejected(job_soft_failure, "a rewrite job with soft failure")
+
+    extra_job = real.replace(
+        "  msrv:\n",
+        "  smt-smoke: # independent smoke test\n"
+        "    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      - run: cargo check -p amari-rewrite --features smt\n\n"
+        "  msrv:\n",
+        1,
+    )
+    expect_ci_rejected(extra_job, "a commented third SMT job")
 
     disabled_errexit = real.replace(
         "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
@@ -1274,6 +1316,15 @@ def run_self_test():
     if not verify_workflow_dirs(compound_arm):
         raise AssertionError("self-test: compound case pattern was accepted")
 
+    unquoted_arm = publish.replace(
+        '                *) dir="$crate" ;;',
+        '                amari-rewrite) dir=vendor/z3 ;;\n'
+        '                *) dir="$crate" ;;',
+        1,
+    )
+    if not verify_workflow_dirs(unquoted_arm):
+        raise AssertionError("self-test: unquoted case arm was accepted")
+
     without_wildcard = publish.replace('                *) dir="$crate" ;;\n', "", 1)
     wildcard_first = without_wildcard.replace(
         '                amari) dir="." ;;',
@@ -1339,9 +1390,19 @@ def run_self_test():
     if not publish_condition_errors(quoted_validate_continue):
         raise AssertionError("self-test: quoted validate continue-on-error was accepted")
 
+    spaced_validate_continue = publish.replace(
+        "  validate:\n", "  validate:\n    continue-on-error : true\n", 1
+    )
+    if not publish_condition_errors(spaced_validate_continue):
+        raise AssertionError("self-test: whitespace-colon continue-on-error was accepted")
+
     unbounded_curl = publish.replace(' --max-time "$max_time"', "", 1)
     if not publish_condition_errors(unbounded_curl):
         raise AssertionError("self-test: unbounded sparse-index curl was accepted")
+
+    uncapped_sleep = publish.replace('sleep "$remaining"', "sleep 10", 1)
+    if not publish_condition_errors(uncapped_sleep):
+        raise AssertionError("self-test: uncapped index sleep was accepted")
 
     nested_run = publish.replace(
         "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",

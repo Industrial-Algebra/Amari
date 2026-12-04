@@ -218,6 +218,11 @@ jobs:
                 return 1
               fi
               state=$(index_state "$crate" "$version" "$remaining")
+              remaining=$((deadline - SECONDS))
+              if [ "$remaining" -le 0 ]; then
+                echo "Timed out waiting for $crate $version to index"
+                return 1
+              fi
               case "$state" in
                 active)
                   echo "$crate $version is indexed"
@@ -237,7 +242,12 @@ jobs:
                 echo "Timed out waiting for $crate $version to index"
                 return 1
               fi
-              sleep 10
+              remaining=$((deadline - SECONDS))
+              if [ "$remaining" -lt 10 ]; then
+                sleep "$remaining"
+              else
+                sleep 10
+              fi
             done
           }
 
