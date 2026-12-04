@@ -963,6 +963,10 @@ def valid_cargo_target(target):
         inner = target[4:-1].strip()
         if not inner or re.fullmatch(r"[!&|,\s]+", inner):
             return False
+        if "=" in inner:
+            return re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_]*\s*=\s*\"[^\"]+\"", inner
+            ) is not None
         depth = 0
         for character in inner:
             if character == "(":
@@ -973,7 +977,7 @@ def valid_cargo_target(target):
                     return False
             elif not (
                 character.isalnum()
-                or character in "_.,!&| \t\""
+                or character in "_.,!&|= \t\""
             ):
                 return False
         return depth == 0
@@ -989,7 +993,7 @@ def valid_registry_url(registry):
         r"(?:https?|sparse\+https?|registry\+https?|file|sparse\+file|git\+https|git\+file)://(\S+)",
         registry,
     )
-    return match is not None and not match.group(1).startswith(("?", "#"))
+    return match is not None and not match.group(1).startswith((":", "?", "#"))
 
 
 def validate_index_dependency(dependency):
@@ -1270,16 +1274,22 @@ def read_plan_file_with_digest(metadata, path):
                 "tier": int(tier),
                 "name": name,
                 "version": version,
+                "directory": directory,
                 "manifest": str(manifest),
                 "local": True,
             }
         )
     expected_records = [
-        (entry["tier"], entry["name"], entry["version"], entry["manifest"])
+        (
+            entry["tier"],
+            entry["name"],
+            entry["version"],
+            pathlib.Path(entry["manifest"]).parent.relative_to(ROOT).as_posix(),
+        )
         for entry in expected
     ]
     actual_records = [
-        (entry["tier"], entry["name"], entry["version"], entry["manifest"])
+        (entry["tier"], entry["name"], entry["version"], entry["directory"])
         for entry in entries
     ]
     if actual_records != expected_records:
@@ -1405,6 +1415,12 @@ def publish_condition_errors(text):
         errors.append("index polling must cap sleep to the remaining deadline")
     if 'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"' not in text:
         errors.append("publication must verify the downloaded plan SHA-256")
+    digest_check = 'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"'
+    plan_loop = "while IFS=$'\\t' read -r tier crate version dir; do"
+    if digest_check in text and plan_loop in text and (
+        text.index(digest_check) > text.index(plan_loop)
+    ):
+        errors.append("digest verification must precede index and Cargo calls")
     if 'plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}' not in text:
         errors.append("validate must expose the preflighted plan SHA-256")
     if 'EXPECTED_PLAN_SHA256="${{ needs.validate.outputs.plan_sha256 }}"' not in text:
@@ -1574,6 +1590,8 @@ def publish_condition_errors(text):
         if isinstance(emit_step, dict) and isinstance(upload_step, dict):
             if not steps.index(emit_step) < steps.index(step) < steps.index(upload_step):
                 errors.append("validate must emit, preflight, then upload the same plan")
+            if isinstance(install, dict) and steps.index(install) > steps.index(emit_step):
+                errors.append("YAML provisioning must precede plan emission")
         for plan_step in (emit_step, upload_step):
             if isinstance(plan_step, dict):
                 if plan_step.get("if") != crates_if:
@@ -1675,6 +1693,12 @@ def index_self_test():
         raise AssertionError("self-test: invalid target/registry was accepted")
     if not valid_cargo_target("cfg(any(unix, windows))"):
         raise AssertionError("self-test: valid cfg expression was rejected")
+    if not valid_cargo_target('cfg(os = "linux")'):
+        raise AssertionError("self-test: valid keyed cfg was rejected")
+    if valid_cargo_target("cfg(os = linux)"):
+        raise AssertionError("self-test: unquoted keyed cfg was accepted")
+    if valid_registry_url("https://:443"):
+        raise AssertionError("self-test: empty registry host was accepted")
     if not valid_rust_version("1") or not valid_rust_version(" 1.89 "):
         raise AssertionError("self-test: valid Rust version was rejected")
     for wrong in (
@@ -2332,6 +2356,13 @@ def run_self_test():
     )
     if not publish_condition_errors(missing_digest):
         raise AssertionError("self-test: missing plan digest check was accepted")
+    late_digest = publish.replace(
+        '          test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"\n',
+        "",
+        1,
+    ) + '          test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"\n'
+    if not publish_condition_errors(late_digest):
+        raise AssertionError("self-test: late digest comparison was accepted")
     unfatal_preflight = publish.replace(
         "if ! python3 scripts/verify-rewrite-release.py --publish-preflight",
         "if python3 scripts/verify-rewrite-release.py --publish-preflight",
@@ -2384,6 +2415,17 @@ def run_self_test():
     )
     if not publish_condition_errors(missing_upload):
         raise AssertionError("self-test: missing plan upload was accepted")
+    late_provisioning = publish.replace(
+        "      - name: Install YAML validation dependency\n",
+        "      - name: Placeholder\n",
+        1,
+    ).replace(
+        "      - name: Emit validated rewrite publication plan\n",
+        "      - name: Install YAML validation dependency\n",
+        1,
+    )
+    if not publish_condition_errors(late_provisioning):
+        raise AssertionError("self-test: provisioning after plan emission was accepted")
     wrong_artifact = publish.replace("rewrite-publication-plan", "wrong-plan", 1)
     if not publish_condition_errors(wrong_artifact):
         raise AssertionError("self-test: wrong artifact name was accepted")
@@ -2826,6 +2868,13 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: dotted plan directory was accepted")
+    plan_path.write_text(plan_output.getvalue().replace("vendor/z3-sys", "z3-alias", 1))
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: aliased plan directory was accepted")
     plan_path.unlink()
 
     smoke_features = copy.deepcopy(metadata)
