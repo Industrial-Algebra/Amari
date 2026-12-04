@@ -591,6 +591,8 @@ def validate_ci(text):
         errors.append("ci.yml must remove stale validation targets before provisioning")
     if 'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)' not in text:
         errors.append("ci.yml must exit nonzero for an incorrect PyYAML version")
+    if "PyYAML==6.0.3" not in text:
+        errors.append("ci.yml must pin PyYAML 6.0.3")
     jobs = job_bodies(text)
 
     if yaml is None:
@@ -973,7 +975,7 @@ def parse_cfg_expression(text, position=0):
     length = len(text)
 
     def skip_spaces(index):
-        while index < length and text[index] in " \t":
+        while index < length and text[index] == " ":
             index += 1
         return index
 
@@ -996,8 +998,9 @@ def parse_cfg_expression(text, position=0):
         if index >= length:
             return None
         for operator in ("any", "all", "not"):
-            if text.startswith(operator + "(", index):
-                index += len(operator) + 1
+            operator_match = re.match(rf"{operator} *\(", text[index:])
+            if operator_match is not None:
+                index += len(operator_match.group(0))
                 if operator == "not":
                     index = parse_node(index)
                     if index is None:
@@ -1027,9 +1030,21 @@ def parse_cfg_expression(text, position=0):
                     if index is None:
                         return None
         start = index
-        if index >= length or not (text[index].isalpha() or text[index] == "_"):
+        if text.startswith("r#", index):
+            index += 2
+            start = index
+        if index >= length or not (
+            ("A" <= text[index] <= "Z")
+            or ("a" <= text[index] <= "z")
+            or text[index] == "_"
+        ):
             return None
-        while index < length and (text[index].isalnum() or text[index] in "_-"):
+        while index < length and (
+            ("A" <= text[index] <= "Z")
+            or ("a" <= text[index] <= "z")
+            or text[index].isdigit()
+            or text[index] in "_-"
+        ):
             index += 1
         if index == start or "-" in text[start:index]:
             return None
@@ -1087,6 +1102,9 @@ def valid_registry_url(registry):
         if re.fullmatch(r"0[xX][0-9a-fA-F]+", hostname):
             if int(hostname, 16) > 0xFFFFFFFF:
                 return False
+        elif re.fullmatch(r"0[xX][0-9a-fA-F]+(?:\.[0-9a-fA-F]+){1,3}", hostname):
+            if any(int(octet, 16) > 255 for octet in hostname.split(".")):
+                return False
         elif re.search(r"[xX]", hostname) and re.fullmatch(r"[0-9a-fA-FxX.]+", hostname):
             return False
         if re.fullmatch(r"[0-9.]+", hostname):
@@ -1100,6 +1118,8 @@ def valid_registry_url(registry):
                 return False
         _ = parts.port
     except ValueError:
+        return False
+    if re.fullmatch(r"[A-Za-z-]+\.[0-9]+", parts.hostname):
         return False
     return True
 
@@ -1513,6 +1533,8 @@ def publish_condition_errors(text):
         errors.append("publish.yml must remove stale validation targets before provisioning")
     if 'sys.exit(0 if yaml.__version__ == "6.0.3" else 1)' not in text:
         errors.append("publish.yml must exit nonzero for an incorrect PyYAML version")
+    if "PyYAML==6.0.3" not in text:
+        errors.append("publish.yml must pin PyYAML 6.0.3")
     if "--max-time \"$max_time\"" not in text:
         errors.append("sparse-index curl must bound each request by max_time")
     if 'index_state "$crate" "$version" "$remaining"' not in text:
@@ -1537,6 +1559,8 @@ def publish_condition_errors(text):
         errors.append("validate must expose the preflighted plan SHA-256")
     if 'EXPECTED_PLAN_SHA256="${{ needs.validate.outputs.plan_sha256 }}"' not in text:
         errors.append("publish-crates must consume the validate plan SHA-256")
+    if "rewrite_plan_sha256" in text:
+        errors.append("publication output key must be exactly plan_sha256")
     if 'ACTUAL_PLAN_SHA256=$(sha256sum "$PLAN_FILE" | awk \'{print $1}\')' not in text:
         errors.append("publish-crates must hash the downloaded plan bytes")
     if re.search(r"EXPECTED_PLAN_SHA256=\"\$ACTUAL_PLAN_SHA256\"", text):
@@ -1878,8 +1902,16 @@ def index_self_test():
         raise AssertionError("self-test: empty any predicate was rejected")
     if not valid_cargo_target("cfg(any(unix,))"):
         raise AssertionError("self-test: trailing-comma any predicate was rejected")
-    if valid_registry_url("https://127.001.001.001/x"):
-        raise AssertionError("self-test: leading-zero IPv4 authority was accepted")
+    if not valid_cargo_target("cfg(any (unix))"):
+        raise AssertionError("self-test: spaced any predicate was rejected")
+    if not valid_cargo_target("cfg(r#unix)"):
+        raise AssertionError("self-test: raw cfg identifier was rejected")
+    if valid_cargo_target("cfg(α)") or valid_cargo_target("cfg(unix\t)"):
+        raise AssertionError("self-test: non-ASCII cfg input was accepted")
+    if valid_registry_url("https://foo.1"):
+        raise AssertionError("self-test: numeric DNS TLD was accepted")
+    if not valid_registry_url("http://0x7f.0.0.1"):
+        raise AssertionError("self-test: valid hexadecimal shorthand was rejected")
     if not valid_registry_url("http://0xffffffff"):
         raise AssertionError("self-test: valid hexadecimal IPv4 was rejected")
     if valid_registry_url("http://0x100.0.0.1"):
@@ -2087,7 +2119,15 @@ def version_failure_self_test():
             "#!/bin/sh\n"
             "if [ \"$1\" = \"-m\" ]; then\n"
             "  mkdir -p \"$RUNNER_TEMP/amari-verify-python/yaml\"\n"
-            "  echo \"__version__ = '$AMARI_FAKE_YAML_VERSION'\" > \"$RUNNER_TEMP/amari-verify-python/yaml/__init__.py\"\n"
+            "  requested=\"$*\"\n"
+            "  case \"$requested\" in\n"
+            "    *PyYAML==*) pin=\"${requested#*PyYAML==}\"; pin=\"${pin%% *}\" ;;\n"
+            "    *) pin=\"$AMARI_FAKE_YAML_VERSION\" ;;\n"
+            "  esac\n"
+            "  if [ \"$AMARI_FAKE_YAML_VERSION\" = \"6.0.2\" ]; then\n"
+            "    pin=\"$AMARI_FAKE_YAML_VERSION\"\n"
+            "  fi\n"
+            "  echo \"__version__ = '$pin'\" > \"$RUNNER_TEMP/amari-verify-python/yaml/__init__.py\"\n"
             "  exit 0\n"
             "fi\n"
             f"exec {sys.executable} \"$@\"\n"
@@ -2122,6 +2162,15 @@ def version_failure_self_test():
                     raise AssertionError(
                         f"self-test: {workflow.name} did not export the correct version"
                     )
+            changed_run = run.replace("PyYAML==6.0.3", "PyYAML==6.0.2")
+            env["AMARI_FAKE_YAML_VERSION"] = "6.0.3"
+            env_file.write_text("")
+            changed = subprocess.run(["bash", "-c", changed_run], env=env, check=False)
+            contents = env_file.read_text() if env_file.exists() else ""
+            if changed.returncode == 0 or "PYTHONPATH=" in contents:
+                raise AssertionError(
+                    f"self-test: {workflow.name} accepted an incorrect pin"
+                )
 
 
 def run_self_test():
@@ -2704,6 +2753,13 @@ def run_self_test():
     )
     if not publish_condition_errors(assigned_digest):
         raise AssertionError("self-test: assigned expected digest was accepted")
+    renamed_output = publish.replace(
+        "plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}",
+        "rewrite_plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}",
+        1,
+    )
+    if not publish_condition_errors(renamed_output):
+        raise AssertionError("self-test: renamed plan output key was accepted")
     unbranched_digest = publish.replace(
         '          if ! test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then\n'
         '            echo "Plan digest mismatch" >&2\n'
