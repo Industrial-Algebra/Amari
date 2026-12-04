@@ -91,8 +91,11 @@ jobs:
           rm -rf "$RUNNER_TEMP/amari-verify-python"
           python3 -m pip install --disable-pip-version-check \
             --target "$RUNNER_TEMP/amari-verify-python" PyYAML==6.0.3
-          PYTHONPATH="$RUNNER_TEMP/amari-verify-python" python3 -c \
-            'import yaml, sys; sys.exit(0 if yaml.__version__ == "6.0.3" else 1)'
+          if ! PYTHONPATH="$RUNNER_TEMP/amari-verify-python" python3 -c \
+            'import yaml, sys; sys.exit(0 if yaml.__version__ == "6.0.3" else 1)'; then
+            echo "Incorrect PyYAML version" >&2
+            exit 1
+          fi
           echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"
 
       - name: Emit validated rewrite publication plan

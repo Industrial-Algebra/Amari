@@ -630,6 +630,7 @@ def validate_ci(text):
                 r'(?m)^\s*echo "PYTHONPATH=\$RUNNER_TEMP/amari-verify-python" >> "\$GITHUB_ENV"\s*$',
                 provisioning_run,
             )
+            or 'if ! PYTHONPATH="$RUNNER_TEMP/amari-verify-python" python3 -c' not in provisioning_run
             or provisioning_run.find("sys.exit(0 if") < 0 or provisioning_run.index("sys.exit(0 if") > provisioning_run.index('echo "PYTHONPATH=')
         ):
             errors.append("YAML provisioning must execute installation and export PYTHONPATH")
@@ -1083,6 +1084,8 @@ def valid_registry_url(registry):
         if not parts.netloc or not parts.hostname:
             return False
         hostname = parts.hostname.rstrip(".")
+        if re.search(r"[xX]", hostname) and re.fullmatch(r"[0-9a-fA-FxX.]+", hostname):
+            return False
         if re.fullmatch(r"[0-9.]+", hostname):
             octets = hostname.split(".")
             if len(octets) not in {1, 2, 3, 4} or any(
@@ -1651,7 +1654,8 @@ def publish_condition_errors(text):
                         r'(?m)^\s*echo "PYTHONPATH=\$RUNNER_TEMP/amari-verify-python" >> "\$GITHUB_ENV"\s*$',
                         provisioning_run,
                     )
-                    or provisioning_run.find("sys.exit(0 if") < 0 or provisioning_run.index("sys.exit(0 if") > provisioning_run.index('echo "PYTHONPATH=')
+                    or 'if ! PYTHONPATH="$RUNNER_TEMP/amari-verify-python" python3 -c' not in provisioning_run
+            or provisioning_run.find("sys.exit(0 if") < 0 or provisioning_run.index("sys.exit(0 if") > provisioning_run.index('echo "PYTHONPATH=')
                 ):
                     errors.append("publish YAML provisioning must execute installation and export PYTHONPATH")
                 if "continue-on-error" in install:
@@ -2069,25 +2073,48 @@ def preflight_self_test():
 def version_failure_self_test():
     with tempfile.TemporaryDirectory() as temporary:
         root = pathlib.Path(temporary)
-        for version in ("6.0.2", "6.0.3"):
-            module = root / version / "yaml"
-            module.mkdir(parents=True)
-            (module / "__init__.py").write_text(f'__version__ = "{version}"\n')
-        env_file = root / "github-env"
-        script = (
-            "PYTHONPATH=\"$RUNNER_TEMP/6.0.2\" python3 -c 'import yaml, sys; sys.exit(0 if yaml.__version__ == \"6.0.3\" else 1)' &&\n"
-            'echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"\n'
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        launcher = bin_dir / "python3"
+        launcher.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"-m\" ]; then\n"
+            "  mkdir -p \"$RUNNER_TEMP/amari-verify-python/yaml\"\n"
+            "  echo \"__version__ = '$AMARI_FAKE_YAML_VERSION'\" > \"$RUNNER_TEMP/amari-verify-python/yaml/__init__.py\"\n"
+            "  exit 0\n"
+            "fi\n"
+            f"exec {sys.executable} \"$@\"\n"
         )
-        env = dict(os.environ, RUNNER_TEMP=temporary, GITHUB_ENV=str(env_file))
-        failed = subprocess.run(["bash", "-c", script], env=env, check=False)
-        contents = env_file.read_text() if env_file.exists() else ""
-        if failed.returncode == 0 or "PYTHONPATH=" in contents:
-            raise AssertionError("self-test: wrong version allowed export")
-        env_file.write_text("")
-        script = script.replace("6.0.2", "6.0.3")
-        passed = subprocess.run(["bash", "-c", script], env=env, check=False)
-        if passed.returncode != 0 or "PYTHONPATH=" not in env_file.read_text():
-            raise AssertionError("self-test: correct version did not export")
+        launcher.chmod(0o755)
+
+        for workflow in (CI, PUBLISH):
+            document = parse_yaml(workflow.read_text())
+            jobs = document["jobs"]
+            job = jobs["test-native"] if workflow == CI else jobs["validate"]
+            install = next(
+                step for step in job["steps"] if step.get("name") == "Install YAML validation dependency"
+            )
+            run = install["run"]
+            for version in ("6.0.2", "6.0.3"):
+                env_file = root / f"{workflow.stem}-{version}-github-env"
+                env = dict(
+                    os.environ,
+                    RUNNER_TEMP=temporary,
+                    GITHUB_ENV=str(env_file),
+                    AMARI_FAKE_YAML_VERSION=version,
+                    PATH=f"{bin_dir}:{os.environ['PATH']}",
+                )
+                result = subprocess.run(["bash", "-c", run], env=env, check=False)
+                contents = env_file.read_text() if env_file.exists() else ""
+                if version == "6.0.2":
+                    if result.returncode == 0 or "PYTHONPATH=" in contents:
+                        raise AssertionError(
+                            f"self-test: {workflow.name} allowed a wrong-version export"
+                        )
+                elif result.returncode != 0 or "PYTHONPATH=" not in contents:
+                    raise AssertionError(
+                        f"self-test: {workflow.name} did not export the correct version"
+                    )
 
 
 def run_self_test():
@@ -2701,7 +2728,11 @@ def run_self_test():
     )
     if not publish_condition_errors(unfatal_preflight):
         raise AssertionError("self-test: nonfatal preflight was accepted")
-    masked_exit = publish.replace("            exit 1", "            :", 1)
+    masked_exit = publish.replace(
+        'cat "$PLAN_OUTPUT" >&2\n            exit 1',
+        'cat "$PLAN_OUTPUT" >&2\n            :',
+        1,
+    )
     if not publish_condition_errors(masked_exit):
         raise AssertionError("self-test: masked preflight exit was accepted")
     masked_digest_exit = publish.replace(
