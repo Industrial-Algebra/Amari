@@ -361,11 +361,11 @@ def cargo_commands(job_text):
                 continue
         if not stripped or stripped.startswith("#"):
             continue
-        if re.fullmatch(r"run:\s*>[+-]?", stripped):
+        if re.fullmatch(r"(?:- )?run:\s*>[+-]?", stripped):
             folded_indent = indent
             folded_parts = []
             continue
-        if re.fullmatch(r"run:\s*\|[+-]?", stripped):
+        if re.fullmatch(r"(?:- )?run:\s*\|[+-]?", stripped):
             continue
         if continuation:
             stripped = continuation + " " + stripped
@@ -381,6 +381,8 @@ def cargo_commands(job_text):
 
     commands = []
     for stripped in logical:
+        if stripped.startswith("- run:"):
+            stripped = stripped.removeprefix("- ")
         if stripped.startswith("run:"):
             stripped = stripped.removeprefix("run:").strip()
         if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "'\"":
@@ -496,6 +498,10 @@ def validate_ci(text):
         errors.append("ci.yml must provision an isolated validation target directory")
     if "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in text:
         errors.append("ci.yml must expose the isolated validation target through PYTHONPATH")
+    if 'rm -rf "$RUNNER_TEMP/amari-verify-python"' not in text:
+        errors.append("ci.yml must remove stale validation targets before provisioning")
+    if 'assert yaml.__version__ == "6.0.3"' not in text:
+        errors.append("ci.yml must verify the imported PyYAML version")
     jobs = job_bodies(text)
     if REWRITE_FEATURES_JOB not in jobs:
         errors.append(f"ci.yml is missing the `{REWRITE_FEATURES_JOB}` job")
@@ -507,10 +513,13 @@ def validate_ci(text):
         parsed_jobs = {}
     else:
         try:
-            parsed_jobs = yaml.safe_load(text)["jobs"]
+            document = yaml.safe_load(text)
+            parsed_jobs = document["jobs"]
+            parsed_defaults = document.get("defaults", {})
         except Exception as error:  # noqa: BLE001 - YAML diagnostics vary
             errors.append(f"ci.yml is not a parseable job mapping: {error}")
             parsed_jobs = {}
+            parsed_defaults = {}
     for name in EXPECTED_COMMANDS:
         job = parsed_jobs.get(name)
         if not isinstance(job, dict):
@@ -537,6 +546,8 @@ def validate_ci(text):
         if "set -euo pipefail" not in body:
             errors.append(f"{job}: required rewrite script must use `set -euo pipefail`")
         if job == Z3_JOB:
+            if 'if "$@"; then' not in body:
+                errors.append("SMT row helper must execute the unguarded Cargo row")
             if 'return "$status"' not in body or "status=$?" not in body:
                 errors.append("SMT row helper must capture and return the row status")
             if re.search(r"return\s+(?:0|\"0\"|'0')(?:\s|$)", body):
@@ -588,7 +599,11 @@ def validate_ci(text):
     for job, body in jobs.items():
         if job != Z3_JOB and cargo_commands(body):
             job_document = parsed_jobs.get(job, {})
-            workdirs = [job_document.get("working-directory")]
+            workdirs = [
+                parsed_defaults.get("run", {}).get("working-directory"),
+                job_document.get("working-directory"),
+                job_document.get("defaults", {}).get("run", {}).get("working-directory"),
+            ]
             workdirs.extend(
                 step.get("working-directory")
                 for step in job_document.get("steps", [])
@@ -724,6 +739,26 @@ def unique_json_object(pairs):
     return result
 
 
+def validate_index_dependency(dependency):
+    if not isinstance(dependency, dict):
+        raise ValueError("index dependency must be an object")
+    for key in ("name", "req"):
+        if not isinstance(dependency.get(key), str) or not dependency[key]:
+            raise ValueError(f"index dependency requires a non-empty string {key}")
+    if not isinstance(dependency.get("features"), list) or any(
+        not isinstance(feature, str) for feature in dependency["features"]
+    ):
+        raise ValueError("index dependency features must be a string array")
+    for key in ("optional", "default_features"):
+        if not isinstance(dependency.get(key), bool):
+            raise ValueError(f"index dependency requires boolean {key}")
+    for key in ("target", "registry", "package"):
+        if dependency.get(key) is not None and not isinstance(dependency[key], str):
+            raise ValueError(f"index dependency {key} must be a string or null")
+    if dependency.get("kind") not in {"normal", "dev", "build", None}:
+        raise ValueError("index dependency kind must be normal, dev, build, or null")
+
+
 def index_state(body, version, crate_name=None):
     """Consume a full sparse-index response and classify one exact version."""
     if not valid_semver(version):
@@ -757,6 +792,15 @@ def index_state(body, version, crate_name=None):
             raise ValueError("sparse-index row requires a 64-hex `cksum`")
         if crate_name is not None and not isinstance(row.get("deps"), list):
             raise ValueError("sparse-index row requires a `deps` array")
+        if crate_name is not None:
+            for dependency in row["deps"]:
+                validate_index_dependency(dependency)
+            if not isinstance(row.get("features"), dict) or any(
+                not isinstance(values, list)
+                or any(not isinstance(feature, str) for feature in values)
+                for values in row["features"].values()
+            ):
+                raise ValueError("sparse-index features must map to string arrays")
         records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
@@ -995,6 +1039,10 @@ def publish_condition_errors(text):
         errors.append("publish.yml must provision an isolated validation target directory")
     if "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in text:
         errors.append("publish.yml must expose the isolated validation target through PYTHONPATH")
+    if 'rm -rf "$RUNNER_TEMP/amari-verify-python"' not in text:
+        errors.append("publish.yml must remove stale validation targets before provisioning")
+    if 'assert yaml.__version__ == "6.0.3"' not in text:
+        errors.append("publish.yml must verify the imported PyYAML version")
     if "--max-time \"$max_time\"" not in text:
         errors.append("sparse-index curl must bound each request by max_time")
     if 'index_state "$crate" "$version" "$remaining"' not in text:
@@ -1003,6 +1051,10 @@ def publish_condition_errors(text):
         errors.append("index polling must recheck the deadline after lookup")
     if 'sleep "$remaining"' not in text:
         errors.append("index polling must cap sleep to the remaining deadline")
+    if text.count('for tier in "${TIERS[@]}"; do') != 1:
+        errors.append("publication must iterate exactly the validated TIERS array")
+    if text.count('for crate in $tier; do') != 1:
+        errors.append("publication must iterate exactly each tier's validated word list")
     if "cargo metadata --format-version 1 --all-features > \"$PACKAGE_METADATA\"" not in text:
         errors.append("publication must resolve package versions through Cargo metadata")
     if 'grep "^version"' in text:
@@ -1111,7 +1163,7 @@ def index_self_test():
     assert index_state('{"vers":"1.0.0","yanked":false}\n', "1.0.0") == "active"
     assert index_state('{"vers":"1.0.0","yanked":true}\n', "1.0.0") == "yanked"
     assert index_state('{"vers":"0.9.0","yanked":false}\n', "1.0.0") == "missing"
-    bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false,"cksum":"0000000000000000000000000000000000000000000000000000000000000000","deps":[]}\n'
+    bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false,"cksum":"0000000000000000000000000000000000000000000000000000000000000000","deps":[],"features":{}}\n'
     assert index_state(bound, "0.20.2", "amari-z3") == "active"
     for wrong in (
         ('{"name":"other","vers":"0.20.2","yanked":false}\n', "0.20.2"),
@@ -1430,6 +1482,14 @@ def run_self_test():
     )
     expect_ci_rejected(extra_job, "a commented third SMT job")
 
+    folded_third = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: >-\n"
+        "          cargo test -p amari-rewrite --features smt\n",
+        1,
+    )
+    expect_ci_rejected(folded_third, "a folded third-job SMT command")
+
     quoted_job = real.replace(
         "  msrv:\n",
         "  \"smt-smoke\":\n"
@@ -1464,6 +1524,19 @@ def run_self_test():
     )
     expect_ci_rejected(provider_workdir, "a provider working-directory job")
 
+    provider_defaults = real.replace(
+        "  msrv:\n",
+        "  provider-defaults:\n"
+        "    defaults:\n"
+        "      run:\n"
+        "        working-directory: vendor/z3\n"
+        "    steps:\n"
+        "      - run: cargo test --features vendored\n\n"
+        "  msrv:\n",
+        1,
+    )
+    expect_ci_rejected(provider_defaults, "a provider defaults working-directory job")
+
     disabled_errexit = real.replace(
         "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
         "          set -euo pipefail\n          set +e\n"
@@ -1482,6 +1555,9 @@ def run_self_test():
 
     masked_helper = real.replace('return "$status"', "return 0", 1)
     expect_ci_rejected(masked_helper, "a helper that masks row failures")
+
+    guarded_helper = real.replace('if "$@"; then', 'if "$@" || true; then', 1)
+    expect_ci_rejected(guarded_helper, "a helper with a guarded Cargo call")
 
     disabled_step = real.replace(
         "      - name: Run rewrite feature matrix\n        run: |\n",
@@ -1521,6 +1597,23 @@ def run_self_test():
     if not publish_condition_errors(publish_user_pip):
         raise AssertionError("self-test: publish user-level pip install was accepted")
 
+    stale_target = publish.replace('rm -rf "$RUNNER_TEMP/amari-verify-python"\n', "", 1)
+    if not publish_condition_errors(stale_target):
+        raise AssertionError("self-test: stale validation target was accepted")
+    unchecked_version = publish.replace(
+        'assert yaml.__version__ == "6.0.3", yaml.__version__',
+        'assert yaml.__version__',
+        1,
+    )
+    if not publish_condition_errors(unchecked_version):
+        raise AssertionError("self-test: unchecked PyYAML version was accepted")
+
+    outer_loop = publish.replace(
+        'for crate in $tier; do', 'for crate in $tier "amari-wasm"; do', 1
+    )
+    if not publish_condition_errors(outer_loop):
+        raise AssertionError("self-test: outer-loop schedule mutation was accepted")
+
     invalid_yaml = publish.replace("          import json\n", "import json\n", 1)
     try:
         yaml.safe_load(invalid_yaml)
@@ -1556,6 +1649,17 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: missing deps array was accepted")
+    null_dependency = (
+        '{"name":"amari-z3","vers":"0.20.2","yanked":false,'
+        '"cksum":"0000000000000000000000000000000000000000000000000000000000000000",'
+        '"deps":[null],"features":{}}'
+    )
+    try:
+        index_state(null_dependency, "0.20.2", "amari-z3")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("self-test: null dependency was accepted")
 
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",

@@ -69,8 +69,11 @@ jobs:
 
       - name: Install YAML validation dependency
         run: |
+          rm -rf "$RUNNER_TEMP/amari-verify-python"
           python3 -m pip install --disable-pip-version-check \
             --target "$RUNNER_TEMP/amari-verify-python" PyYAML==6.0.3
+          PYTHONPATH="$RUNNER_TEMP/amari-verify-python" python3 -c \
+            'import yaml; assert yaml.__version__ == "6.0.3", yaml.__version__'
           echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"
         if: matrix.rust == 'stable'
 
