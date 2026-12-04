@@ -68,6 +68,10 @@ jobs:
         if: matrix.rust == 'stable'
 
       - name: Install YAML validation dependency
+        env:
+          SHELLOPTS: ""
+          BASH_ENV: ""
+          ENV: ""
         run: |
           rm -rf "$RUNNER_TEMP/amari-verify-python"
           python3 -m pip install --disable-pip-version-check \

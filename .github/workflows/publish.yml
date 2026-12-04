@@ -83,6 +83,10 @@ jobs:
         run: python3 scripts/verify-publish-order.py
 
       - name: Install YAML validation dependency
+        env:
+          SHELLOPTS: ""
+          BASH_ENV: ""
+          ENV: ""
         run: |
           rm -rf "$RUNNER_TEMP/amari-verify-python"
           python3 -m pip install --disable-pip-version-check \
@@ -341,9 +345,9 @@ jobs:
             esac
 
             echo "Verifying $crate version $version package..."
-            (cd "$dir" && cargo publish --dry-run --allow-dirty)
+            (cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty) || exit 1
             echo "Publishing $crate version $version..."
-            (cd "$dir" && cargo publish --allow-dirty)
+            (cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --allow-dirty)
             JUST_PUBLISHED+=("$crate@$version")
           done < "$PLAN_FILE"
 

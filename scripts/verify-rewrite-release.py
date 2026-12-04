@@ -642,6 +642,9 @@ def validate_ci(text):
         for gate_step in (install, verify):
             if "continue-on-error" in gate_step:
                 errors.append("YAML provisioning/verification must not use continue-on-error")
+            for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+                if gate_step.get("env", {}).get(variable) != "":
+                    errors.append(f"provisioning {variable} must be explicitly empty")
             effective_shell = (
                 gate_step.get("shell")
                 or native.get("defaults", {}).get("run", {}).get("shell")
@@ -961,50 +964,86 @@ def valid_version_req(requirement):
     return True
 
 
+def parse_cfg_expression(text, position=0):
+    """Parse one Cargo cfg expression and return the next position, or None."""
+    length = len(text)
+
+    def skip_spaces(index):
+        while index < length and text[index] in " \t":
+            index += 1
+        return index
+
+    def parse_quoted(index):
+        if index >= length or text[index] != '"':
+            return None
+        index += 1
+        while index < length:
+            character = text[index]
+            if character == "\\":
+                index += 2
+                continue
+            if character == '"':
+                return index + 1
+            index += 1
+        return None
+
+    def parse_node(index):
+        index = skip_spaces(index)
+        if index >= length:
+            return None
+        for operator in ("any", "all", "not"):
+            if text.startswith(operator + "(", index):
+                index += len(operator) + 1
+                if operator == "not":
+                    index = parse_node(index)
+                    if index is None:
+                        return None
+                    index = skip_spaces(index)
+                    if index >= length or text[index] != ")":
+                        return None
+                    return index + 1
+                index = parse_node(index)
+                if index is None:
+                    return None
+                while True:
+                    index = skip_spaces(index)
+                    if index >= length:
+                        return None
+                    if text[index] == ")":
+                        return index + 1
+                    if text[index] != ",":
+                        return None
+                    index = parse_node(index + 1)
+                    if index is None:
+                        return None
+        start = index
+        while index < length and (text[index].isalnum() or text[index] in "_-"):
+            index += 1
+        if index == start or "-" in text[start:index]:
+            return None
+        index = skip_spaces(index)
+        if index < length and text[index] == "=":
+            index = skip_spaces(index + 1)
+            index = parse_quoted(index)
+            if index is None:
+                return None
+        return index
+
+    index = parse_node(position)
+    if index is None:
+        return None
+    index = skip_spaces(index)
+    return index if index == length else None
+
+
 def valid_cargo_target(target):
     if target is None:
         return True
-    if not isinstance(target, str):
+    if not isinstance(target, str) or not target.startswith("cfg("):
+        return not any(character.isspace() or character in "()" for character in target)
+    if not target.endswith(")") or len(target) <= len("cfg()"):
         return False
-    if target.startswith("cfg("):
-        if not target.endswith(")") or len(target) <= len("cfg()"):
-            return False
-        inner = target[4:-1].strip()
-        if not inner or re.fullmatch(r"[!&|,\s]+", inner):
-            return False
-        outside_quotes = re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"', '""', inner)
-        if "," in outside_quotes and not re.match(r"(?:any|all)\s*\(", inner):
-            return False
-        if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_][A-Za-z0-9_]*\b", inner):
-            return False
-        in_quotes = False
-        for index, character in enumerate(inner):
-            if character == '"':
-                in_quotes = not in_quotes
-            elif character == "=" and not in_quotes:
-                remainder = inner[index + 1 :].lstrip()
-                if not remainder.startswith('"'):
-                    return False
-        depth = 0
-        in_quotes = False
-        for character in inner:
-            if character == '"':
-                in_quotes = not in_quotes
-            elif character == "-" and not in_quotes:
-                return False
-            if character == "(":
-                depth += 1
-            elif character == ")":
-                depth -= 1
-                if depth < 0:
-                    return False
-            elif not (
-                character.isalnum()
-                or character in "_.,!&|=-/ \t\""
-            ):
-                return False
-        return depth == 0
-    return not any(character.isspace() or character in "()" for character in target)
+    return parse_cfg_expression(target[4:-1]) is not None
 
 
 def valid_registry_url(registry):
@@ -1020,16 +1059,17 @@ def valid_registry_url(registry):
         return False
     if any(ord(character) < 32 or ord(character) == 127 for character in registry):
         return False
-    if re.search(r"%0[0-9a-fA-F]", registry):
+    if re.search(r"%0[0-9a-fA-F]", registry) or re.search(r"%20", registry, re.IGNORECASE):
         return False
     try:
         parts = urllib.parse.urlsplit(registry)
         if parts.scheme == "file":
-            return not parts.netloc and parts.path.startswith("/")
+            return parts.path.startswith("/") and parts.port is None
         if not parts.netloc or not parts.hostname:
             return False
-        if re.fullmatch(r"[0-9.]+", parts.hostname):
-            octets = parts.hostname.split(".")
+        hostname = parts.hostname.rstrip(".")
+        if re.fullmatch(r"[0-9.]+", hostname):
+            octets = hostname.split(".")
             if len(octets) not in {1, 2, 3, 4} or any(int(octet) > 255 for octet in octets):
                 return False
         _ = parts.port
@@ -1489,18 +1529,19 @@ def publish_condition_errors(text):
         errors.append("publish-crates must require the downloaded plan artifact")
     if 'STATE=$(index_state "$crate" "$version")' not in text:
         errors.append("index polling must use the plan crate and version")
-    if '(cd "$dir" && cargo publish' not in text:
+    if '(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish' not in text:
         errors.append("Cargo publication must use the plan directory")
-    if text.count('(cd "$dir" && cargo publish --dry-run --allow-dirty)') != 1:
-        errors.append("publication must dry-run exactly the plan directory")
-    if text.count('(cd "$dir" && cargo publish --allow-dirty)') != 1:
+    if text.count('(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty) || exit 1') != 1:
+        errors.append("dry-run failure must terminate publication before the write")
+    if text.count('(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --allow-dirty)') != 1:
         errors.append("publication must write exactly the plan directory")
-    dry_run = text.find('(cd "$dir" && cargo publish --dry-run --allow-dirty)')
-    write = text.find('(cd "$dir" && cargo publish --allow-dirty)')
+    dry_run = text.find('(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty)')
+    write = text.find('(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --allow-dirty)')
     if dry_run >= 0 and write >= 0 and dry_run > write:
         errors.append("publication must dry-run before writing")
     for line in text.splitlines():
-        if "cargo publish" in line and re.search(r"\)\s*(?:\|\||&&|;|&)", line):
+        match = re.search(r"\)\s*(?:\|\||&&|;|&)\s*(.+)$", line)
+        if "cargo publish" in line and match and not match.group(1).strip().startswith("exit 1"):
             errors.append(f"Cargo publication must not be guarded: {line.strip()}")
     if re.search(r"(?m)^\s*(?:crate|version|dir)\s*=", text):
         errors.append("publication must not reassign plan crate/version/dir values")
@@ -1589,6 +1630,9 @@ def publish_condition_errors(text):
                     errors.append("publish YAML provisioning must execute installation and export PYTHONPATH")
                 if "continue-on-error" in install:
                     errors.append("publish YAML provisioning must not use continue-on-error")
+                for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+                    if install.get("env", {}).get(variable) != "":
+                        errors.append(f"publish provisioning {variable} must be explicitly empty")
                 install_shell = (
                     install.get("shell")
                     or validate.get("defaults", {}).get("run", {}).get("shell")
@@ -1795,6 +1839,16 @@ def index_self_test():
         raise AssertionError("self-test: equals-in-quotes cfg value was rejected")
     if not valid_cargo_target('cfg(feature = "a,b")'):
         raise AssertionError("self-test: quoted comma was rejected")
+    if valid_cargo_target("cfg(all(unix, not(unix, windows)))"):
+        raise AssertionError("self-test: nested not arity was accepted")
+    if not valid_cargo_target("cfg(not(any(unix, windows)))"):
+        raise AssertionError("self-test: valid nested any was rejected")
+    if valid_registry_url("https://foo%20bar/x"):
+        raise AssertionError("self-test: encoded-space host was accepted")
+    if not valid_registry_url("file://localhost/tmp/registry"):
+        raise AssertionError("self-test: file authority was rejected")
+    if not valid_registry_url("https://127.0.0.1./x"):
+        raise AssertionError("self-test: trailing-dot IPv4 was rejected")
     if valid_cargo_target("cfg(not(unix, windows))"):
         raise AssertionError("self-test: multi-argument not predicate was accepted")
     if valid_registry_url("file://localhost:123/tmp/registry"):
@@ -2361,8 +2415,8 @@ def run_self_test():
     expect_ci_rejected(soft_provisioning, "continue-on-error YAML provisioning")
 
     inert_provisioning = real.replace(
-        "      - name: Install YAML validation dependency\n        run: |\n",
-        "      - name: Install YAML validation dependency\n        run: |\n          : <<'EOF'\n",
+        '          rm -rf "$RUNNER_TEMP/amari-verify-python"',
+        "          : <<'EOF'",
         1,
     )
     expect_ci_rejected(inert_provisioning, "an inert provisioning heredoc")
@@ -2389,13 +2443,15 @@ def run_self_test():
     expect_ci_rejected(soft_verifier, "continue-on-error release verification")
 
     noexec_verifier = real.replace(
-        "      - name: Verify rewrite release gates\n",
-        "      - name: Verify rewrite release gates\n"
-        "        env:\n"
-        "          SHELLOPTS: noexec\n",
+        "PYTHONPATH: ${{ runner.temp }}/amari-verify-python",
+        "SHELLOPTS: noexec\n"
+        "          PYTHONPATH: ${{ runner.temp }}/amari-verify-python",
         1,
     )
     expect_ci_rejected(noexec_verifier, "a noexec stable verifier")
+
+    install_noexec = real.replace('SHELLOPTS: ""', "SHELLOPTS: noexec", 1)
+    expect_ci_rejected(install_noexec, "a noexec provisioning step")
     missing_verifier_clear = real.replace('SHELLOPTS: ""\n', "", 1)
     expect_ci_rejected(missing_verifier_clear, "an omitted verifier shell clear")
     nightly_verifier = real.replace(
@@ -2430,8 +2486,8 @@ def run_self_test():
     if not publish_condition_errors(publish_soft_provisioning):
         raise AssertionError("self-test: continue-on-error publish provisioning was accepted")
     publish_inert = publish.replace(
-        "      - name: Install YAML validation dependency\n        run: |\n",
-        "      - name: Install YAML validation dependency\n        run: |\n          : <<'EOF'\n",
+        '          rm -rf "$RUNNER_TEMP/amari-verify-python"',
+        "          : <<'EOF'",
         1,
     )
     if not publish_condition_errors(publish_inert):
@@ -2496,19 +2552,27 @@ def run_self_test():
     if not publish_condition_errors(reassigned_dir):
         raise AssertionError("self-test: reassigned publish directory was accepted")
     wrong_write = publish.replace(
-        '(cd "$dir" && cargo publish --allow-dirty)',
+        '(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --allow-dirty)',
         '(cd vendor/z3 && cargo publish --allow-dirty)',
         1,
     )
     if not publish_condition_errors(wrong_write):
         raise AssertionError("self-test: wrong publish directory was accepted")
     guarded_dry_run = publish.replace(
-        '(cd "$dir" && cargo publish --dry-run --allow-dirty)',
-        '(cd "$dir" && cargo publish --dry-run --allow-dirty) || echo failed',
+        '(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty)',
+        '(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty) || echo failed',
         1,
     )
     if not publish_condition_errors(guarded_dry_run):
         raise AssertionError("self-test: guarded dry-run was accepted")
+    if_dry_run = publish.replace(
+        '(cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty) || exit 1',
+        'if (cd "${GITHUB_WORKSPACE}/$dir" && cargo publish --dry-run --allow-dirty); then\n'
+        '          fi',
+        1,
+    )
+    if not publish_condition_errors(if_dry_run):
+        raise AssertionError("self-test: dry-run without failure branch was accepted")
     missing_download = publish.replace("actions/download-artifact@v7", "", 1)
     if not publish_condition_errors(missing_download):
         raise AssertionError("self-test: missing plan download was accepted")
@@ -2869,22 +2933,10 @@ def run_self_test():
     )
     if not publish_condition_errors(emitter_shell):
         raise AssertionError("self-test: no-execute plan emitter was accepted")
-    emitter_noexec = publish.replace(
-        "      - name: Emit validated rewrite publication plan\n",
-        "      - name: Emit validated rewrite publication plan\n"
-        "        env:\n"
-        "          SHELLOPTS: noexec\n",
-        1,
-    )
+    emitter_noexec = publish.replace('SHELLOPTS: ""', "SHELLOPTS: noexec", 1)
     if not publish_condition_errors(emitter_noexec):
         raise AssertionError("self-test: emitter noexec override was accepted")
-    publisher_noexec = publish.replace(
-        "      - name: Publish crates to crates.io\n",
-        "      - name: Publish crates to crates.io\n"
-        "        env:\n"
-        "          SHELLOPTS: noexec\n",
-        1,
-    )
+    publisher_noexec = publish.replace('SHELLOPTS: ""', "SHELLOPTS: noexec", 1)
     if not publish_condition_errors(publisher_noexec):
         raise AssertionError("self-test: publisher noexec override was accepted")
     missing_emit_clear = publish.replace('SHELLOPTS: ""\n', "", 1)
@@ -2893,6 +2945,9 @@ def run_self_test():
     missing_publish_clear = publish.replace('SHELLOPTS: ""\n', "", 1)
     if not publish_condition_errors(missing_publish_clear):
         raise AssertionError("self-test: missing publisher shell clear was accepted")
+    publish_install_noexec = publish.replace('SHELLOPTS: ""', "SHELLOPTS: noexec", 1)
+    if not publish_condition_errors(publish_install_noexec):
+        raise AssertionError("self-test: publish provisioning noexec was accepted")
     publisher_soft = publish.replace(
         "      - name: Publish crates to crates.io\n",
         "      - name: Publish crates to crates.io\n"
