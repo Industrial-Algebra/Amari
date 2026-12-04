@@ -1084,7 +1084,10 @@ def valid_registry_url(registry):
         if not parts.netloc or not parts.hostname:
             return False
         hostname = parts.hostname.rstrip(".")
-        if re.search(r"[xX]", hostname) and re.fullmatch(r"[0-9a-fA-FxX.]+", hostname):
+        if re.fullmatch(r"0[xX][0-9a-fA-F]+", hostname):
+            if int(hostname, 16) > 0xFFFFFFFF:
+                return False
+        elif re.search(r"[xX]", hostname) and re.fullmatch(r"[0-9a-fA-FxX.]+", hostname):
             return False
         if re.fullmatch(r"[0-9.]+", hostname):
             octets = hostname.split(".")
@@ -1877,6 +1880,10 @@ def index_self_test():
         raise AssertionError("self-test: trailing-comma any predicate was rejected")
     if valid_registry_url("https://127.001.001.001/x"):
         raise AssertionError("self-test: leading-zero IPv4 authority was accepted")
+    if not valid_registry_url("http://0xffffffff"):
+        raise AssertionError("self-test: valid hexadecimal IPv4 was rejected")
+    if valid_registry_url("http://0x100.0.0.1"):
+        raise AssertionError("self-test: out-of-range hexadecimal IPv4 was accepted")
     if valid_cargo_target("cfg(123)"):
         raise AssertionError("self-test: numeric cfg identifier was accepted")
     if not valid_registry_url("https://index.example/a%20b"):
