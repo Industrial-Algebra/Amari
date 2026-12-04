@@ -288,6 +288,12 @@ def verify_manifest(metadata):
         if dependency.get("kind") is None
     }
 
+    for dependency in normal.values():
+        if dependency["name"] in BACKEND_DEPENDENCIES and dependency.get("optional") is False:
+            errors.append(
+                f"backend dependency {dependency['name']} must be optional"
+            )
+
     for provider in PROVIDERS:
         package = local.get(provider)
         if package is None:
@@ -611,6 +617,16 @@ def validate_ci(text):
     else:
         if install.get("if") != "matrix.rust == 'stable'":
             errors.append("YAML provisioning must run only on the stable matrix leg")
+        if verify.get("if") != "matrix.rust == 'stable'":
+            errors.append("release verification must run only on the stable matrix leg")
+        for gate_step in (install, verify):
+            effective_shell = (
+                gate_step.get("shell")
+                or native.get("defaults", {}).get("run", {}).get("shell")
+                or document.get("defaults", {}).get("run", {}).get("shell")
+            )
+            if effective_shell is not None and effective_shell != "bash":
+                errors.append("YAML provisioning/verification must use bash")
         if native_steps.index(install) > native_steps.index(verify):
             errors.append("YAML provisioning must precede the release verifier")
 
@@ -893,6 +909,8 @@ VERSION_REQ_PART = re.compile(
 def valid_version_req(requirement):
     if any(character in requirement for character in "\t\r\n"):
         return False
+    if len(requirement.split(",")) > 32:
+        return False
     if requirement.lower() in {"*", "x"}:
         return True
     for part in requirement.split(","):
@@ -1164,8 +1182,13 @@ def read_plan_file(metadata, path):
     if not data.endswith(b"\n") or b"\r" in data or b"\x00" in data:
         raise AssertionError("plan file must be canonical LF-terminated UTF-8")
     entries = []
-    for line in data.decode("utf-8").splitlines():
-        tier, name, version, directory = line.split("\t")
+    for line in data.decode("utf-8").split("\n"):
+        if not line:
+            continue
+        fields = line.split("\t")
+        if len(fields) != 4:
+            raise AssertionError(f"malformed plan record {line!r}")
+        tier, name, version, directory = fields
         manifest = (ROOT / directory / "Cargo.toml").resolve()
         entries.append(
             {
@@ -1300,8 +1323,8 @@ def publish_condition_errors(text):
         errors.append("publication must consume the emitted Cargo plan")
     if "while IFS=$'\\t' read -r tier crate version dir; do" not in text:
         errors.append("publication must iterate the emitted plan records")
-    if 'done < "$PLAN_FILE"' not in text:
-        errors.append("publication must read the validated plan file")
+    if not re.search(r'(?m)^\s*done < "\$PLAN_FILE"\s*$', text):
+        errors.append("publication must read only the validated plan file")
     if "actions/download-artifact@v7" not in text:
         errors.append("publish-crates must download the validated plan artifact")
     if 'PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"' not in text or 'test -s "$PLAN_FILE"' not in text:
@@ -1372,6 +1395,13 @@ def publish_condition_errors(text):
             else:
                 if "if" in install:
                     errors.append("publish YAML provisioning must be unconditional")
+                install_shell = (
+                    install.get("shell")
+                    or validate.get("defaults", {}).get("run", {}).get("shell")
+                    or document.get("defaults", {}).get("run", {}).get("shell")
+                )
+                if install_shell is not None and install_shell != "bash":
+                    errors.append("publish YAML provisioning must use bash")
                 if steps.index(install) > steps.index(step):
                     errors.append("publish YAML provisioning must precede preflight")
             if step.get("if") != crates_if:
@@ -1469,6 +1499,8 @@ def publish_condition_errors(text):
                 )
                 if not isinstance(publish_step, dict) or steps.index(download) > steps.index(publish_step):
                     errors.append("plan download must precede the publish step")
+                if isinstance(publish_step, dict) and "if" in publish_step:
+                    errors.append("publish step must inherit the job's crates.io predicate")
     return errors
 
 
@@ -2020,6 +2052,21 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(disabled_provisioning, "disabled YAML provisioning")
+
+    no_exec_provisioning = real.replace(
+        "      - name: Install YAML validation dependency\n",
+        "      - name: Install YAML validation dependency\n"
+        "        shell: bash -n {0}\n",
+        1,
+    )
+    expect_ci_rejected(no_exec_provisioning, "no-execute YAML provisioning")
+    nightly_verifier = real.replace(
+        "      - name: Verify rewrite release gates\n",
+        "      - name: Verify rewrite release gates\n"
+        "        if: matrix.rust == 'nightly'\n",
+        1,
+    )
+    expect_ci_rejected(nightly_verifier, "a nightly-only release verifier")
     publish_disabled_provisioning = publish.replace(
         "      - name: Install YAML validation dependency\n",
         "      - name: Install YAML validation dependency\n"
@@ -2028,6 +2075,14 @@ def run_self_test():
     )
     if not publish_condition_errors(publish_disabled_provisioning):
         raise AssertionError("self-test: disabled publish YAML provisioning was accepted")
+    publish_no_exec = publish.replace(
+        "      - name: Install YAML validation dependency\n",
+        "      - name: Install YAML validation dependency\n"
+        "        shell: bash -n {0}\n",
+        1,
+    )
+    if not publish_condition_errors(publish_no_exec):
+        raise AssertionError("self-test: no-execute publish provisioning was accepted")
     publish_step_override = publish.replace(
         "      - name: Verify rewrite publication readiness\n",
         "      - name: Verify rewrite publication readiness\n"
@@ -2061,6 +2116,12 @@ def run_self_test():
     if not publish_condition_errors(null_plan):
         raise AssertionError("self-test: empty plan input was accepted")
 
+    extra_redirect = publish.replace(
+        'done < "$PLAN_FILE"', 'done < "$PLAN_FILE" < /dev/null', 1
+    )
+    if not publish_condition_errors(extra_redirect):
+        raise AssertionError("self-test: additional plan redirection was accepted")
+
     reassigned_dir = publish.replace(
         'STATE=$(index_state "$crate" "$version")',
         'dir="vendor/z3"\n            STATE=$(index_state "$crate" "$version")',
@@ -2078,6 +2139,14 @@ def run_self_test():
     missing_download = publish.replace("actions/download-artifact@v7", "", 1)
     if not publish_condition_errors(missing_download):
         raise AssertionError("self-test: missing plan download was accepted")
+    disabled_publish = publish.replace(
+        "      - name: Publish crates to crates.io\n",
+        "      - name: Publish crates to crates.io\n"
+        "        if: ${{ false }}\n",
+        1,
+    )
+    if not publish_condition_errors(disabled_publish):
+        raise AssertionError("self-test: disabled publish step was accepted")
     missing_upload = publish.replace(
         "      - name: Upload rewrite publication plan",
         "      - name: Skip rewrite publication plan",
@@ -2200,6 +2269,10 @@ def run_self_test():
     for invalid in ("1.2.3-01", "1.2.3.*", "18446744073709551616.*", "18446744073709551616.*.*", "1.2+meta", "^\t1"):
         if valid_version_req(invalid):
             raise AssertionError(f"self-test: invalid Cargo requirement accepted: {invalid}")
+    if valid_version_req(", ".join([">=1"] * 33)) or not valid_version_req(
+        ", ".join([">=1"] * 32)
+    ):
+        raise AssertionError("self-test: Cargo comparison-count limit mismatch")
 
     negated_preflight = publish.replace(
         "github.event.inputs.publish_crates == 'true'",
@@ -2454,6 +2527,13 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: CRLF plan file was accepted")
+    plan_path.write_bytes(plan_output.getvalue().replace("\n", "\u2028", 1).encode())
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: U+2028 plan file was accepted")
     plan_path.unlink()
 
     smoke_features = copy.deepcopy(metadata)
@@ -2475,6 +2555,12 @@ def run_self_test():
     ]
     if not any("default feature graph" in error for error in verify_manifest(default_provider)):
         raise AssertionError("self-test: default provider feature was accepted")
+    nonoptional_backend = copy.deepcopy(metadata)
+    for dependency in rewrite_package(nonoptional_backend)["dependencies"]:
+        if dependency["name"] == "amari-network":
+            dependency["optional"] = False
+    if not any("must be optional" in error for error in verify_manifest(nonoptional_backend)):
+        raise AssertionError("self-test: nonoptional backend dependency was accepted")
     alias_metadata = copy.deepcopy(metadata)
     rewrite = rewrite_package(alias_metadata)
     rewrite["features"]["default"] = ["std", "dep:mesh"]
