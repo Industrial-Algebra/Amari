@@ -93,6 +93,18 @@ jobs:
         if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
         run: python3 scripts/verify-rewrite-release.py --publish-preflight
 
+      - name: Emit validated rewrite publication plan
+        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
+        run: python3 scripts/verify-rewrite-release.py --emit-plan > "$RUNNER_TEMP/rewrite-plan.tsv"
+
+      - name: Upload rewrite publication plan
+        if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: rewrite-publication-plan
+          path: ${{ runner.temp }}/rewrite-plan.tsv
+          if-no-files-found: error
+
       - name: Verify publish workflow policy
         run: python3 scripts/verify-publish-test-scope.py
 
@@ -134,6 +146,12 @@ jobs:
           ./scripts/bump-version.sh ${{ github.event.inputs.version }}
           echo "Version bump complete. Updated files:"
           git diff --name-only
+
+      - name: Download validated rewrite publication plan
+        uses: actions/download-artifact@v7
+        with:
+          name: rewrite-publication-plan
+          path: ${{ runner.temp }}
 
       - name: Publish crates to crates.io
         env:
@@ -260,8 +278,8 @@ jobs:
             done
           }
 
-          PLAN_FILE=$(mktemp)
-          python3 scripts/verify-rewrite-release.py --emit-plan > "$PLAN_FILE"
+          PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"
+          test -s "$PLAN_FILE"
 
           current_tier=0
           JUST_PUBLISHED=()

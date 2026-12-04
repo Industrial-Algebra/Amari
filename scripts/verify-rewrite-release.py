@@ -52,6 +52,14 @@ PUBLISH = ROOT / ".github/workflows/publish.yml"
 
 KATAKURI_REV = "b24c31a11ce4863513262ed5f6bd7cdc28261071"
 PROVIDERS = ("amari-z3", "amari-z3-sys")
+BACKEND_DEPENDENCIES = {
+    "amari-z3",
+    "amari-z3-sys",
+    "katakuri",
+    "borsalino-tensor",
+    "amari-network",
+    "amari-holographic",
+}
 
 # Workflow crate name -> manifest directory relative to the repository root.
 WORKFLOW_DIRS = {
@@ -197,6 +205,10 @@ def feature_closure(features, root):
         for item in features.get(current, []):
             if item.startswith("dep:"):
                 dependencies.add(item)
+            elif "/" in item:
+                owner = item.split("/", 1)[0]
+                if owner in BACKEND_DEPENDENCIES:
+                    dependencies.add(f"dep:{owner}")
             elif item in features:
                 stack.append(item)
     return seen, dependencies
@@ -221,11 +233,17 @@ def verify_manifest(metadata):
     if "dep:z3" in smt:
         errors.append("amari-rewrite feature `smt` must not enable `dep:z3`")
 
-    default_closure, _ = feature_closure(features, "default")
+    default_closure, default_dependencies = feature_closure(features, "default")
     for backend in ("smt", "neural", "network", "holographic-guidance"):
         if backend in default_closure:
             errors.append(
                 f"amari-rewrite default features must not enable backend `{backend}`"
+            )
+
+    for dependency in sorted(default_dependencies):
+        if dependency.removeprefix("dep:") in BACKEND_DEPENDENCIES:
+            errors.append(
+                f"amari-rewrite default feature graph must not enable `{dependency}`"
             )
 
     _, smt_dependencies = feature_closure(features, "smt")
@@ -557,6 +575,14 @@ def validate_ci(text):
         for step in job.get("steps", []):
             if isinstance(step, dict) and ("if" in step or "continue-on-error" in step):
                 errors.append(f"{name}: required rewrite steps must be unconditional and hard-failing")
+            if isinstance(step, dict):
+                effective_shell = (
+                    step.get("shell")
+                    or job.get("defaults", {}).get("run", {}).get("shell")
+                    or document.get("defaults", {}).get("run", {}).get("shell")
+                )
+                if effective_shell is not None and effective_shell != "bash":
+                    errors.append(f"{name}: rewrite steps must use bash, not {effective_shell!r}")
 
     for job, expected in EXPECTED_COMMANDS.items():
         if job not in jobs and job not in parsed_jobs:
@@ -798,13 +824,17 @@ def valid_version_req(requirement):
     for part in requirement.split(","):
         match = VERSION_REQ_PART.fullmatch(part.strip())
         normalized = re.sub(r"^(?:=|\^|~|>=|<=|>|<)\s*", "", part.strip())
+        if match is not None:
+            core = match.group(1)
+            if any(int(component) > 18_446_744_073_709_551_615 for component in core.split(".")):
+                return False
         if re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.\*){2}", normalized):
+            if int(normalized.split(".", 1)[0]) > 18_446_744_073_709_551_615:
+                return False
             continue
         if match is None:
             return False
         core = match.group(1)
-        if any(int(component) > 18_446_744_073_709_551_615 for component in core.split(".")):
-            return False
         if normalized.endswith((".x", ".X", ".*")):
             if len(core.split(".")) > 2:
                 return False
@@ -1157,6 +1187,16 @@ def publish_condition_errors(text):
         errors.append("publication must consume the emitted Cargo plan")
     if "while IFS=$'\\t' read -r tier crate version dir; do" not in text:
         errors.append("publication must iterate the emitted plan records")
+    if "actions/download-artifact@v7" not in text:
+        errors.append("publish-crates must download the validated plan artifact")
+    if 'PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"' not in text or 'test -s "$PLAN_FILE"' not in text:
+        errors.append("publish-crates must require the downloaded plan artifact")
+    if 'STATE=$(index_state "$crate" "$version")' not in text:
+        errors.append("index polling must use the plan crate and version")
+    if '(cd "$dir" && cargo publish' not in text:
+        errors.append("Cargo publication must use the plan directory")
+    if re.search(r"(?m)^\s*(?:crate|version|dir)\s*=", text):
+        errors.append("publication must not reassign plan crate/version/dir values")
     if re.search(r"(?m)^\s*tier\s*(?:\+?=)", text):
         errors.append("publication must not mutate tier contents during iteration")
     if re.search(r"(?m)^\s*read\b[^;\n]*\btier\b", text):
@@ -1729,6 +1769,13 @@ def run_self_test():
     )
     expect_ci_rejected(disabled_step_first, "a step with a leading false condition")
 
+    no_exec_shell = real.replace(
+        "      - name: Run rewrite feature matrix\n",
+        "      - name: Run rewrite feature matrix\n        shell: bash -n {0}\n",
+        1,
+    )
+    expect_ci_rejected(no_exec_shell, "a no-execute matrix shell")
+
     escaped_if = real.replace(
         "      - name: Run rewrite feature matrix\n",
         "      - \"\\u0069f\": false\n        name: Run rewrite feature matrix\n",
@@ -1770,6 +1817,17 @@ def run_self_test():
     if not publish_condition_errors(outer_loop):
         raise AssertionError("self-test: outer-loop schedule mutation was accepted")
 
+    reassigned_dir = publish.replace(
+        'STATE=$(index_state "$crate" "$version")',
+        'dir="vendor/z3"\n            STATE=$(index_state "$crate" "$version")',
+        1,
+    )
+    if not publish_condition_errors(reassigned_dir):
+        raise AssertionError("self-test: reassigned publish directory was accepted")
+    missing_download = publish.replace("actions/download-artifact@v7", "", 1)
+    if not publish_condition_errors(missing_download):
+        raise AssertionError("self-test: missing plan download was accepted")
+
     tier_mutation = publish.replace(
         "while IFS=$'\\t' read -r tier crate version dir; do",
         'tier+=" amari-wasm"\n'
@@ -1788,7 +1846,11 @@ def run_self_test():
     if not publish_condition_errors(read_tier):
         raise AssertionError("self-test: read-based tier mutation was accepted")
 
-    invalid_yaml = publish.replace("          PLAN_FILE=$(mktemp)\n", "PLAN_FILE=$(mktemp)\n", 1)
+    invalid_yaml = publish.replace(
+        '          PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"\n',
+        'PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"\n',
+        1,
+    )
     try:
         yaml.safe_load(invalid_yaml)
     except yaml.YAMLError:
@@ -1865,7 +1927,7 @@ def run_self_test():
     for valid in ("*", "x", "1.*.*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
         if not valid_version_req(valid):
             raise AssertionError(f"self-test: valid Cargo requirement rejected: {valid}")
-    for invalid in ("1.2.3-01", "1.2.3.*", "18446744073709551616.*", "1.2+meta"):
+    for invalid in ("1.2.3-01", "1.2.3.*", "18446744073709551616.*", "18446744073709551616.*.*", "1.2+meta"):
         if valid_version_req(invalid):
             raise AssertionError(f"self-test: invalid Cargo requirement accepted: {invalid}")
 
@@ -1878,7 +1940,7 @@ def run_self_test():
         raise AssertionError("self-test: a negated preflight condition was accepted")
 
     case_publish = publish.replace(
-        "          PLAN_FILE=$(mktemp)",
+        '          PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"',
         '          case "$crate" in\n'
         '                amari) dir="." ;;\n'
         '                amari-z3) dir="vendor/z3" ;;\n'
@@ -2023,7 +2085,7 @@ def run_self_test():
         raise AssertionError("self-test: uncapped index sleep was accepted")
 
     grep_version = publish.replace(
-        "          PLAN_FILE=$(mktemp)\n",
+        '          PLAN_FILE="$RUNNER_TEMP/rewrite-plan.tsv"\n',
         "          PACKAGE_METADATA=$(mktemp)\n"
         "          grep \"^version\" amari-rewrite/Cargo.toml\n",
         1,
@@ -2105,6 +2167,13 @@ def run_self_test():
             dependency["features"] = []
     if not any("vendored" in error for error in verify_manifest(missing_vendored)):
         raise AssertionError("self-test: missing vendored feature was accepted")
+    default_provider = copy.deepcopy(metadata)
+    rewrite_package(default_provider)["features"]["default"] = [
+        "std",
+        "amari-z3-sys/vendored",
+    ]
+    if not any("default feature graph" in error for error in verify_manifest(default_provider)):
+        raise AssertionError("self-test: default provider feature was accepted")
 
     mismatched_rewrite = case_publish.replace(
         'amari-z3) dir="vendor/z3" ;;',
