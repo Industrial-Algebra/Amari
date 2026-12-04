@@ -623,6 +623,8 @@ def validate_ci(text):
         if verify.get("run") != "python3 scripts/verify-rewrite-release.py":
             errors.append("release verification must run the exact verifier command")
         for gate_step in (install, verify):
+            if "continue-on-error" in gate_step:
+                errors.append("YAML provisioning/verification must not use continue-on-error")
             effective_shell = (
                 gate_step.get("shell")
                 or native.get("defaults", {}).get("run", {}).get("shell")
@@ -930,8 +932,9 @@ def valid_version_req(requirement):
         if match is None:
             return False
         core = match.group(1)
-        if normalized.endswith((".x", ".X", ".*")):
-            if len(core.split(".")) > 2:
+        base = normalized.split("+", 1)[0]
+        if base.endswith((".x", ".X", ".*")) and "-" not in base:
+            if "+" in normalized or len(core.split(".")) > 2:
                 return False
             continue
         if "+" in normalized and len(core.split(".")) < 3:
@@ -1199,6 +1202,8 @@ def read_plan_file_with_digest(metadata, path):
         if len(fields) != 4:
             raise AssertionError(f"malformed plan record {line!r}")
         tier, name, version, directory = fields
+        if not directory:
+            raise AssertionError("plan record directory must not be empty")
         manifest = (ROOT / directory / "Cargo.toml").resolve()
         entries.append(
             {
@@ -1231,7 +1236,7 @@ def run_publish_preflight(metadata, plan_file=None):
     errors = external_blocker_errors(metadata)
     if plan_file:
         entries, digest = read_plan_file_with_digest(metadata, plan_file)
-        print(f"PLAN_SHA256={digest}")
+        print(f"plan_sha256={digest}")
     else:
         entries = publish_plan(metadata)
     for entry in entries:
@@ -1374,8 +1379,10 @@ def publish_condition_errors(text):
         errors.append("publication must not resolve versions with a manifest grep")
     if "|| true" in text:
         errors.append("publication commands must not mask preflight or digest failures")
-    if 'PLAN_OUTPUT=$(mktemp)' not in text or "grep '^PLAN_SHA256='" not in text:
-        errors.append("publication must use the digest of the preflighted plan bytes")
+    if 'PLAN_OUTPUT=$(mktemp)' not in text or "grep '^plan_sha256='" not in text:
+        errors.append("publication must use the named digest of the preflighted plan bytes")
+    if 'if ! python3 scripts/verify-rewrite-release.py --publish-preflight' not in text:
+        errors.append("publication must fail the step when preflight fails")
     if yaml is None:
         errors.append("PyYAML 6.0.3 is required for publish-gate validation")
         return errors
@@ -1426,6 +1433,8 @@ def publish_condition_errors(text):
             else:
                 if "if" in install:
                     errors.append("publish YAML provisioning must be unconditional")
+                if "continue-on-error" in install:
+                    errors.append("publish YAML provisioning must not use continue-on-error")
                 install_shell = (
                     install.get("shell")
                     or validate.get("defaults", {}).get("run", {}).get("shell")
@@ -1442,10 +1451,8 @@ def publish_condition_errors(text):
                 "python3 scripts/verify-rewrite-release.py --publish-preflight "
                 '--plan-file "$RUNNER_TEMP/rewrite-plan.tsv"'
             )
-            if not re.search(
-                rf'(?m)^\s*{re.escape(expected_command)}(?:\s|\|)', run
-            ) or (
-                "PLAN_OUTPUT=$(mktemp)" not in run or "grep '^PLAN_SHA256='" not in run
+            if expected_command not in run or (
+                "PLAN_OUTPUT=$(mktemp)" not in run or "grep '^plan_sha256='" not in run
             ):
                 errors.append("preflight must validate and hash the exact uploaded plan file")
             effective_shell = (
@@ -2114,6 +2121,21 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(echo_verifier, "an echo-only stable verifier")
+
+    soft_provisioning = real.replace(
+        "      - name: Install YAML validation dependency\n",
+        "      - name: Install YAML validation dependency\n"
+        "        continue-on-error: true\n",
+        1,
+    )
+    expect_ci_rejected(soft_provisioning, "continue-on-error YAML provisioning")
+    soft_verifier = real.replace(
+        "      - name: Verify rewrite release gates\n",
+        "      - name: Verify rewrite release gates\n"
+        "        continue-on-error: true\n",
+        1,
+    )
+    expect_ci_rejected(soft_verifier, "continue-on-error release verification")
     nightly_verifier = real.replace(
         "      - name: Verify rewrite release gates\n",
         "      - name: Verify rewrite release gates\n"
@@ -2137,6 +2159,14 @@ def run_self_test():
     )
     if not publish_condition_errors(publish_no_exec):
         raise AssertionError("self-test: no-execute publish provisioning was accepted")
+    publish_soft_provisioning = publish.replace(
+        "      - name: Install YAML validation dependency\n",
+        "      - name: Install YAML validation dependency\n"
+        "        continue-on-error: true\n",
+        1,
+    )
+    if not publish_condition_errors(publish_soft_provisioning):
+        raise AssertionError("self-test: continue-on-error publish provisioning was accepted")
     publish_step_override = publish.replace(
         "      - name: Verify rewrite publication readiness\n",
         "      - name: Verify rewrite publication readiness\n"
@@ -2200,6 +2230,16 @@ def run_self_test():
     )
     if not publish_condition_errors(missing_digest):
         raise AssertionError("self-test: missing plan digest check was accepted")
+    unfatal_preflight = publish.replace(
+        "if ! python3 scripts/verify-rewrite-release.py --publish-preflight",
+        "if python3 scripts/verify-rewrite-release.py --publish-preflight",
+        1,
+    )
+    if not publish_condition_errors(unfatal_preflight):
+        raise AssertionError("self-test: nonfatal preflight was accepted")
+    uppercase_output = publish.replace("plan_sha256=", "PLAN_SHA256=", 1)
+    if not publish_condition_errors(uppercase_output):
+        raise AssertionError("self-test: incorrectly named plan output was accepted")
     masked_preflight = publish.replace(
         "python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"",
         "python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\" || true",
@@ -2338,10 +2378,10 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: invalid Cargo requirement was accepted")
-    for valid in ("*", " * ", "x", "1.x.x", "1.*.*", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
+    for valid in ("*", " * ", "x", "1.x.x", "1.*.*", "1.2.3-alpha.x", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
         if not valid_version_req(valid):
             raise AssertionError(f"self-test: valid Cargo requirement rejected: {valid}")
-    for invalid in ("1.2.3-01", "1.2.3.*", "18446744073709551616.*", "18446744073709551616.*.*", "1.2+meta", "^\t1", "^\u00a01"):
+    for invalid in ("1.2.3-01", "1.2.3.*", "1.2.3.*+foo", "18446744073709551616.*", "18446744073709551616.*.*", "1.2+meta", "^\t1", "^\u00a01"):
         if valid_version_req(invalid):
             raise AssertionError(f"self-test: invalid Cargo requirement accepted: {invalid}")
     if valid_version_req(", ".join([">=1"] * 33)) or not valid_version_req(
@@ -2427,9 +2467,14 @@ def run_self_test():
         "          BASH_ENV: \"\"\n"
         "          ENV: \"\"\n"
         "        run: |\n"
+        "          set -euo pipefail\n"
         "          PLAN_OUTPUT=$(mktemp)\n"
-        "          python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\" | tee \"$PLAN_OUTPUT\"\n"
-        "          grep '^PLAN_SHA256=' \"$PLAN_OUTPUT\" | cut -d= -f2 >> \"$GITHUB_OUTPUT\"\n",
+        "          if ! python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\" > \"$PLAN_OUTPUT\"; then\n"
+        "            cat \"$PLAN_OUTPUT\" >&2\n"
+        "            exit 1\n"
+        "          fi\n"
+        "          cat \"$PLAN_OUTPUT\"\n"
+        "          grep '^plan_sha256=' \"$PLAN_OUTPUT\" >> \"$GITHUB_OUTPUT\"\n",
         "      - name: Verify rewrite publication readiness\n"
         "        env:\n"
         "          SHELLOPTS: \"\"\n"
@@ -2571,8 +2616,9 @@ def run_self_test():
 
     nested_run = publish.replace(
         "        run: |\n"
+        "          set -euo pipefail\n"
         "          PLAN_OUTPUT=$(mktemp)\n"
-        "          python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\" | tee \"$PLAN_OUTPUT\"\n",
+        "          if ! python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\" > \"$PLAN_OUTPUT\"; then\n",
         "        env:\n"
         "          run: python3 scripts/verify-rewrite-release.py --publish-preflight --plan-file \"$RUNNER_TEMP/rewrite-plan.tsv\"\n",
         1,
@@ -2622,6 +2668,15 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: blank plan record was accepted")
+    plan_path.write_text(
+        plan_output.getvalue().replace("9\tamari\t0.24.1\t.", "9\tamari\t0.24.1\t")
+    )
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: empty plan directory was accepted")
     plan_path.unlink()
 
     smoke_features = copy.deepcopy(metadata)
