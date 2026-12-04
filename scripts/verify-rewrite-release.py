@@ -636,6 +636,9 @@ def validate_ci(text):
             errors.append("release verification must run the exact verifier command")
         if verify.get("env", {}).get("PYTHONPATH") != "${{ runner.temp }}/amari-verify-python":
             errors.append("release verification must use the provisioned PYTHONPATH")
+        for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
+            if verify.get("env", {}).get(variable) != "":
+                errors.append(f"release verification {variable} must be explicitly empty")
         for gate_step in (install, verify):
             if "continue-on-error" in gate_step:
                 errors.append("YAML provisioning/verification must not use continue-on-error")
@@ -969,7 +972,8 @@ def valid_cargo_target(target):
         inner = target[4:-1].strip()
         if not inner or re.fullmatch(r"[!&|,\s]+", inner):
             return False
-        if "," in inner and not re.match(r"(?:any|all|not)\s*\(", inner):
+        outside_quotes = re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"', '""', inner)
+        if "," in outside_quotes and not re.match(r"(?:any|all)\s*\(", inner):
             return False
         if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_][A-Za-z0-9_]*\b", inner):
             return False
@@ -1020,13 +1024,13 @@ def valid_registry_url(registry):
         return False
     try:
         parts = urllib.parse.urlsplit(registry)
-        if parts.scheme == "file" and parts.path.startswith("/"):
-            return True
+        if parts.scheme == "file":
+            return not parts.netloc and parts.path.startswith("/")
         if not parts.netloc or not parts.hostname:
             return False
         if re.fullmatch(r"[0-9.]+", parts.hostname):
             octets = parts.hostname.split(".")
-            if len(octets) != 4 or any(int(octet) > 255 for octet in octets):
+            if len(octets) not in {1, 2, 3, 4} or any(int(octet) > 255 for octet in octets):
                 return False
         _ = parts.port
     except ValueError:
@@ -1491,6 +1495,13 @@ def publish_condition_errors(text):
         errors.append("publication must dry-run exactly the plan directory")
     if text.count('(cd "$dir" && cargo publish --allow-dirty)') != 1:
         errors.append("publication must write exactly the plan directory")
+    dry_run = text.find('(cd "$dir" && cargo publish --dry-run --allow-dirty)')
+    write = text.find('(cd "$dir" && cargo publish --allow-dirty)')
+    if dry_run >= 0 and write >= 0 and dry_run > write:
+        errors.append("publication must dry-run before writing")
+    for line in text.splitlines():
+        if "cargo publish" in line and re.search(r"\)\s*(?:\|\||&&|;|&)", line):
+            errors.append(f"Cargo publication must not be guarded: {line.strip()}")
     if re.search(r"(?m)^\s*(?:crate|version|dir)\s*=", text):
         errors.append("publication must not reassign plan crate/version/dir values")
     if re.search(r"(?m)^\s*tier\s*(?:\+?=)", text):
@@ -1716,8 +1727,6 @@ def publish_condition_errors(text):
                     )
                     if publish_shell is not None and publish_shell != "bash":
                         errors.append("publication must use bash")
-                    if publish_step.get("env", {}).get("PYTHONPATH") != "${{ runner.temp }}/amari-verify-python":
-                        errors.append("publication must use the provisioned PYTHONPATH")
                     publish_environment = publish_step.get("env", {})
                     for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
                         if publish_environment.get(variable) != "":
@@ -1784,6 +1793,14 @@ def index_self_test():
         raise AssertionError("self-test: slashed cfg value was rejected")
     if not valid_cargo_target('cfg(target_env = "a=b")'):
         raise AssertionError("self-test: equals-in-quotes cfg value was rejected")
+    if not valid_cargo_target('cfg(feature = "a,b")'):
+        raise AssertionError("self-test: quoted comma was rejected")
+    if valid_cargo_target("cfg(not(unix, windows))"):
+        raise AssertionError("self-test: multi-argument not predicate was accepted")
+    if valid_registry_url("file://localhost:123/tmp/registry"):
+        raise AssertionError("self-test: file URL authority was accepted")
+    if not valid_registry_url("https://127.1/x"):
+        raise AssertionError("self-test: IPv4 shorthand was rejected")
     if valid_cargo_target("cfg(unix,windows)"):
         raise AssertionError("self-test: top-level cfg list was accepted")
     if valid_registry_url("https://999.999.999.999"):
@@ -2370,6 +2387,17 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(soft_verifier, "continue-on-error release verification")
+
+    noexec_verifier = real.replace(
+        "      - name: Verify rewrite release gates\n",
+        "      - name: Verify rewrite release gates\n"
+        "        env:\n"
+        "          SHELLOPTS: noexec\n",
+        1,
+    )
+    expect_ci_rejected(noexec_verifier, "a noexec stable verifier")
+    missing_verifier_clear = real.replace('SHELLOPTS: ""\n', "", 1)
+    expect_ci_rejected(missing_verifier_clear, "an omitted verifier shell clear")
     nightly_verifier = real.replace(
         "      - name: Verify rewrite release gates\n",
         "      - name: Verify rewrite release gates\n"
@@ -2474,6 +2502,13 @@ def run_self_test():
     )
     if not publish_condition_errors(wrong_write):
         raise AssertionError("self-test: wrong publish directory was accepted")
+    guarded_dry_run = publish.replace(
+        '(cd "$dir" && cargo publish --dry-run --allow-dirty)',
+        '(cd "$dir" && cargo publish --dry-run --allow-dirty) || echo failed',
+        1,
+    )
+    if not publish_condition_errors(guarded_dry_run):
+        raise AssertionError("self-test: guarded dry-run was accepted")
     missing_download = publish.replace("actions/download-artifact@v7", "", 1)
     if not publish_condition_errors(missing_download):
         raise AssertionError("self-test: missing plan download was accepted")
@@ -2871,11 +2906,6 @@ def run_self_test():
     )
     if not publish_condition_errors(empty_emit_path):
         raise AssertionError("self-test: empty emitter PYTHONPATH was accepted")
-    empty_publish_path = publish.replace(
-        "PYTHONPATH: ${{ runner.temp }}/amari-verify-python", 'PYTHONPATH: ""', 1
-    )
-    if not publish_condition_errors(empty_publish_path):
-        raise AssertionError("self-test: empty publisher PYTHONPATH was accepted")
     publisher_shell = publish.replace(
         "      - name: Publish crates to crates.io\n",
         "      - name: Publish crates to crates.io\n"

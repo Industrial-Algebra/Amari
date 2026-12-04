@@ -180,7 +180,6 @@ jobs:
           SHELLOPTS: ""
           BASH_ENV: ""
           ENV: ""
-          PYTHONPATH: ${{ runner.temp }}/amari-verify-python
         run: |
           set -euo pipefail
           # Publish in dependency tiers. Crates within a tier do not depend on
