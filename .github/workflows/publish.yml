@@ -180,7 +180,7 @@ jobs:
             case "$http_code" in
               200)
                 if ! state=$(python3 scripts/verify-rewrite-release.py \
-                    --index-state "$version" < "$body_file"); then
+                    --index-state "$version" --crate "$crate" < "$body_file"); then
                   rm -f "$body_file"
                   echo "Sparse index response for $crate was not valid JSONL" >&2
                   return 1

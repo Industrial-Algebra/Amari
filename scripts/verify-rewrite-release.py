@@ -24,7 +24,7 @@ publication blockers and on any scheduled crate/version that is yanked in the
 sparse index. It resolves every scheduled crate's mapped manifest version and
 queries its index state *before* any registry write.
 
-``--index-state VERSION`` consumes a complete sparse-index response on stdin
+``--index-state VERSION --crate NAME`` consumes a complete sparse-index response on stdin
 and prints exactly ``active``, ``yanked``, or ``missing``.
 """
 
@@ -65,10 +65,12 @@ def workflow_manifest_dirs(text=None):
     actual = {
         name: directory
         for name, directory in re.findall(
-            r'(?m)^\s*([A-Za-z0-9_-]+)\) dir="([^"]+)"\s*;;', text
+            r'([A-Za-z0-9_*-]+)\)\s*dir="([^"]+)"\s*;;', text
         )
     }
     errors = []
+    if actual.get("*") != "$crate":
+        errors.append('publish workflow wildcard mapping must remain `*) dir="$crate" ;;`')
     for name, expected in WORKFLOW_DIRS.items():
         if name not in actual:
             errors.append(f"publish workflow has no directory mapping for {name}")
@@ -343,6 +345,17 @@ def cargo_commands(job_text):
             stripped = stripped.removeprefix("run:").strip()
         if len(stripped) >= 2 and stripped[0] == stripped[-1] and stripped[0] in "'\"":
             stripped = stripped[1:-1]
+        stripped = re.sub(r"^env\s+", "", stripped)
+        while re.match(
+            r"^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+",
+            stripped,
+        ):
+            stripped = re.sub(
+                r"^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\S+)\s+",
+                "",
+                stripped,
+                count=1,
+            )
         if stripped.startswith("run_smt_row "):
             stripped = stripped.split(None, 2)[2]
         if stripped.startswith("cargo "):
@@ -370,6 +383,8 @@ def feature_set(command):
             value = tokens[index]
         elif token.startswith("--features="):
             value = token.split("=", 1)[1]
+        elif token.startswith("-F="):
+            value = token[3:]
         elif token.startswith("-F") and token != "-F":
             value = token[2:]
         if value is not None:
@@ -398,6 +413,10 @@ def validate_ci(text):
         body = jobs[job]
         if any(line.startswith("    if:") for line in body.splitlines()):
             errors.append(f"{job}: required rewrite job must be unconditional")
+        if "set -euo pipefail" not in body:
+            errors.append(f"{job}: required rewrite script must use `set -euo pipefail`")
+        if re.search(r"(?m)^\s*set\s+\+e(?:\s|$)", body):
+            errors.append(f"{job}: required rewrite script must not disable errexit")
         actual = rewrite_commands(body)
         for command in expected:
             count = actual.count(command)
@@ -491,8 +510,17 @@ def sparse_index_url(name):
     return f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}"
 
 
-def index_state(body, version):
+SEMVER = re.compile(
+    r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+
+
+def index_state(body, version, crate_name=None):
     """Consume a full sparse-index response and classify one exact version."""
+    if SEMVER.fullmatch(version) is None:
+        raise ValueError(f"invalid requested semantic version {version!r}")
     states = []
     records = 0
     for line in body.splitlines():
@@ -504,8 +532,14 @@ def index_state(body, version):
             raise ValueError("sparse-index row must be a JSON object")
         if not isinstance(row.get("vers"), str) or not row["vers"]:
             raise ValueError("sparse-index row requires a non-empty string `vers`")
+        if SEMVER.fullmatch(row["vers"]) is None:
+            raise ValueError(f"sparse-index row has invalid `vers` {row['vers']!r}")
         if not isinstance(row.get("yanked"), bool):
             raise ValueError("sparse-index row requires a boolean `yanked`")
+        if crate_name is not None and row.get("name") != crate_name:
+            raise ValueError(
+                f"sparse-index row name {row.get('name')!r} != {crate_name!r}"
+            )
         records += 1
         if row["vers"] == version:
             states.append(row["yanked"])
@@ -565,7 +599,7 @@ def external_blocker_errors(metadata, fetch=None):
         try:
             body = fetch(dependency["name"])
             state = (
-                "missing" if body is None else index_state(body, version)
+                "missing" if body is None else index_state(body, version, dependency["name"])
             )
         except Exception as error:  # noqa: BLE001 - surface the index failure
             errors.append(
@@ -650,7 +684,9 @@ def run_publish_preflight(metadata):
         try:
             body = fetch_index(entry["name"])
             entry["state"] = (
-                "missing" if body is None else index_state(body, entry["version"])
+                "missing"
+                if body is None
+                else index_state(body, entry["version"], entry["name"])
             )
         except Exception as error:  # noqa: BLE001 - surface the index failure
             errors.append(
@@ -704,7 +740,7 @@ def step_condition(job_text, step_name):
     if body is None:
         return None
     for candidate in body:
-        if candidate.strip().startswith("if:"):
+        if candidate.startswith("        if:"):
             return candidate.strip()
     return None
 
@@ -719,9 +755,9 @@ def job_condition(job_text):
 def step_run_values(step):
     values = []
     for line in step:
-        stripped = line.strip()
-        if not stripped.startswith("run:"):
+        if not line.startswith("        run:"):
             continue
+        stripped = line.strip()
         value = stripped.removeprefix("run:").strip()
         if value in {"|", "|-", "|+", ">", ">-", ">+"}:
             continue
@@ -765,7 +801,7 @@ def publish_condition_errors(text):
         if body is None:
             errors.append(f"publish workflow is missing {name}")
             continue
-        if not any(line.strip() == "needs: validate" for line in body.splitlines()):
+        if not any(line == "    needs: validate" for line in body.splitlines()):
             errors.append(f"{name} must depend on validate")
         if "continue-on-error:" in body:
             errors.append(f"{name} must not use continue-on-error")
@@ -819,6 +855,19 @@ def index_self_test():
     assert index_state('{"vers":"1.0.0","yanked":false}\n', "1.0.0") == "active"
     assert index_state('{"vers":"1.0.0","yanked":true}\n', "1.0.0") == "yanked"
     assert index_state('{"vers":"0.9.0","yanked":false}\n', "1.0.0") == "missing"
+    bound = '{"name":"amari-z3","vers":"0.20.2","yanked":false}\n'
+    assert index_state(bound, "0.20.2", "amari-z3") == "active"
+    for wrong in (
+        ('{"name":"other","vers":"0.20.2","yanked":false}\n', "0.20.2"),
+        ('{"name":"amari-z3","vers":"not-a-semver","yanked":false}\n', "0.20.2"),
+        (bound, "not-a-semver"),
+    ):
+        try:
+            index_state(wrong[0], wrong[1], "amari-z3")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("crate/version binding failure was accepted")
 
     # A large streamed response with a yanked exact match early and a live
     # exact match far later must classify active: no early-exit grep.
@@ -1030,6 +1079,26 @@ def run_self_test():
     )
     expect_ci_rejected(injected_repeated_features, "repeated feature flags")
 
+    injected_equals_short = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: cargo test -p amari-rewrite -F=smt\n",
+    )
+    expect_ci_rejected(injected_equals_short, "an equals-form short SMT flag")
+
+    injected_env_prefix = real.replace(
+        "        run: cargo test --workspace --exclude amari-discovery --features high-precision\n",
+        "        run: CARGO_TARGET_DIR=target cargo test -p amari-rewrite --features smt\n",
+    )
+    expect_ci_rejected(injected_env_prefix, "an environment-prefixed SMT command")
+
+    disabled_errexit = real.replace(
+        "          set -euo pipefail\n          cargo test -p amari-rewrite\n",
+        "          set -euo pipefail\n          set +e\n"
+        "          cargo test -p amari-rewrite\n",
+        1,
+    )
+    expect_ci_rejected(disabled_errexit, "disabled fail-fast behavior")
+
     disabled_step = real.replace(
         "      - name: Run rewrite feature matrix\n        run: |\n",
         "      - name: Run rewrite feature matrix\n"
@@ -1055,6 +1124,12 @@ def run_self_test():
     )
     if not verify_workflow_dirs(mismatched_mapping):
         raise AssertionError("self-test: mismatched workflow provider mapping was accepted")
+
+    wildcard_mapping = publish.replace(
+        '*) dir="$crate" ;;', '*) dir="vendor/z3" ;;', 1
+    )
+    if not verify_workflow_dirs(wildcard_mapping):
+        raise AssertionError("self-test: wildcard directory override was accepted")
 
     moved_condition = publish.replace(
         "      - name: Verify rewrite publication readiness\n"
@@ -1099,6 +1174,21 @@ def run_self_test():
     if not publish_condition_errors(expression_continue):
         raise AssertionError("self-test: expression continue-on-error was accepted")
 
+    nested_run = publish.replace(
+        "        run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        "        env:\n"
+        "          run: python3 scripts/verify-rewrite-release.py --publish-preflight\n",
+        1,
+    )
+    if not publish_condition_errors(nested_run):
+        raise AssertionError("self-test: env-nested preflight run was accepted")
+
+    nested_needs = publish.replace(
+        "    needs: validate\n", "    env:\n      needs: validate\n", 1
+    )
+    if not publish_condition_errors(nested_needs):
+        raise AssertionError("self-test: env-nested needs was accepted")
+
     metadata = cargo_metadata()
     mismatched_rewrite = publish.replace(
         'amari-z3) dir="vendor/z3" ;;',
@@ -1108,6 +1198,16 @@ def run_self_test():
     )
     if not verify_publish_plan_bindings(metadata, mismatched_rewrite):
         raise AssertionError("self-test: mismatched rewrite directory was accepted")
+
+    multiline_rewrite = publish.replace(
+        'amari-z3) dir="vendor/z3" ;;',
+        'amari-rewrite)\n'
+        '                  dir="vendor/z3" ;;\n'
+        '                amari-z3) dir="vendor/z3" ;;',
+        1,
+    )
+    if not verify_publish_plan_bindings(metadata, multiline_rewrite):
+        raise AssertionError("self-test: multiline rewrite directory was accepted")
 
     versioned_katakuri = copy.deepcopy(metadata)
     for dependency in rewrite_package(versioned_katakuri)["dependencies"]:
@@ -1165,10 +1265,13 @@ def main():
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--publish-preflight", action="store_true")
     parser.add_argument("--index-state", metavar="VERSION")
+    parser.add_argument("--crate", metavar="NAME")
     arguments = parser.parse_args()
 
     if arguments.index_state is not None:
-        print(index_state(sys.stdin.read(), arguments.index_state))
+        if not arguments.crate:
+            parser.error("--index-state requires --crate NAME")
+        print(index_state(sys.stdin.read(), arguments.index_state, arguments.crate))
         return 0
 
     if arguments.self_test:
