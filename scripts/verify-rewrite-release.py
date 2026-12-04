@@ -624,7 +624,10 @@ def validate_ci(text):
             "<<" in provisioning_run
             or "python3 -m pip install" not in provisioning_run
             or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
-            or 'echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"' not in provisioning_run
+            or not re.search(
+                r'(?m)^\s*echo "PYTHONPATH=\$RUNNER_TEMP/amari-verify-python" >> "\$GITHUB_ENV"\s*$',
+                provisioning_run,
+            )
         ):
             errors.append("YAML provisioning must execute installation and export PYTHONPATH")
         if verify.get("if") != "matrix.rust == 'stable'":
@@ -966,13 +969,20 @@ def valid_cargo_target(target):
             return False
         if re.search(r"\b(?:unix|windows)\s+(?:unix|windows)\b", inner):
             return False
+        if re.search(r"\b[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_][A-Za-z0-9_]*\b", inner):
+            return False
         if "=" in inner:
             for match in re.finditer("=", inner):
                 remainder = inner[match.end() :].lstrip()
                 if not remainder.startswith('"'):
                     return False
         depth = 0
+        in_quotes = False
         for character in inner:
+            if character == '"':
+                in_quotes = not in_quotes
+            elif character == "-" and not in_quotes:
+                return False
             if character == "(":
                 depth += 1
             elif character == ")":
@@ -981,7 +991,7 @@ def valid_cargo_target(target):
                     return False
             elif not (
                 character.isalnum()
-                or character in "_.,!&|=- \t\""
+                or character in "_.,!&|=-/ \t\""
             ):
                 return False
         return depth == 0
@@ -1446,6 +1456,10 @@ def publish_condition_errors(text):
         errors.append("validate must expose the preflighted plan SHA-256")
     if 'EXPECTED_PLAN_SHA256="${{ needs.validate.outputs.plan_sha256 }}"' not in text:
         errors.append("publish-crates must consume the validate plan SHA-256")
+    if 'ACTUAL_PLAN_SHA256=$(sha256sum "$PLAN_FILE" | awk \'{print $1}\')' not in text:
+        errors.append("publish-crates must hash the downloaded plan bytes")
+    if re.search(r"EXPECTED_PLAN_SHA256=\"\$ACTUAL_PLAN_SHA256\"", text):
+        errors.append("publication must not assign the actual digest to the expected digest")
     if 'id: plan' not in text:
         errors.append("preflight step must identify its plan output")
     if "python3 scripts/verify-rewrite-release.py --emit-plan" not in text:
@@ -1545,7 +1559,10 @@ def publish_condition_errors(text):
                     "<<" in provisioning_run
                     or "python3 -m pip install" not in provisioning_run
                     or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
-                    or 'echo "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" >> "$GITHUB_ENV"' not in provisioning_run
+                    or not re.search(
+                        r'(?m)^\s*echo "PYTHONPATH=\$RUNNER_TEMP/amari-verify-python" >> "\$GITHUB_ENV"\s*$',
+                        provisioning_run,
+                    )
                 ):
                     errors.append("publish YAML provisioning must execute installation and export PYTHONPATH")
                 if "continue-on-error" in install:
@@ -1606,8 +1623,8 @@ def publish_condition_errors(text):
                 errors.append("plan emission must use bash")
             emit_environment = emit_step.get("env", {})
             for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
-                if emit_environment.get(variable) not in ("", None):
-                    errors.append(f"plan emission {variable} must be empty")
+                if emit_environment.get(variable) != "":
+                    errors.append(f"plan emission {variable} must be explicitly empty")
         if not isinstance(upload_step, dict):
             errors.append("validate is missing the plan upload step")
         else:
@@ -1684,8 +1701,8 @@ def publish_condition_errors(text):
                         errors.append("publication must use bash")
                     publish_environment = publish_step.get("env", {})
                     for variable in ("SHELLOPTS", "BASH_ENV", "ENV"):
-                        if publish_environment.get(variable) not in ("", None):
-                            errors.append(f"publication {variable} must be empty")
+                        if publish_environment.get(variable) != "":
+                            errors.append(f"publication {variable} must be explicitly empty")
     return errors
 
 
@@ -1744,6 +1761,14 @@ def index_self_test():
         raise AssertionError("self-test: nested keyed cfg was rejected")
     if not valid_cargo_target('cfg(target_feature = "crt-static")'):
         raise AssertionError("self-test: hyphenated cfg value was rejected")
+    if not valid_cargo_target('cfg(target_env = "a/b")'):
+        raise AssertionError("self-test: slashed cfg value was rejected")
+    if valid_cargo_target("cfg(unix-like)") or valid_cargo_target(
+        "cfg(all(target_arch target_os))"
+    ):
+        raise AssertionError("self-test: invalid cfg token sequence was accepted")
+    if valid_registry_url("https://example.com/%00"):
+        raise AssertionError("self-test: encoded-NUL registry path was accepted")
     if valid_cargo_target("cfg(any(unix windows))"):
         raise AssertionError("self-test: missing-cfg-comma was accepted")
     if valid_registry_url("https://example%00.invalid"):
@@ -2303,6 +2328,9 @@ def run_self_test():
 
     wrong_export = real.replace('echo "PYTHONPATH=', 'echo "NOT_PYTHONPATH=', 1)
     expect_ci_rejected(wrong_export, "a NOT_PYTHONPATH export")
+
+    appended_redirect = real.replace('>> "$GITHUB_ENV"', '>> "$GITHUB_ENV" >/dev/null', 1)
+    expect_ci_rejected(appended_redirect, "an appended export redirect")
     soft_verifier = real.replace(
         "      - name: Verify rewrite release gates\n",
         "      - name: Verify rewrite release gates\n"
@@ -2356,6 +2384,11 @@ def run_self_test():
     )
     if not publish_condition_errors(publish_wrong_export):
         raise AssertionError("self-test: publish NOT_PYTHONPATH export was accepted")
+    publish_appended_redirect = publish.replace(
+        '>> "$GITHUB_ENV"', '>> "$GITHUB_ENV" >/dev/null', 1
+    )
+    if not publish_condition_errors(publish_appended_redirect):
+        raise AssertionError("self-test: publish appended export redirect was accepted")
     publish_step_override = publish.replace(
         "      - name: Verify rewrite publication readiness\n",
         "      - name: Verify rewrite publication readiness\n"
@@ -2419,6 +2452,13 @@ def run_self_test():
     )
     if not publish_condition_errors(missing_digest):
         raise AssertionError("self-test: missing plan digest check was accepted")
+    assigned_digest = publish.replace(
+        'EXPECTED_PLAN_SHA256="${{ needs.validate.outputs.plan_sha256 }}"',
+        'EXPECTED_PLAN_SHA256="$ACTUAL_PLAN_SHA256"',
+        1,
+    )
+    if not publish_condition_errors(assigned_digest):
+        raise AssertionError("self-test: assigned expected digest was accepted")
     unbranched_digest = publish.replace(
         '          if ! test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then\n'
         '            echo "Plan digest mismatch" >&2\n'
@@ -2778,6 +2818,12 @@ def run_self_test():
     )
     if not publish_condition_errors(publisher_noexec):
         raise AssertionError("self-test: publisher noexec override was accepted")
+    missing_emit_clear = publish.replace('SHELLOPTS: ""\n', "", 1)
+    if not publish_condition_errors(missing_emit_clear):
+        raise AssertionError("self-test: missing emitter shell clear was accepted")
+    missing_publish_clear = publish.replace('SHELLOPTS: ""\n', "", 1)
+    if not publish_condition_errors(missing_publish_clear):
+        raise AssertionError("self-test: missing publisher shell clear was accepted")
     publisher_shell = publish.replace(
         "      - name: Publish crates to crates.io\n",
         "      - name: Publish crates to crates.io\n"
