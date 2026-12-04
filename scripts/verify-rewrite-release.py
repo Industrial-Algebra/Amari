@@ -618,6 +618,13 @@ def validate_ci(text):
     else:
         if install.get("if") != "matrix.rust == 'stable'":
             errors.append("YAML provisioning must run only on the stable matrix leg")
+        provisioning_run = install.get("run", "")
+        if (
+            "<<" in provisioning_run
+            or "python3 -m pip install" not in provisioning_run
+            or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
+        ):
+            errors.append("YAML provisioning must execute installation and export PYTHONPATH")
         if verify.get("if") != "matrix.rust == 'stable'":
             errors.append("release verification must run only on the stable matrix leg")
         if verify.get("run") != "python3 scripts/verify-rewrite-release.py":
@@ -944,6 +951,31 @@ def valid_version_req(requirement):
     return True
 
 
+def valid_cargo_target(target):
+    if target is None:
+        return True
+    if not isinstance(target, str) or any(character.isspace() for character in target):
+        return False
+    if target.startswith("cfg("):
+        return (
+            target.endswith(")")
+            and len(target) > len("cfg()")
+            and target.count("(") == target.count(")")
+        )
+    return "(" not in target and ")" not in target
+
+
+def valid_registry_url(registry):
+    if registry is None:
+        return True
+    if not isinstance(registry, str):
+        return False
+    return re.fullmatch(
+        r"(?:https?|sparse\+https?|registry\+https?|file|sparse\+file|git\+https|git\+file)://\S+",
+        registry,
+    ) is not None
+
+
 def validate_index_dependency(dependency):
     if not isinstance(dependency, dict):
         raise ValueError("index dependency must be an object")
@@ -962,6 +994,10 @@ def validate_index_dependency(dependency):
     for key in ("target", "registry", "package"):
         if dependency.get(key) is not None and not isinstance(dependency[key], str):
             raise ValueError(f"index dependency {key} must be a string or null")
+    if not valid_cargo_target(dependency.get("target")):
+        raise ValueError(f"invalid Cargo target {dependency.get('target')!r}")
+    if not valid_registry_url(dependency.get("registry")):
+        raise ValueError(f"invalid Cargo registry {dependency.get('registry')!r}")
     if dependency.get("kind") not in {"normal", "dev", "build", None}:
         raise ValueError("index dependency kind must be normal, dev, build, or null")
 
@@ -1204,6 +1240,12 @@ def read_plan_file_with_digest(metadata, path):
         tier, name, version, directory = fields
         if not directory:
             raise AssertionError("plan record directory must not be empty")
+        if directory != "." and (
+            directory.startswith("/")
+            or directory.endswith("/")
+            or any(part in {".", ".."} for part in pathlib.PurePosixPath(directory).parts)
+        ):
+            raise AssertionError(f"non-canonical plan directory {directory!r}")
         manifest = (ROOT / directory / "Cargo.toml").resolve()
         entries.append(
             {
@@ -1383,6 +1425,12 @@ def publish_condition_errors(text):
         errors.append("publication must use the named digest of the preflighted plan bytes")
     if 'if ! python3 scripts/verify-rewrite-release.py --publish-preflight' not in text:
         errors.append("publication must fail the step when preflight fails")
+    if not re.search(
+        r'cat "\$PLAN_OUTPUT" >&2\n\s*exit 1', text
+    ):
+        errors.append("publication must exit nonzero on preflight failure")
+    if re.search(r"\|\|\s*(?::|true)(?=\s|$)", text):
+        errors.append("publication commands must not mask preflight or digest failures")
     if yaml is None:
         errors.append("PyYAML 6.0.3 is required for publish-gate validation")
         return errors
@@ -1433,6 +1481,13 @@ def publish_condition_errors(text):
             else:
                 if "if" in install:
                     errors.append("publish YAML provisioning must be unconditional")
+                provisioning_run = install.get("run", "")
+                if (
+                    "<<" in provisioning_run
+                    or "python3 -m pip install" not in provisioning_run
+                    or "PYTHONPATH=$RUNNER_TEMP/amari-verify-python" not in provisioning_run
+                ):
+                    errors.append("publish YAML provisioning must execute installation and export PYTHONPATH")
                 if "continue-on-error" in install:
                     errors.append("publish YAML provisioning must not use continue-on-error")
                 install_shell = (
@@ -2129,6 +2184,13 @@ def run_self_test():
         1,
     )
     expect_ci_rejected(soft_provisioning, "continue-on-error YAML provisioning")
+
+    inert_provisioning = real.replace(
+        "      - name: Install YAML validation dependency\n        run: |\n",
+        "      - name: Install YAML validation dependency\n        run: |\n          : <<'EOF'\n",
+        1,
+    )
+    expect_ci_rejected(inert_provisioning, "an inert provisioning heredoc")
     soft_verifier = real.replace(
         "      - name: Verify rewrite release gates\n",
         "      - name: Verify rewrite release gates\n"
@@ -2167,6 +2229,13 @@ def run_self_test():
     )
     if not publish_condition_errors(publish_soft_provisioning):
         raise AssertionError("self-test: continue-on-error publish provisioning was accepted")
+    publish_inert = publish.replace(
+        "      - name: Install YAML validation dependency\n        run: |\n",
+        "      - name: Install YAML validation dependency\n        run: |\n          : <<'EOF'\n",
+        1,
+    )
+    if not publish_condition_errors(publish_inert):
+        raise AssertionError("self-test: inert publish provisioning was accepted")
     publish_step_override = publish.replace(
         "      - name: Verify rewrite publication readiness\n",
         "      - name: Verify rewrite publication readiness\n"
@@ -2237,6 +2306,9 @@ def run_self_test():
     )
     if not publish_condition_errors(unfatal_preflight):
         raise AssertionError("self-test: nonfatal preflight was accepted")
+    masked_exit = publish.replace("            exit 1", "            :", 1)
+    if not publish_condition_errors(masked_exit):
+        raise AssertionError("self-test: masked preflight exit was accepted")
     uppercase_output = publish.replace("plan_sha256=", "PLAN_SHA256=", 1)
     if not publish_condition_errors(uppercase_output):
         raise AssertionError("self-test: incorrectly named plan output was accepted")
@@ -2254,6 +2326,13 @@ def run_self_test():
     )
     if not publish_condition_errors(masked_digest):
         raise AssertionError("self-test: masked digest comparison was accepted")
+    colon_digest = publish.replace(
+        'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"',
+        'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256" || :',
+        1,
+    )
+    if not publish_condition_errors(colon_digest):
+        raise AssertionError("self-test: colon-masked digest comparison was accepted")
     disabled_publish = publish.replace(
         "      - name: Publish crates to crates.io\n",
         "      - name: Publish crates to crates.io\n"
@@ -2378,6 +2457,14 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: invalid Cargo requirement was accepted")
+    for field, value in (("target", "cfg("), ("registry", "not-a-url")):
+        invalid = invalid_req.replace(f'"{field}":null', f'"{field}":"{value}"')
+        try:
+            index_state(invalid, "0.20.2", "amari-z3")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"self-test: invalid Cargo {field} was accepted")
     for valid in ("*", " * ", "x", "1.x.x", "1.*.*", "1.2.3-alpha.x", "^0.20.2", "=0.20.2", "~1.2.3", "1.2.*", "1.x", ">=1.2, <2"):
         if not valid_version_req(valid):
             raise AssertionError(f"self-test: valid Cargo requirement rejected: {valid}")
@@ -2677,6 +2764,18 @@ def run_self_test():
         pass
     else:
         raise AssertionError("self-test: empty plan directory was accepted")
+    plan_path.write_text(
+        plan_output.getvalue().replace(
+            "1\tamari-rewrite-macros\t0.24.1\tamari-rewrite-macros",
+            "1\tamari-rewrite-macros\t0.24.1\tamari-rewrite-macros/Cargo.toml/..",
+        )
+    )
+    try:
+        read_plan_file(metadata, plan_path)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("self-test: non-canonical plan directory was accepted")
     plan_path.unlink()
 
     smoke_features = copy.deepcopy(metadata)
