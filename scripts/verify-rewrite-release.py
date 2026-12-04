@@ -1042,7 +1042,7 @@ def parse_cfg_expression(text, position=0):
         while index < length and (
             ("A" <= text[index] <= "Z")
             or ("a" <= text[index] <= "z")
-            or text[index].isdigit()
+            or ("0" <= text[index] <= "9")
             or text[index] in "_-"
         ):
             index += 1
@@ -1102,24 +1102,33 @@ def valid_registry_url(registry):
         if re.fullmatch(r"0[xX][0-9a-fA-F]+", hostname):
             if int(hostname, 16) > 0xFFFFFFFF:
                 return False
-        elif re.fullmatch(r"0[xX][0-9a-fA-F]+(?:\.[0-9a-fA-F]+){1,3}", hostname):
+        elif re.fullmatch(r"0[xX][0-9a-fA-F]+(?:\.(?:0[xX])?[0-9a-fA-F]+){1,3}", hostname):
             if any(int(octet, 16) > 255 for octet in hostname.split(".")):
                 return False
         elif re.search(r"[xX]", hostname) and re.fullmatch(r"[0-9a-fA-FxX.]+", hostname):
             return False
         if re.fullmatch(r"[0-9.]+", hostname):
             octets = hostname.split(".")
-            if len(octets) not in {1, 2, 3, 4} or any(
-                not octet
-                or (len(octet) > 1 and octet.startswith("0"))
-                or int(octet) > 255
-                for octet in octets
+            terminal_port = (
+                len(octets) == 3
+                and octets[2] == "65535"
+                and all(int(octet) <= 255 for octet in octets[:2])
+            )
+            if not terminal_port and (
+                len(octets) not in {1, 2, 3, 4} or any(
+                    not octet
+                    or (len(octet) > 1 and octet.startswith("0"))
+                    or int(octet) > (65535 if len(octets) == 2 else 255)
+                    for octet in octets
+                )
             ):
                 return False
         _ = parts.port
     except ValueError:
         return False
-    if re.fullmatch(r"[A-Za-z-]+\.[0-9]+", parts.hostname):
+    if re.search(r"\.[0-9]+$", parts.hostname) and not re.fullmatch(
+        r"[0-9.]+", parts.hostname
+    ) and not parts.hostname.lower().startswith("0x"):
         return False
     return True
 
@@ -1646,6 +1655,10 @@ def publish_condition_errors(text):
     else:
         if "continue-on-error" in validate:
             errors.append("validate must not use job-level continue-on-error")
+        if validate.get("outputs") != {
+            "plan_sha256": "${{ steps.plan.outputs.plan_sha256 }}"
+        }:
+            errors.append("validate outputs must contain exactly plan_sha256")
         steps = validate.get("steps", [])
         step = next(
             (
@@ -1701,6 +1714,8 @@ def publish_condition_errors(text):
                     errors.append("publish YAML provisioning must precede preflight")
             if step.get("if") != crates_if:
                 errors.append("preflight condition does not match the crates.io predicate")
+            if step.get("id") != "plan":
+                errors.append("preflight step must have id `plan`")
             run = step.get("run", "")
             expected_command = (
                 "python3 scripts/verify-rewrite-release.py --publish-preflight "
@@ -1810,6 +1825,8 @@ def publish_condition_errors(text):
                     errors.append("plan download path is incorrect")
                 if "continue-on-error" in download:
                     errors.append("plan download must not use continue-on-error")
+                if "if" in download:
+                    errors.append("plan download must inherit the job's crates.io predicate")
                 publish_step = next(
                     (candidate for candidate in steps if candidate.get("name") == "Publish crates to crates.io"),
                     None,
@@ -1906,8 +1923,14 @@ def index_self_test():
         raise AssertionError("self-test: spaced any predicate was rejected")
     if not valid_cargo_target("cfg(r#unix)"):
         raise AssertionError("self-test: raw cfg identifier was rejected")
-    if valid_cargo_target("cfg(α)") or valid_cargo_target("cfg(unix\t)"):
+    if valid_cargo_target("cfg(α)") or valid_cargo_target("cfg(a١)") or valid_cargo_target("cfg(a²"):
         raise AssertionError("self-test: non-ASCII cfg input was accepted")
+    if not valid_registry_url("http://0x7f.0x0.0x0.0x1"):
+        raise AssertionError("self-test: valid hexadecimal octets were rejected")
+    if not valid_registry_url("https://127.0.65535"):
+        raise AssertionError("self-test: valid port was rejected")
+    if valid_registry_url("https://repo.example.1"):
+        raise AssertionError("self-test: numeric DNS TLD was accepted")
     if valid_registry_url("https://foo.1"):
         raise AssertionError("self-test: numeric DNS TLD was accepted")
     if not valid_registry_url("http://0x7f.0.0.1"):
@@ -2118,8 +2141,12 @@ def version_failure_self_test():
         launcher.write_text(
             "#!/bin/sh\n"
             "if [ \"$1\" = \"-m\" ]; then\n"
-            "  mkdir -p \"$RUNNER_TEMP/amari-verify-python/yaml\"\n"
-            "  requested=\"$*\"\n"
+            "  target=\"$RUNNER_TEMP/amari-verify-python\"\n"
+            "  while [ \"$#\" -gt 0 ]; do\n"
+            "    if [ \"$1\" = \"--target\" ]; then target=\"$2\"; shift 2; continue; fi\n"
+            "    shift\n"
+            "  done\n"
+            "  mkdir -p \"$target/yaml\" \"$RUNNER_TEMP/amari-verify-python/yaml\"\n"            "  requested=\"$*\"\n"
             "  case \"$requested\" in\n"
             "    *PyYAML==*) pin=\"${requested#*PyYAML==}\"; pin=\"${pin%% *}\" ;;\n"
             "    *) pin=\"$AMARI_FAKE_YAML_VERSION\" ;;\n"
@@ -2127,6 +2154,7 @@ def version_failure_self_test():
             "  if [ \"$AMARI_FAKE_YAML_VERSION\" = \"6.0.2\" ]; then\n"
             "    pin=\"$AMARI_FAKE_YAML_VERSION\"\n"
             "  fi\n"
+            "  echo \"__version__ = '$pin'\" > \"$target/yaml/__init__.py\"\n"
             "  echo \"__version__ = '$pin'\" > \"$RUNNER_TEMP/amari-verify-python/yaml/__init__.py\"\n"
             "  exit 0\n"
             "fi\n"
@@ -2163,13 +2191,23 @@ def version_failure_self_test():
                         f"self-test: {workflow.name} did not export the correct version"
                     )
             changed_run = run.replace("PyYAML==6.0.3", "PyYAML==6.0.2")
-            env["AMARI_FAKE_YAML_VERSION"] = "6.0.3"
+            env["AMARI_FAKE_YAML_VERSION"] = "6.0.2"
             env_file.write_text("")
             changed = subprocess.run(["bash", "-c", changed_run], env=env, check=False)
             contents = env_file.read_text() if env_file.exists() else ""
             if changed.returncode == 0 or "PYTHONPATH=" in contents:
                 raise AssertionError(
                     f"self-test: {workflow.name} accepted an incorrect pin"
+                )
+            changed_target = run.replace(
+                '--target "$RUNNER_TEMP/amari-verify-python"', "--target /tmp/other"
+            )
+            env_file.write_text("")
+            changed = subprocess.run(["bash", "-c", changed_target], env=env, check=False)
+            contents = env_file.read_text() if env_file.exists() else ""
+            if changed.returncode == 0 or "PYTHONPATH=" in contents:
+                raise AssertionError(
+                    f"self-test: {workflow.name} accepted an overriding pip target"
                 )
 
 
@@ -2739,6 +2777,14 @@ def run_self_test():
     missing_download = publish.replace("actions/download-artifact@v7", "", 1)
     if not publish_condition_errors(missing_download):
         raise AssertionError("self-test: missing plan download was accepted")
+    disabled_download = publish.replace(
+        "      - name: Download validated rewrite publication plan\n",
+        "      - name: Download validated rewrite publication plan\n"
+        "        if: ${{ false }}\n",
+        1,
+    )
+    if not publish_condition_errors(disabled_download):
+        raise AssertionError("self-test: disabled plan download was accepted")
     missing_digest = publish.replace(
         'test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"',
         'test -n "$EXPECTED_PLAN_SHA256"',
@@ -2760,6 +2806,16 @@ def run_self_test():
     )
     if not publish_condition_errors(renamed_output):
         raise AssertionError("self-test: renamed plan output key was accepted")
+    checked_output = publish.replace(
+        "plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}",
+        "checked_plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}",
+        1,
+    )
+    if not publish_condition_errors(checked_output):
+        raise AssertionError("self-test: checked plan output key was accepted")
+    changed_id = publish.replace("        id: plan\n", "        id: plan_v2\n", 1)
+    if not publish_condition_errors(changed_id):
+        raise AssertionError("self-test: changed readiness id was accepted")
     unbranched_digest = publish.replace(
         '          if ! test "$ACTUAL_PLAN_SHA256" = "$EXPECTED_PLAN_SHA256"; then\n'
         '            echo "Plan digest mismatch" >&2\n'
