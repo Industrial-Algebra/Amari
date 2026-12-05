@@ -171,7 +171,7 @@ verify_versions() {
     stale_manifest_lines=$(find . -name Cargo.toml -not -path './target/*' -not -path './.worktrees/*' -print0 \
         | xargs -0 grep -H -E '^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=' \
         | grep 'version = ' \
-        | grep -v -E ':[[:space:]]*amari-z3(-sys)?[[:space:]]*=' \
+        | grep -v -E '^[^:]*:[[:space:]]*amari-z3(-sys)?[[:space:]]*=' \
         | grep -v "version = \"$expected_version\"" || true)
     if [[ -n "$stale_manifest_lines" ]]; then
         print_error "Stale path dependency versions found:"
