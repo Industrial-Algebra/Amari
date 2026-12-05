@@ -46,13 +46,14 @@ difference for the real script. Removing `network` from a temporary script copy
 must make this same comparison FAIL and produce 17 rows; record that RED result.
 Do not use a predicate that succeeds merely because coverage is absent.
 
-**Step 2 — execution controls with a Cargo stub:** prepend a temporary `cargo`
-stub to `PATH`. Run the real script with `Z3_SRC_SOURCE_DIR` deliberately set.
-Assert all 19 invocations in order, the blank default argv, exact feature
-spellings, and that the override is absent only for SMT/all-features rows. Make
-the stub fail an early row with status 42; assert the runner exits 42 and does
-not invoke later rows. Run `bash -n` and the exact-fixture comparison as GREEN
-controls.
+**Step 2 — execution controls with a JSON Cargo stub:** prepend a temporary
+`cargo` stub to `PATH` that records each argument vector as a JSON array rather
+than a space-joined string. Run the real script with `Z3_SRC_SOURCE_DIR`
+deliberately set. Assert all 19 invocations in order, the blank default argv,
+exact feature spellings and argument boundaries, and that the override is
+absent only for SMT/all-features rows. Make the stub fail an early row with
+status 42; assert the runner exits 42 and does not invoke later rows. Run
+`bash -n` and the exact-fixture comparison as GREEN controls.
 
 **Step 3 — execute:** run the full script once with a fresh shared target under
 `/home/elliotthall/tmp`; derive counts from all 71 result lines per
