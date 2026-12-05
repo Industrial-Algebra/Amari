@@ -101,7 +101,7 @@ update_path_dependency_versions() {
     local new_version=$1
 
     while IFS= read -r -d '' manifest; do
-        sed -E -i.bak "/^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=/s/version = \"[0-9]+\.[0-9]+\.[0-9]+\"/version = \"$new_version\"/g" "$manifest"
+        sed -E -i.bak "/^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=/ { /^[[:space:]]*amari-z3(-sys)?[[:space:]]*=/! s/version = \"[0-9]+\.[0-9]+\.[0-9]+\"/version = \"$new_version\"/g; }" "$manifest"
         rm -f "$manifest.bak"
     done < <(find . -name Cargo.toml -not -path './target/*' -not -path './.worktrees/*' -print0)
 }
@@ -171,6 +171,7 @@ verify_versions() {
     stale_manifest_lines=$(find . -name Cargo.toml -not -path './target/*' -not -path './.worktrees/*' -print0 \
         | xargs -0 grep -H -E '^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=' \
         | grep 'version = ' \
+        | grep -v -E '^[^:]*:[[:space:]]*amari-z3(-sys)?[[:space:]]*=' \
         | grep -v "version = \"$expected_version\"" || true)
     if [[ -n "$stale_manifest_lines" ]]; then
         print_error "Stale path dependency versions found:"

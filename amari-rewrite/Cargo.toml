@@ -37,16 +37,20 @@ amari-rewrite-macros = { workspace = true, optional = true }
 # reference: matmul/add/…). Both are consumed for real below, which is what
 # the removed note demanded: no pre-declared, unconsumed dependency.
 #
-# The borsalino-tensor git dep is TEMPORARY BY DESIGN: it is refined by the
-# requirements Amari discovers (Cohort 8) and publishes as part of a
-# Borsalino 0.9.0 release; Amari switches to the version dep before the
-# 0.25.0 release, because git dependencies block `cargo publish`.
+# The borsalino-tensor git dep is TEMPORARY BY DESIGN and remains the
+# development authority until Borsalino publishes a registry release. The
+# explicit `version = "0.1.0"` is Cargo normalization metadata only: it makes
+# the intended registry version visible to consumers, but registry
+# publication stays blocked until borsalino-tensor 0.1.0 exists on
+# crates.io.
+#
 # The katakuri git dep is TEMPORARY BY DESIGN (Task 43, Cohort 8 precedent):
 # the ranker checkpoint consumes the optimizer-state convention (S6,
-# `katakuri::optimizer`) merged as Katakuri #22, which is on Katakuri develop
-# but unreleased. It is pinned to the post-S6 merge commit so the convention
-# cannot drift under us, and Amari returns to a version dep before the 0.25.0
-# release (git dependencies block `cargo publish`).
+# `katakuri::optimizer`) merged as Katakuri #22. Registry katakuri 0.2.0
+# lacks `optimizer`, so no registry version requirement is declared here: it
+# would normalize to the incapable crate. Katakuri remains a publication
+# blocker until an optimizer-capable registry release exists; the working
+# tree pins the post-S6 merge commit so the convention cannot drift.
 #
 # `std` + `digest` are required by `katakuri::checkpoint` and
 # `katakuri::optimizer`: the checkpoint module is file I/O plus canonical
@@ -54,9 +58,9 @@ amari-rewrite-macros = { workspace = true, optional = true }
 # build. The default and no-default Amari builds do not enable this optional
 # dep at all, so they remain dependency-free.
 katakuri = { git = "https://github.com/Industrial-Algebra/Katakuri.git", rev = "b24c31a11ce4863513262ed5f6bd7cdc28261071", default-features = false, features = ["std", "digest"], optional = true }
-borsalino-tensor = { git = "https://github.com/Industrial-Algebra/Borsalino.git", branch = "develop", optional = true }
-amari-z3 = { path = "../vendor/z3", default-features = false, optional = true }
-amari-z3-sys = { path = "../vendor/z3-sys", features = ["vendored"], optional = true }
+borsalino-tensor = { git = "https://github.com/Industrial-Algebra/Borsalino.git", branch = "develop", version = "0.1.0", optional = true }
+amari-z3 = { version = "=0.20.2", path = "../vendor/z3", default-features = false, optional = true }
+amari-z3-sys = { version = "=0.11.0", path = "../vendor/z3-sys", features = ["vendored"], optional = true }
 
 [features]
 default = ["std"]
