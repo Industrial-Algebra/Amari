@@ -1,7 +1,7 @@
 # Amari 0.25.0 “Thue” documentation and examples design
 
-**Status:** approved by the operator on 2026-12-06  
-**Base:** Task 56 merge `c49629cc`  
+**Status:** approved by the operator on 2026-12-06
+**Base:** Task 56 merge `c49629cc`
 **Branch:** `feature/rewrite-0.25-docs-examples`
 
 ## Purpose
