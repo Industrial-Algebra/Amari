@@ -7,6 +7,56 @@ import {
   rewriteExamples,
 } from "../data/rewriteExamples";
 
+const expectedExamples = [
+  {
+    name: "symbolic_predecessors",
+    title: "Symbolic predecessors",
+    command: "cargo +stable run -p amari-rewrite --example symbolic_predecessors",
+  },
+  {
+    name: "backward_bidirectional_search",
+    title: "Backward and bidirectional search",
+    command:
+      "cargo +stable run -p amari-rewrite --example backward_bidirectional_search",
+  },
+  {
+    name: "residual_roundtrip",
+    title: "Residual round trips",
+    command: "cargo +stable run -p amari-rewrite --example residual_roundtrip",
+  },
+  {
+    name: "automata_grammar",
+    title: "Tree automata and grammar extraction",
+    command: "cargo +stable run -p amari-rewrite --example automata_grammar",
+  },
+  {
+    name: "preimages",
+    title: "Exact and approximate preimages",
+    command: "cargo +stable run -p amari-rewrite --example preimages",
+  },
+  {
+    name: "completion_guided",
+    title: "Completion-guided search",
+    command:
+      "cargo +stable run -p amari-rewrite --example completion_guided --features completion",
+  },
+  {
+    name: "z3_completion_synthesis",
+    title: "Z3 completion and synthesis evidence",
+    command:
+      "env -u Z3_SRC_SOURCE_DIR cargo +stable run -p amari-rewrite --example z3_completion_synthesis --features smt,completion",
+  },
+  {
+    name: "hybrid_guidance",
+    title: "Four-lane hybrid guidance",
+    command:
+      "cargo +stable run -p amari-rewrite --example hybrid_guidance --features network,holographic-guidance",
+  },
+].map((example) => ({
+  ...example,
+  sourceUrl: `https://github.com/Industrial-Algebra/Amari/blob/develop/amari-rewrite/examples/${example.name}.rs`,
+}));
+
 describe("Thue rewrite examples", () => {
   it("renders the Thue title and all eight real Rust examples", () => {
     render(<Rewrite />);
@@ -15,7 +65,10 @@ describe("Thue rewrite examples", () => {
       screen.getByRole("heading", { name: "Thue: Inverse Rewriting" }),
     ).toBeInTheDocument();
     expect(rewriteExamples).toHaveLength(8);
-    for (const example of rewriteExamples) {
+    expect(rewriteExamples.map((example) => example.name)).toEqual(
+      expectedExamples.map((example) => example.name),
+    );
+    for (const example of expectedExamples) {
       expect(
         screen.getByRole("heading", { name: example.title }),
       ).toBeInTheDocument();
@@ -24,7 +77,7 @@ describe("Thue rewrite examples", () => {
       name: "Full Rust source",
     });
     expect(sourceLinks).toHaveLength(8);
-    rewriteExamples.forEach((example, index) => {
+    expectedExamples.forEach((example, index) => {
       expect(sourceLinks[index]).toHaveAttribute("href", example.sourceUrl);
       expect(screen.getAllByText(example.command).length).toBeGreaterThan(0);
     });
