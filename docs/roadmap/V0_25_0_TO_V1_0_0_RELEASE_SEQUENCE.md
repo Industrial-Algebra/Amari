@@ -45,14 +45,14 @@ not a shipped-release claim.
 > package publication). The vendored-Z3 route remains `amari-z3` /
 > `amari-z3-sys` with no host fallback on rewrite's selected route, and the
 > holographic guidance surface is unchanged in scope.
->
-> Tasks 54–56 are merged. The examples and public documentation, split
-> catalog, publication/packaging audit, and full Rust 1.89 feature-branch
-> acceptance matrix are complete. The [Thue examples suite](https://amari-math.netlify.app/rewrite)
-> presents real Rust source, exact commands, and recorded execution rather
-> than live WebAssembly rewriting. External registry blockers and aggregate
-> release gates remain separate; existence of the examples, documentation,
-> and feature-branch evidence is not a release or publication claim.
+
+Tasks 54–56 are merged. The examples and public documentation, split
+catalog, publication/packaging audit, and full Rust 1.89 feature-branch
+acceptance matrix are complete. The [Thue examples suite source](../../examples-suite/src/pages/Rewrite.tsx)
+presents real Rust source, exact commands, and recorded execution rather
+than live WebAssembly rewriting. External registry blockers and aggregate
+release gates remain separate; existence of the examples, documentation,
+and feature-branch evidence is not a release or publication claim.
 
 ### Post-rewrite discovery cohort (queued)
 

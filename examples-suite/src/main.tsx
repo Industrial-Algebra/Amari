@@ -63,7 +63,7 @@ const theme = createTheme({
   },
 })
 
-const router = createBrowserRouter([
+export const router = createBrowserRouter([
   {
     path: "/",
     element: <App />,
@@ -182,7 +182,7 @@ const router = createBrowserRouter([
 
 const shikiAdapter = createShikiAdapter(async () => {
   const highlighter = await createHighlighter({
-    langs: ['javascript', 'typescript', 'rust'],
+    langs: ['javascript', 'typescript', 'rust', 'bash', 'text'],
     themes: [],
   })
   return highlighter

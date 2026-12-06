@@ -88,7 +88,7 @@ are honored when set deliberately; offline Cargo resolution is not implied.
 
 ## Examples and exact commands
 
-The [Thue examples suite](https://amari-math.netlify.app/rewrite) presents
+The [Thue examples suite source](../examples-suite/src/pages/Rewrite.tsx) presents
 selected examples with source, exact commands, recorded outputs, and
 step-through traces. It is a presentation layer for real Rust execution, not a
 TypeScript rewrite engine or a claim of live WebAssembly bindings.

@@ -39,7 +39,7 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 - Discovery guide and executable shell examples for `amari discover` search/detail/graph/recommendation plus bounded rewrite probes; solver remains metadata-only with no discovery probe or runtime-Z3 claim
 - Scope note: Tasks 55 and 56 completed the publication audit and full feature-branch acceptance matrix. Registry publication remains blocked by the external dependencies recorded in the Task 55 audit; no release or publication is claimed
 
-#### Thue documentation and examples
+#### Amari 0.25.0 — Thue documentation and examples
 
 - Named the 0.25.0 rewrite/inverse cycle **Thue** for Axel Thue's foundational rewriting work, and refreshed the root README and release-facing navigation around the completed feature branch
 - Added a dedicated `/rewrite` examples-suite page with eight real Rust examples, exact Cargo commands, recorded outputs, and accessible step-through backward-search and residual-replay traces

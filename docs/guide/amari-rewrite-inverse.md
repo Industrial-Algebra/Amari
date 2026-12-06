@@ -8,7 +8,7 @@ Katakuri, Borsalino-tensor, and Z3-provider registry blockers remain under the
 operator's release gates.
 
 For a guided presentation of real Rust source, exact commands, and recorded
-traces, see the [Thue examples suite](https://amari-math.netlify.app/rewrite).
+traces, see the [Thue examples suite source](../../examples-suite/src/pages/Rewrite.tsx).
 The browser page does not execute `amari-rewrite` or claim WebAssembly
 bindings.
 

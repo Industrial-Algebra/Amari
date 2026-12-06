@@ -9,7 +9,7 @@ A unified mathematical computing library featuring geometric algebra, differenti
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-green.svg)](LICENSE)
 
-**[Live Examples Suite](https://amari-math.netlify.app)** | **[Thue Rewrite Examples](https://amari-math.netlify.app/rewrite)** | **[API Documentation](https://docs.rs/amari)** | **[MCP Server](https://github.com/justinelliottcobb/Amari-mcp)**
+**[Live Examples Suite](https://amari-math.netlify.app)** | **[Thue Rewrite Examples](examples-suite/src/pages/Rewrite.tsx)** | **[API Documentation](https://docs.rs/amari)** | **[MCP Server](https://github.com/justinelliottcobb/Amari-mcp)**
 
 
 ## v0.23.0 Highlights
@@ -83,9 +83,10 @@ Highlights of the source contract:
 
 Start with the [crate README](amari-rewrite/README.md) for the feature/example
 matrix and [the inverse guide](docs/guide/amari-rewrite-inverse.md) for the
-contract details. Explore the [Thue examples suite](https://amari-math.netlify.app/rewrite)
+contract details. Explore the [Thue examples suite source](examples-suite/src/pages/Rewrite.tsx)
 for real Rust source, exact commands, recorded outputs, and step-through
-backward-search and residual-replay traces. The suite does not claim live
+backward-search and residual-replay traces. The source link is used until the
+updated suite is deployed and verified. The suite does not claim live
 WebAssembly rewrite bindings.
 
 ## v0.22.0 Highlights

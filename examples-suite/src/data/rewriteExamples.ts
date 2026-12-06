@@ -86,9 +86,7 @@ partial at depth 1 with 1 retained states`,
     command: "cargo +stable run -p amari-rewrite --example residual_roundtrip",
     features: [],
     code: `let step = ReversibleStep::apply(&system, &source, &rule, &Path::root(), &limits)?;
-assert_eq!(step.residual.erased_bindings[0].1, Term::constant("b"));
-let recovered = step.residual.replay(&system, &step.target, &limits)?;
-assert_eq!(recovered, source);`,
+assert_eq!(step.target, Term::sym("g", [Term::constant("a")]));`,
     output: `replay: Sym(Symbol("f"), [Sym(Symbol("a"), []), Sym(Symbol("b"), [])]) -> Sym(Symbol("g"), [Sym(Symbol("a"), [])]) -> Sym(Symbol("f"), [Sym(Symbol("a"), []), Sym(Symbol("b"), [])])
 consistent residuals replay their own sources; they are not authentication tags
 residual replay authority: exact source or typed rejection`,
@@ -106,9 +104,7 @@ residual replay authority: exact source or typed rejection`,
     code: `let grammar = RegularTreeGrammar::from_automaton(&automaton)?;
 assert!(grammar.accepts(&a())?);
 assert!(grammar.accepts(&g(a()))?);
-assert!(!grammar.accepts(&g(g(a())))?);
-let rebuilt = grammar.to_automaton()?;
-assert!(rebuilt.accepts(&g(a()))?);`,
+assert!(!grammar.accepts(&g(g(a())))?);`,
     output: `automaton accepts g(a); root state TreeState(Symbol("s_ga")), 2 assignments
 extracted grammar:
 amari-tree-grammar/v1
@@ -135,6 +131,7 @@ assert_eq!(
     outcome.certificate().authority(),
     &CertificateAuthority::Exact
 );
+assert!(outcome.certificate().is_complete());
 assert!(outcome.automaton().accepts(&a())?);
 assert!(!outcome.automaton().accepts(&f(a(), a()))?);`,
     output: `exact one-step preimage of {f(a,a)} accepts exactly a
@@ -165,7 +162,8 @@ truncated miss is Unknown; a retained witness stays Proven`,
 let GuidedSearchOutcome::VerifiedWitness {
     path,
     candidates_rejected,
-} = outcome else {
+} = outcome
+else {
     panic!("expected a verified original derivation");
 };`,
     output: `completed system has 3 rules and 3 trace steps
@@ -192,9 +190,7 @@ precondition failure: InvalidInput`,
     &mut RelationResources::new(&RelationLimits::default()),
     &IntegrationLimits::default(),
 )
-.expect("provenance matches the canonically supplied examples");
-assert_eq!(integration.contradictions(), 0);
-assert!(integration.promotes());`,
+.expect("provenance matches the canonically supplied examples");`,
     output: `completion preservation: 2 obligations proved, 0 refuted, 0 unknown
 synthesis evidence: 3 obligations [PositiveProved { positive: 0 }, PositiveProved { positive: 1 }, ReversibleLawProved { clause: 0 }], 0 contradictions, promoted=true`,
   },
@@ -212,15 +208,7 @@ synthesis evidence: 3 obligations [PositiveProved { positive: 0 }, PositiveProve
     code: `let strategy = HybridStrategy::new(hybrid_config)
     .with_neural(&neural)
     .with_geometric(&geometric)
-    .with_recall(&recall);
-let evaluation = strategy.evaluate(&request).expect("admissible round");
-for backend in HybridBackend::ALL {
-    assert_eq!(
-        evaluation.availability(backend),
-        Some(HybridAvailability::Available),
-        "{backend:?} must actually score the round"
-    );
-}`,
+    .with_recall(&recall);`,
     output: `four lanes available; combined order [1, 0]
 guided search still certifies "closed_symbolic_search"`,
   },
@@ -246,10 +234,16 @@ export const recordedTraces: RecordedTrace[] = [
           "The rule add(X, zero) → X yields one backward step; its derivation replays through the original system.",
       },
       {
-        title: "Two-sided meeting",
+        title: "Two-sided source",
         term: "h(add(a, zero))",
         explanation:
-          "The forward h(X) → X step meets the backward expansion: one forward plus one backward step.",
+          "The separate bidirectional run begins at this source; it is not the meeting term.",
+      },
+      {
+        title: "Actual two-sided meeting",
+        term: "h(a)",
+        explanation:
+          "The retained execution shows both frontiers meet at h(a): one forward plus one backward step.",
       },
     ],
   },
@@ -274,7 +268,7 @@ export const recordedTraces: RecordedTrace[] = [
         title: "Replayed source",
         term: "f(a, b)",
         explanation:
-          "Residual replay restores the exact original source. A different binding produces a typed rejection, not a guessed inverse.",
+          "Residual replay restores the exact original source. Changing the recorded binding while retaining the original digest is rejected; a coherent alternate residual replays its own source.",
       },
     ],
   },

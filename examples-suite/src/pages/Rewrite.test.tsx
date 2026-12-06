@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "../test/test-utils";
+import { act, render, screen } from "../test/test-utils";
 import userEvent from "@testing-library/user-event";
 import { Rewrite } from "./Rewrite";
 import {
@@ -20,7 +20,14 @@ describe("Thue rewrite examples", () => {
         screen.getByRole("heading", { name: example.title }),
       ).toBeInTheDocument();
     }
-    expect(screen.getAllByRole("link", { name: "Full Rust source" })).toHaveLength(8);
+    const sourceLinks = screen.getAllByRole("link", {
+      name: "Full Rust source",
+    });
+    expect(sourceLinks).toHaveLength(8);
+    rewriteExamples.forEach((example, index) => {
+      expect(sourceLinks[index]).toHaveAttribute("href", example.sourceUrl);
+      expect(screen.getAllByText(example.command).length).toBeGreaterThan(0);
+    });
     expect(screen.queryByRole("button", { name: "Run" })).not.toBeInTheDocument();
   });
 
@@ -46,25 +53,32 @@ describe("Thue rewrite examples", () => {
     const user = userEvent.setup();
     render(<Rewrite />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("Step 1 of 3: Target");
+    expect(screen.getByRole("status")).toHaveTextContent("Step 1 of 4: Target");
     expect(screen.getByRole("button", { name: "Previous step" })).toBeDisabled();
     expect(screen.queryByText("add(a, zero)")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Next step" }));
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Step 2 of 3: Backward predecessor",
+      "Step 2 of 4: Backward predecessor",
     );
     expect(screen.getByText("add(a, zero)")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Next step" }));
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Step 3 of 3: Two-sided meeting",
+      "Step 3 of 4: Two-sided source",
     );
+    expect(screen.getByText("h(add(a, zero))")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Next step" }));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Step 4 of 4: Actual two-sided meeting",
+    );
+    expect(screen.getByText("h(a)")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next step" })).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "Previous step" }));
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Step 2 of 3: Backward predecessor",
+      "Step 3 of 4: Two-sided source",
     );
   });
 
@@ -80,5 +94,18 @@ describe("Thue rewrite examples", () => {
       "Step 1 of 3: Original source",
     );
     expect(screen.getByText("f(a, b)")).toBeInTheDocument();
+  });
+
+  it("renders the page through the registered /rewrite route", async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const { router } = await import("../main");
+
+    await act(async () => {
+      await router.navigate("/rewrite");
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Thue: Inverse Rewriting" }),
+    ).toBeInTheDocument();
   });
 });

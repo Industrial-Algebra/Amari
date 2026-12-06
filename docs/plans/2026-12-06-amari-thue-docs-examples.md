@@ -49,7 +49,7 @@
 ### Task 4: Verify, review, and hand off
 
 1. Re-run all eight showcased examples at the final HEAD and confirm the displayed commands/output match the captured evidence.
-2. Run full examples-suite `npm run test:run`, `npm run typecheck`, `npm run lint`, and `npm run build`; record counts and address only regressions caused by this change.
+2. Run full examples-suite `npm run test:run`, `npm run typecheck`, `npm run lint`, and `npm run build`; record counts and address only regressions caused by this change. Dependency provisioning uses `npm ci --legacy-peer-deps` for the pre-existing Mantine peer conflict, followed by an isolated `@testing-library/dom@10.4.1` install under `/home/elliotthall/tmp` with only that package linked into `node_modules`. Do not run a second repository-wide peer install: it previously changed 244 packages. Verify locked versions (Vitest 5.0.5, Vite 8.3.5, Mantine core 9.7.4/hooks 9.8.1) and zero manifest/lockfile diff.
 3. Run stable fmt and cumulative whitespace checks. Regenerate the catalog only if catalog-affecting files changed (none are planned).
 4. Independent `gpt-6.2-sol` review: codename consistency, documentation accuracy, output provenance, feature commands, trace controls/accessibility, no fake WASM/publication claims, and test adequacy. Zero P1/P2 required.
 5. Open one PR to `develop`, confirm GitHub CI, post final evidence, and hand it to the operator for merge.

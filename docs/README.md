@@ -11,7 +11,7 @@ This directory contains comprehensive documentation for the Amari mathematical c
 - **[Version Management](../VERSION_MANAGEMENT.md)** - Version synchronization procedures
 - **[Amari Discovery Guide](guide/amari-discovery.md)** - Human and agent discovery, planning, probes, protocol, privacy, and contributor workflows
 - **[Amari Rewrite Inverse Guide](guide/amari-rewrite-inverse.md)** - Thue 0.25.0 predecessor, replay, preimage, completion, synthesis, guidance, and solver contracts
-- **[Thue Rewrite Examples](https://amari-math.netlify.app/rewrite)** - Real Rust source, exact commands, recorded outputs, and step-through traces
+- **[Thue Rewrite Examples Source](../examples-suite/src/pages/Rewrite.tsx)** - Real Rust source, exact commands, recorded outputs, and step-through traces
 
 ### 📘 Guides
 
