@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { act, render, screen } from "../test/test-utils";
+import { act, render, screen, within } from "../test/test-utils";
 import userEvent from "@testing-library/user-event";
 import { Rewrite } from "./Rewrite";
 import {
@@ -69,18 +69,15 @@ describe("Thue rewrite examples", () => {
       expectedExamples.map((example) => example.name),
     );
     for (const example of expectedExamples) {
+      const card = screen.getByTestId(`rewrite-example-${example.name}`);
       expect(
-        screen.getByRole("heading", { name: example.title }),
+        within(card).getByRole("heading", { name: example.title }),
       ).toBeInTheDocument();
+      expect(
+        within(card).getByRole("link", { name: "Full Rust source" }),
+      ).toHaveAttribute("href", example.sourceUrl);
+      expect(within(card).getByText(example.command)).toBeInTheDocument();
     }
-    const sourceLinks = screen.getAllByRole("link", {
-      name: "Full Rust source",
-    });
-    expect(sourceLinks).toHaveLength(8);
-    expectedExamples.forEach((example, index) => {
-      expect(sourceLinks[index]).toHaveAttribute("href", example.sourceUrl);
-      expect(screen.getAllByText(example.command).length).toBeGreaterThan(0);
-    });
     expect(screen.queryByRole("button", { name: "Run" })).not.toBeInTheDocument();
   });
 

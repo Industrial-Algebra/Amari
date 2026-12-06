@@ -25,7 +25,7 @@ import {
 
 function RustExampleCard({ example }: { example: RewriteExample }) {
   return (
-    <Card withBorder>
+    <Card withBorder data-testid={`rewrite-example-${example.name}`}>
       <Stack gap="md">
         <Box>
           <Group justify="space-between" align="flex-start" mb="xs">
