@@ -183,6 +183,50 @@ import "@industrialalgebra/amari-wasm"
 }
 
 #[test]
+fn reexports_and_template_text_do_not_create_import_evidence() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/not-imports.ts"),
+        r#"export { LegacyThing } from "@justinelliottcobb/amari-wasm";
+const text = `import { NewThing } from "@industrialalgebra/amari-wasm"`;
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(!inspection
+        .imports
+        .iter()
+        .any(|import| import.source.path == "src/not-imports.ts"));
+}
+
+#[test]
+fn multiline_imports_preserve_their_clauses() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/multiline.ts"),
+        r#"import
+  { NewThing }
+  from "@industrialalgebra/amari-wasm";
+import {
+  LegacyThing,
+} from "@justinelliottcobb/amari-wasm";
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("NewThing")
+            && import.package_name == "@industrialalgebra/amari-wasm"
+    }));
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("LegacyThing")
+            && import.package_name == "@justinelliottcobb/amari-wasm"
+    }));
+}
+
+#[test]
 fn javascript_tests_examples_and_vocabulary_are_classified() {
     let temp = materialize_fixture();
     let inspection = inspect(temp.path(), &InspectionLimits::default());

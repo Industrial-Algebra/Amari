@@ -296,7 +296,14 @@ fn line_at(source: &str, offset: usize) -> u32 {
         .saturating_add(1) as u32
 }
 
-fn mask(source: &str, strings: bool) -> String {
+#[derive(Clone, Copy, PartialEq)]
+enum MaskMode {
+    Preserve,
+    Blank,
+    BlankTemplates,
+}
+
+fn mask(source: &str, mode: MaskMode) -> String {
     #[derive(Clone, Copy, PartialEq)]
     enum State {
         Code,
@@ -330,7 +337,7 @@ fn mask(source: &str, strings: bool) -> String {
                     b'"' => State::Double,
                     _ => State::Template,
                 };
-                out.push(if strings { b' ' } else { byte });
+                out.push(if mode == MaskMode::Blank { b' ' } else { byte });
                 i += 1;
             }
             State::Line if byte == b'\n' => {
@@ -354,10 +361,15 @@ fn mask(source: &str, strings: bool) -> String {
                     State::Double => b'"',
                     _ => b'`',
                 };
-                out.push(if strings && byte != b'\n' { b' ' } else { byte });
+                let blank = match state {
+                    State::Single | State::Double => mode == MaskMode::Blank,
+                    State::Template => mode != MaskMode::Preserve,
+                    _ => false,
+                };
+                out.push(if blank && byte != b'\n' { b' ' } else { byte });
                 if byte == b'\\' && next.is_some() {
                     let escaped = next.unwrap_or_default();
-                    out.push(if strings && escaped != b'\n' {
+                    out.push(if blank && escaped != b'\n' {
                         b' '
                     } else {
                         escaped
@@ -415,12 +427,24 @@ fn push_named(
     }
 }
 
+fn is_module_statement_start(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    trimmed == "import"
+        || trimmed.starts_with("import ")
+        || trimmed.starts_with("import{")
+        || trimmed.starts_with("import\"")
+        || trimmed.starts_with("import'")
+        || trimmed == "export"
+        || trimmed.starts_with("export ")
+        || trimmed.starts_with("export{")
+}
+
 fn import_chunks(text: &str) -> Vec<(usize, &str)> {
     let mut chunks = Vec::new();
     let mut start = 0;
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
-        if offset > start && line.trim_start().starts_with("import ") {
+        if offset > start && is_module_statement_start(line) {
             chunks.push((start, &text[start..offset]));
             start = offset;
         }
@@ -435,7 +459,7 @@ fn scan_imports_for_package(
     base: &SourceLocation,
     package_name: &str,
 ) -> Vec<TypeScriptImport> {
-    let cleaned = mask(text, false);
+    let cleaned = mask(text, MaskMode::BlankTemplates);
     let mut out = Vec::new();
     for (chunk_offset, chunk) in import_chunks(&cleaned) {
         let normalized = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -520,7 +544,7 @@ fn scan_imports_for_package(
             format!("import\"{package_name}\""),
             format!("import'{package_name}'"),
         ] {
-            if compact.contains(&needle) {
+            if compact.starts_with(&needle) {
                 out.push(TypeScriptImport {
                     package_name: package_name.to_string(),
                     imported_name: None,
@@ -561,7 +585,7 @@ fn scan_runtime(path: &str, text: &str, base: &SourceLocation) -> Vec<TypeScript
     if name.starts_with("webpack.config.") {
         found.push(TypeScriptRuntimeSignal::Webpack);
     }
-    let code = mask(text, true);
+    let code = mask(text, MaskMode::Blank);
     if ["window", "document", "navigator"]
         .iter()
         .any(|id| has_identifier(&code, id))

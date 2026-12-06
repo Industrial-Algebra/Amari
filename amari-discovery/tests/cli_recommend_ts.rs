@@ -425,6 +425,37 @@ fn current_new_scope_does_not_refresh_stale_legacy_declarations() {
 }
 
 #[test]
+fn current_legacy_scope_wins_when_path_first_scope_is_stale() {
+    let catalog = Catalog::embedded().unwrap();
+    let fixture = materialize_fixture(catalog.version());
+    let package_path = fixture.path().join("package.json");
+    let lock_path = fixture.path().join("package-lock.json");
+    let mut package: Value = serde_json::from_slice(&fs::read(&package_path).unwrap()).unwrap();
+    let mut lock: Value = serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+    package["dependencies"]["@industrialalgebra/amari-wasm"] = json!("0.19.0");
+    lock["packages"][""]["dependencies"]["@industrialalgebra/amari-wasm"] = json!("0.19.0");
+    lock["packages"]["node_modules/@industrialalgebra/amari-wasm"] = json!({"version": "0.19.0"});
+    lock["dependencies"]["@industrialalgebra/amari-wasm"] = json!({"version": "0.19.0"});
+    fs::write(&package_path, serde_json::to_vec_pretty(&package).unwrap()).unwrap();
+    fs::write(&lock_path, serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+    let industrial_declaration = fixture
+        .path()
+        .join("node_modules/@industrialalgebra/amari-wasm/amari_wasm.d.ts");
+    fs::create_dir_all(industrial_declaration.parent().unwrap()).unwrap();
+    fs::copy(
+        fixture.path().join(DECLARATION_PATH),
+        industrial_declaration,
+    )
+    .unwrap();
+
+    let value = recommend_json(fixture.path(), None, Some(goal_fixture()), None);
+    let components = &score(recommendation(&value), CORE_CAPABILITY)["components"];
+    assert_eq!(components["applicability"], json!(0.925));
+    assert_eq!(components["platform"], json!(0.99));
+    assert_eq!(components["risk"], json!(0.15));
+}
+
+#[test]
 fn typescript_human_output_projects_wasm_plan_actions() {
     let version = Catalog::embedded().unwrap().version().to_owned();
     let fixture = materialize_fixture(&version);

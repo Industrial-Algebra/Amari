@@ -339,26 +339,26 @@ fn ranking_context(context: &PlanningContext) -> RankingContext {
         ..RankingContext::default()
     };
     for capability_id in mapped_typescript_capabilities(context) {
-        let declaration_package = context
+        let npm_current = context
             .snapshot
             .typescript
             .as_ref()
             .into_iter()
             .flat_map(|typescript| &typescript.capabilities)
-            .find(|evidence| evidence.capability_id == capability_id)
-            .and_then(|evidence| {
+            .filter(|evidence| evidence.capability_id == capability_id)
+            .filter_map(|evidence| {
                 AMARI_WASM_PACKAGES.into_iter().find(|package_name| {
                     evidence.source.path == format!("node_modules/{package_name}/amari_wasm.d.ts")
                 })
-            });
-        let npm_current = declaration_package.is_some_and(|package_name| {
-            context.snapshot.npm.as_ref().is_some_and(|npm| {
-                npm.package.dependencies.iter().any(|dependency| {
-                    dependency.package_name == package_name
-                        && dependency.compatibility.status == "applicable"
-                })
             })
-        });
+            .any(|package_name| {
+                context.snapshot.npm.as_ref().is_some_and(|npm| {
+                    npm.package.dependencies.iter().any(|dependency| {
+                        dependency.package_name == package_name
+                            && dependency.compatibility.status == "applicable"
+                    })
+                })
+            });
         ranking.signals.push(RankingSignal {
             capability_id: capability_id.clone(),
             kind: RankingSignalKind::Evidence,

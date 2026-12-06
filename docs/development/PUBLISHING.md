@@ -45,6 +45,13 @@ Later releases then use the same OIDC pipeline as Ijima. The bootstrap and the
 trusted-publisher configuration are separate operator-gated actions; this guide
 does not claim either has occurred.
 
+Before any subsequent OIDC dispatch, the operator must verify that the
+trusted-publisher link is present and exactly matches this repository and
+workflow. Gate B also requires an artifact preflight: package name/version,
+registry state, archive hash, and the dry-run file list (including JavaScript,
+WASM, and declarations) must be reviewed before publication. A configured link
+alone is not publication approval.
+
 npm does not validate the configuration when saving, so double-check each
 field. Trusted publishing requires GitHub-hosted runners, Node >= 22.14.0,
 and npm CLI >= 11.5.1; provenance attestations are generated automatically.
@@ -89,7 +96,8 @@ Only after the applicable operator approvals:
 1. Go to **Actions** → **Publish to npm and crates.io**
 2. Click **Run workflow**
 3. Enter the reviewed version and publishing options
-4. Confirm the exact commit and artifact before running it
+4. Verify the trusted-publisher link and complete the artifact preflight above
+5. Confirm the exact commit and artifact before running it
 
 ## Publishing Process
 
