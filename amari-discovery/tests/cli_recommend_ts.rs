@@ -352,12 +352,70 @@ fn current_new_scope_does_not_refresh_stale_legacy_declarations() {
         json!({"version": catalog.version()});
     lock["dependencies"]["@industrialalgebra/amari-wasm"] = json!({"version": catalog.version()});
     fs::write(&lock_path, serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+    let rotation_declaration = fixture
+        .path()
+        .join("node_modules/@industrialalgebra/amari-wasm/amari_wasm.d.ts");
+    fs::create_dir_all(rotation_declaration.parent().unwrap()).unwrap();
+    fs::write(
+        rotation_declaration,
+        r#"export class WasmRotor300 {
+  free(): void;
+  apply(multivector: WasmMultivector300): WasmMultivector300;
+}
+"#,
+    )
+    .unwrap();
     let with_new_scope = recommend_json(fixture.path(), None, Some(goal_fixture()), None);
+    let snapshot =
+        inspect_npm_typescript_project(fixture.path(), &InspectionLimits::default()).unwrap();
+    let geometric_source = snapshot
+        .typescript
+        .as_ref()
+        .unwrap()
+        .capabilities
+        .iter()
+        .find(|evidence| evidence.capability_id.to_string() == CORE_CAPABILITY)
+        .unwrap()
+        .source
+        .path
+        .as_str();
+    assert_eq!(
+        geometric_source,
+        "node_modules/@justinelliottcobb/amari-wasm/amari_wasm.d.ts"
+    );
 
+    let legacy_status = snapshot
+        .npm
+        .as_ref()
+        .unwrap()
+        .package
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.package_name == "@justinelliottcobb/amari-wasm")
+        .unwrap()
+        .compatibility
+        .status
+        .as_str();
+    let industrial_status = snapshot
+        .npm
+        .as_ref()
+        .unwrap()
+        .package
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.package_name == "@industrialalgebra/amari-wasm")
+        .unwrap()
+        .compatibility
+        .status
+        .as_str();
+    assert_eq!(legacy_status, "unknown_version");
+    assert_eq!(industrial_status, "applicable");
+    let stale_score = score(recommendation(&stale_first), CORE_CAPABILITY);
+    let new_score = score(recommendation(&with_new_scope), CORE_CAPABILITY);
     for component in ["applicability", "platform", "risk"] {
         assert_eq!(
-            stale_first["data"]["data"]["scores"][0]["components"][component],
-            with_new_scope["data"]["data"]["scores"][0]["components"][component]
+            stale_score["components"][component],
+            new_score["components"][component]
         );
     }
     assert_eq!(

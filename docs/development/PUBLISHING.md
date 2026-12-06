@@ -62,44 +62,42 @@ For manual publishing:
 
 ## Automated Publishing (Recommended)
 
-### Release via Script
+### Required validation and operator gates
+
+Before any publication decision, run the current repository checks, including:
+
 ```bash
-# Publish version 0.1.0 to both npm and crates.io
-./release.sh 0.1.0
-
-# Publish only to npm
-./release.sh 0.1.1 true false
-
-# Publish only to crates.io
-./release.sh 0.1.2 false true
+scripts/version-sync.sh verify <version>
+python3 scripts/verify-release-metadata.py <version>
+python3 scripts/verify-publish-order.py
+python3 scripts/verify-publish-test-scope.py
+scripts/verify-workflow-crates.sh
+python3 scripts/verify-amari-binary-owner.py
+cargo run -p amari-discovery --example generate_catalog -- .
+git diff --exit-code
 ```
 
-The script will:
-1. ✅ Update all version numbers
-2. ✅ Run tests and build checks
-3. ✅ Commit and tag the release
-4. ✅ Push to GitHub (triggers publishing workflow)
+Build and inspect the web, Node, and bundler artifacts and require every
+generated package name to be `@industrialalgebra/amari-wasm`. Release merges,
+tags, workflow dispatch, and publication remain operator Gates A/B; a script or
+green check does not grant publication approval.
 
 ### Manual Workflow Dispatch
-You can also trigger publishing via GitHub Actions:
+
+Only after the applicable operator approvals:
 
 1. Go to **Actions** → **Publish to npm and crates.io**
 2. Click **Run workflow**
-3. Enter version and publishing options
-4. Click **Run workflow**
+3. Enter the reviewed version and publishing options
+4. Confirm the exact commit and artifact before running it
 
 ## Publishing Process
 
 ### 1. Crates.io Publishing
-The workflow publishes crates in dependency order:
-1. `amari-core` - Core geometric algebra
-2. `amari-tropical` - Tropical algebra
-3. `amari-dual` - Dual number AD
-4. `amari-info-geom` - Information geometry
-5. `amari-fusion` - Fusion system
-6. `amari-automata` - Cellular automata
-7. `amari-gpu` - GPU acceleration
-8. `amari` - Main umbrella crate
+The workflow publishes crates in dependency tiers derived and verified by
+`python3 scripts/verify-publish-order.py`. Providers and unpublished external
+dependencies must be handled before dependent crates; do not substitute an
+outdated hand-written order for that check.
 
 ### 2. npm Publishing
 1. Builds WASM packages for multiple targets:
@@ -143,9 +141,12 @@ If you need to publish manually:
 cd amari-core
 cargo publish
 
-# Or use the dependency order script
-./scripts/publish-crates.sh
+# Or publish another explicitly approved crate after its dependencies
+cargo publish -p <crate>
 ```
+
+Do not use `scripts/publish-crates.sh` as a crates-only shortcut: it also
+triggers the npm publication job.
 
 ### npm
 ```bash

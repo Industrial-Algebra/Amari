@@ -415,6 +415,21 @@ fn push_named(
     }
 }
 
+fn import_chunks(text: &str) -> Vec<(usize, &str)> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        if offset > start && line.trim_start().starts_with("import ") {
+            chunks.push((start, &text[start..offset]));
+            start = offset;
+        }
+        offset += line.len();
+    }
+    chunks.push((start, &text[start..]));
+    chunks
+}
+
 fn scan_imports_for_package(
     text: &str,
     base: &SourceLocation,
@@ -422,10 +437,9 @@ fn scan_imports_for_package(
 ) -> Vec<TypeScriptImport> {
     let cleaned = mask(text, false);
     let mut out = Vec::new();
-    let mut offset = 0;
-    for chunk in cleaned.split_inclusive(';') {
+    for (chunk_offset, chunk) in import_chunks(&cleaned) {
         let normalized = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
-        let source = located(base, Some(line_at(&cleaned, offset)));
+        let source = located(base, Some(line_at(&cleaned, chunk_offset)));
         let markers = [
             format!("from \"{package_name}\""),
             format!("from '{package_name}'"),
@@ -506,7 +520,7 @@ fn scan_imports_for_package(
             format!("import\"{package_name}\""),
             format!("import'{package_name}'"),
         ] {
-            if compact.starts_with(&needle) {
+            if compact.contains(&needle) {
                 out.push(TypeScriptImport {
                     package_name: package_name.to_string(),
                     imported_name: None,
@@ -517,7 +531,6 @@ fn scan_imports_for_package(
                 });
             }
         }
-        offset += chunk.len();
     }
     out.sort();
     out.dedup();

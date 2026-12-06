@@ -48,10 +48,6 @@ pub(crate) const AMARI_WASM_PACKAGES: [&str; 2] = [
     "@industrialalgebra/amari-wasm",
 ];
 
-pub(crate) fn is_amari_wasm_package(package_name: &str) -> bool {
-    AMARI_WASM_PACKAGES.contains(&package_name)
-}
-
 #[derive(Default)]
 struct Provenance {
     entries: Vec<(String, Vec<u8>)>,

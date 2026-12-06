@@ -161,6 +161,28 @@ import { NewThing } from "@industrialalgebra/amari-wasm"
 }
 
 #[test]
+fn semicolonless_side_effect_imports_are_all_retained() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/side-effects.ts"),
+        r#"import "@justinelliottcobb/amari-wasm"
+import "@industrialalgebra/amari-wasm"
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    for package_name in [
+        "@justinelliottcobb/amari-wasm",
+        "@industrialalgebra/amari-wasm",
+    ] {
+        assert!(inspection.imports.iter().any(|import| {
+            import.package_name == package_name && import.kind == TypeScriptImportKind::SideEffect
+        }));
+    }
+}
+
+#[test]
 fn javascript_tests_examples_and_vocabulary_are_classified() {
     let temp = materialize_fixture();
     let inspection = inspect(temp.path(), &InspectionLimits::default());
