@@ -296,14 +296,7 @@ fn line_at(source: &str, offset: usize) -> u32 {
         .saturating_add(1) as u32
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum MaskMode {
-    Preserve,
-    Blank,
-    BlankTemplates,
-}
-
-fn mask(source: &str, mode: MaskMode) -> String {
+fn mask(source: &str, strings: bool) -> String {
     #[derive(Clone, Copy, PartialEq)]
     enum State {
         Code,
@@ -337,7 +330,7 @@ fn mask(source: &str, mode: MaskMode) -> String {
                     b'"' => State::Double,
                     _ => State::Template,
                 };
-                out.push(if mode == MaskMode::Blank { b' ' } else { byte });
+                out.push(if strings { b' ' } else { byte });
                 i += 1;
             }
             State::Line if byte == b'\n' => {
@@ -362,8 +355,8 @@ fn mask(source: &str, mode: MaskMode) -> String {
                     _ => b'`',
                 };
                 let blank = match state {
-                    State::Single | State::Double => mode == MaskMode::Blank,
-                    State::Template => mode != MaskMode::Preserve,
+                    State::Single | State::Double => strings,
+                    State::Template => strings,
                     _ => false,
                 };
                 out.push(if blank && byte != b'\n' { b' ' } else { byte });
@@ -391,67 +384,192 @@ fn mask(source: &str, mode: MaskMode) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-fn push_named(
-    clause: &str,
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ModuleToken<'a> {
+    Word(&'a str),
+    Text(&'a str),
+    Punct(char),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LocatedModuleToken<'a> {
+    token: ModuleToken<'a>,
+    offset: usize,
+}
+
+fn lex_module_tokens(text: &str) -> Vec<LocatedModuleToken<'_>> {
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if byte.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if byte == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if byte == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        if matches!(byte, b'\'' | b'"' | b'`') {
+            let quote = byte;
+            i += 1;
+            let content_start = i;
+            let mut escaped = false;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    escaped = true;
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    break;
+                }
+                i += 1;
+            }
+            if quote != b'`' && !escaped {
+                tokens.push(LocatedModuleToken {
+                    token: ModuleToken::Text(&text[content_start..i.min(bytes.len())]),
+                    offset: content_start,
+                });
+            }
+            i = (i + 1).min(bytes.len());
+            continue;
+        }
+        if byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'$') {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'$'))
+            {
+                i += 1;
+            }
+            tokens.push(LocatedModuleToken {
+                token: ModuleToken::Word(&text[start..i]),
+                offset: start,
+            });
+            continue;
+        }
+        tokens.push(LocatedModuleToken {
+            token: ModuleToken::Punct(byte as char),
+            offset: i,
+        });
+        i += 1;
+    }
+    tokens
+}
+
+fn push_named_tokens(
+    clause: &[LocatedModuleToken<'_>],
     type_only: bool,
     source: &SourceLocation,
     package_name: &str,
     out: &mut Vec<TypeScriptImport>,
 ) {
-    let (Some(start), Some(end)) = (clause.find('{'), clause.rfind('}')) else {
-        return;
-    };
-    if end <= start {
-        return;
+    let mut depth = 0usize;
+    let mut item_start = 0usize;
+    for index in 0..=clause.len() {
+        let separator = index == clause.len()
+            || matches!(clause[index].token, ModuleToken::Punct(','))
+            || matches!(clause[index].token, ModuleToken::Punct('}') if depth == 1);
+        if matches!(
+            clause.get(index).map(|token| token.token),
+            Some(ModuleToken::Punct('{'))
+        ) {
+            depth += 1;
+            item_start = index + 1;
+            continue;
+        }
+        if !separator {
+            continue;
+        }
+        let words: Vec<&str> = clause[item_start..index]
+            .iter()
+            .filter_map(|token| match token.token {
+                ModuleToken::Word(word) => Some(word),
+                _ => None,
+            })
+            .collect();
+        if let Some(imported) = words.first() {
+            let local = if words.len() == 3 && words[1] == "as" {
+                words[2]
+            } else {
+                imported
+            };
+            out.push(TypeScriptImport {
+                package_name: package_name.to_string(),
+                imported_name: Some((*imported).to_string()),
+                local_name: Some(local.to_string()),
+                kind: TypeScriptImportKind::Named,
+                type_only,
+                source: source.clone(),
+            });
+        }
+        if matches!(
+            clause.get(index).map(|token| token.token),
+            Some(ModuleToken::Punct('}'))
+        ) {
+            depth = depth.saturating_sub(1);
+        }
+        item_start = index + 1;
     }
-    for item in clause[start + 1..end]
-        .split(',')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-    {
-        let parts: Vec<_> = item.split_whitespace().collect();
-        let imported = parts[0];
-        let local = if parts.len() == 3 && parts[1] == "as" {
-            parts[2]
-        } else {
-            imported
-        };
+}
+
+fn parse_import_clause(
+    clause: &[LocatedModuleToken<'_>],
+    type_only: bool,
+    source: &SourceLocation,
+    package_name: &str,
+    out: &mut Vec<TypeScriptImport>,
+) {
+    push_named_tokens(clause, type_only, source, package_name, out);
+    for window in clause.windows(3) {
+        if matches!(window[0].token, ModuleToken::Punct('*'))
+            && matches!(window[1].token, ModuleToken::Word("as"))
+            && matches!(window[2].token, ModuleToken::Word(_))
+        {
+            let ModuleToken::Word(local) = window[2].token else {
+                continue;
+            };
+            out.push(TypeScriptImport {
+                package_name: package_name.to_string(),
+                imported_name: None,
+                local_name: Some(local.to_string()),
+                kind: TypeScriptImportKind::Namespace,
+                type_only,
+                source: source.clone(),
+            });
+        }
+    }
+    let default_name = match clause.first().map(|token| token.token) {
+        Some(ModuleToken::Word("type")) => clause.get(1).and_then(|token| match token.token {
+            ModuleToken::Word(name) => Some(name),
+            _ => None,
+        }),
+        Some(ModuleToken::Word(first)) => Some(first),
+        _ => None,
+    };
+    if let Some(first) = default_name {
         out.push(TypeScriptImport {
             package_name: package_name.to_string(),
-            imported_name: Some(imported.to_string()),
-            local_name: Some(local.to_string()),
-            kind: TypeScriptImportKind::Named,
+            imported_name: Some("default".to_string()),
+            local_name: Some(first.to_string()),
+            kind: TypeScriptImportKind::Default,
             type_only,
             source: source.clone(),
         });
     }
-}
-
-fn is_module_statement_start(line: &str) -> bool {
-    let trimmed = line.trim_start();
-    trimmed == "import"
-        || trimmed.starts_with("import ")
-        || trimmed.starts_with("import{")
-        || trimmed.starts_with("import\"")
-        || trimmed.starts_with("import'")
-        || trimmed == "export"
-        || trimmed.starts_with("export ")
-        || trimmed.starts_with("export{")
-}
-
-fn import_chunks(text: &str) -> Vec<(usize, &str)> {
-    let mut chunks = Vec::new();
-    let mut start = 0;
-    let mut offset = 0;
-    for line in text.split_inclusive('\n') {
-        if offset > start && is_module_statement_start(line) {
-            chunks.push((start, &text[start..offset]));
-            start = offset;
-        }
-        offset += line.len();
-    }
-    chunks.push((start, &text[start..]));
-    chunks
 }
 
 fn scan_imports_for_package(
@@ -459,105 +577,123 @@ fn scan_imports_for_package(
     base: &SourceLocation,
     package_name: &str,
 ) -> Vec<TypeScriptImport> {
-    let cleaned = mask(text, MaskMode::BlankTemplates);
+    let tokens = lex_module_tokens(text);
     let mut out = Vec::new();
-    for (chunk_offset, chunk) in import_chunks(&cleaned) {
-        let normalized = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
-        let source = located(base, Some(line_at(&cleaned, chunk_offset)));
-        let markers = [
-            format!("from \"{package_name}\""),
-            format!("from '{package_name}'"),
-        ];
-        for marker in markers {
-            let mut search_offset = 0;
-            while let Some(relative_marker) = normalized[search_offset..].find(&marker) {
-                let marker_start = search_offset + relative_marker;
-                let Some(start) = normalized[..marker_start].rfind("import ") else {
-                    break;
-                };
-                let mut clause = normalized[start + 7..marker_start].trim();
-                let type_only = clause.starts_with("type ");
-                if type_only {
-                    clause = clause.trim_start_matches("type ").trim();
-                }
-                push_named(clause, type_only, &source, package_name, &mut out);
-                let words: Vec<_> = clause.split_whitespace().collect();
-                if let Some(namespace) = words
-                    .windows(3)
-                    .find(|w| w[0] == "*" && w[1] == "as")
-                    .map(|w| w[2])
+    let mut i = 0;
+    while i < tokens.len() {
+        let ModuleToken::Word(keyword) = tokens[i].token else {
+            i += 1;
+            continue;
+        };
+        if keyword == "require" {
+            if matches!(
+                tokens.get(i + 1).map(|token| token.token),
+                Some(ModuleToken::Punct('('))
+            ) && matches!(
+                tokens.get(i + 3).map(|token| token.token),
+                Some(ModuleToken::Punct(')'))
+            ) {
+                if let Some(ModuleToken::Text(package)) = tokens.get(i + 2).map(|token| token.token)
                 {
-                    out.push(TypeScriptImport {
-                        package_name: package_name.to_string(),
-                        imported_name: None,
-                        local_name: Some(namespace.trim_end_matches(',').to_string()),
-                        kind: TypeScriptImportKind::Namespace,
-                        type_only,
-                        source: source.clone(),
-                    });
+                    if package == package_name {
+                        out.push(TypeScriptImport {
+                            package_name: package_name.to_string(),
+                            imported_name: None,
+                            local_name: None,
+                            kind: TypeScriptImportKind::Require,
+                            type_only: false,
+                            source: located(base, Some(line_at(text, tokens[i].offset))),
+                        });
+                    }
                 }
-                let first = clause.split(',').next().unwrap_or("").trim();
-                if !first.is_empty() && !first.starts_with('{') && !first.starts_with('*') {
-                    out.push(TypeScriptImport {
-                        package_name: package_name.to_string(),
-                        imported_name: Some("default".to_string()),
-                        local_name: Some(first.to_string()),
-                        kind: TypeScriptImportKind::Default,
-                        type_only,
-                        source: source.clone(),
-                    });
-                }
-                search_offset = marker_start + marker.len();
             }
+            i += 1;
+            continue;
         }
-        let compact: String = normalized.chars().filter(|c| !c.is_whitespace()).collect();
-        for (needle, kind) in [
-            (
-                format!("import(\"{package_name}\")"),
-                TypeScriptImportKind::Dynamic,
-            ),
-            (
-                format!("import('{package_name}')"),
-                TypeScriptImportKind::Dynamic,
-            ),
-            (
-                format!("require(\"{package_name}\")"),
-                TypeScriptImportKind::Require,
-            ),
-            (
-                format!("require('{package_name}')"),
-                TypeScriptImportKind::Require,
-            ),
-        ] {
-            if compact.contains(&needle) {
-                out.push(TypeScriptImport {
-                    package_name: package_name.to_string(),
-                    imported_name: None,
-                    local_name: None,
-                    kind,
-                    type_only: false,
-                    source: source.clone(),
-                });
-            }
+        if keyword != "import" {
+            i += 1;
+            continue;
         }
-        for needle in [
-            format!("import\"{package_name}\""),
-            format!("import'{package_name}'"),
-        ] {
-            if compact.starts_with(&needle) {
+        let source = located(base, Some(line_at(text, tokens[i].offset)));
+        if let Some(ModuleToken::Text(package)) = tokens.get(i + 1).map(|token| token.token) {
+            if package == package_name {
                 out.push(TypeScriptImport {
                     package_name: package_name.to_string(),
                     imported_name: None,
                     local_name: None,
                     kind: TypeScriptImportKind::SideEffect,
                     type_only: false,
-                    source: source.clone(),
+                    source,
                 });
             }
+            i += 2;
+            continue;
+        }
+        if matches!(
+            tokens.get(i + 1).map(|token| token.token),
+            Some(ModuleToken::Punct('('))
+        ) {
+            if let Some(ModuleToken::Text(package)) = tokens.get(i + 2).map(|token| token.token) {
+                if package == package_name {
+                    out.push(TypeScriptImport {
+                        package_name: package_name.to_string(),
+                        imported_name: None,
+                        local_name: None,
+                        kind: TypeScriptImportKind::Dynamic,
+                        type_only: false,
+                        source,
+                    });
+                }
+            }
+            i += 1;
+            continue;
+        }
+        let mut type_only = false;
+        let mut clause_start = i + 1;
+        if matches!(
+            tokens.get(clause_start).map(|token| token.token),
+            Some(ModuleToken::Word("type"))
+        ) {
+            type_only = true;
+            clause_start += 1;
+        }
+        let mut depth = 0usize;
+        let mut from = None;
+        let mut j = clause_start;
+        while j < tokens.len() {
+            match tokens[j].token {
+                ModuleToken::Punct('{') => depth += 1,
+                ModuleToken::Punct('}') => depth = depth.saturating_sub(1),
+                ModuleToken::Word("from") if depth == 0 => {
+                    from = Some(j);
+                    break;
+                }
+                ModuleToken::Word("import" | "export") | ModuleToken::Punct(';') if depth == 0 => {
+                    break;
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let Some(from) = from else {
+            i += 1;
+            continue;
+        };
+        if let Some(ModuleToken::Text(package)) = tokens.get(from + 1).map(|token| token.token) {
+            if package == package_name {
+                parse_import_clause(
+                    &tokens[clause_start..from],
+                    type_only,
+                    &source,
+                    package_name,
+                    &mut out,
+                );
+            }
+            i = from + 2;
+        } else {
+            i += 1;
         }
     }
-    out.sort();
-    out.dedup();
     out
 }
 
@@ -585,7 +721,7 @@ fn scan_runtime(path: &str, text: &str, base: &SourceLocation) -> Vec<TypeScript
     if name.starts_with("webpack.config.") {
         found.push(TypeScriptRuntimeSignal::Webpack);
     }
-    let code = mask(text, MaskMode::Blank);
+    let code = mask(text, true);
     if ["window", "document", "navigator"]
         .iter()
         .any(|id| has_identifier(&code, id))

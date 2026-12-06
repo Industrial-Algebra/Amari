@@ -20,12 +20,15 @@ The release identity is `@industrialalgebra/amari-wasm`. Because that package
 does not yet exist on npm, its first approved publication is a **manual 2FA
 bootstrap** from the generated `amari-wasm/pkg/` artifact, not the source
 manifest directory. Do not dispatch the workflow or attempt OIDC publication
-before that package exists. After explicit Gate B approval, inspect and
-publish that artifact with public access:
+before that package exists. Before Gate B, inspect the artifact and record its
+hash and dry-run contents; after approval, publish that exact artifact with
+public access:
 
 ```bash
 cd amari-wasm/pkg
+# Before Gate B:
 npm pack --ignore-scripts --dry-run --json
+# After Gate B approval:
 npm publish --ignore-scripts --access public
 ```
 
@@ -45,12 +48,12 @@ Later releases then use the same OIDC pipeline as Ijima. The bootstrap and the
 trusted-publisher configuration are separate operator-gated actions; this guide
 does not claim either has occurred.
 
-Before any subsequent OIDC dispatch, the operator must verify that the
-trusted-publisher link is present and exactly matches this repository and
-workflow. Gate B also requires an artifact preflight: package name/version,
-registry state, archive hash, and the dry-run file list (including JavaScript,
-WASM, and declarations) must be reviewed before publication. A configured link
-alone is not publication approval.
+Before any subsequent OIDC dispatch **or npm-enabled tag push**, the operator
+must verify that the trusted-publisher link is present and exactly matches this
+repository and workflow. Gate B also requires an artifact preflight: package
+name/version, registry state, archive hash, and the dry-run file list
+(including JavaScript, WASM, and declarations) must be reviewed **before**
+approval. A configured link alone is not publication approval.
 
 npm does not validate the configuration when saving, so double-check each
 field. Trusted publishing requires GitHub-hosted runners, Node >= 22.14.0,
@@ -85,9 +88,12 @@ git diff --exit-code
 ```
 
 Build and inspect the web, Node, and bundler artifacts and require every
-generated package name to be `@industrialalgebra/amari-wasm`. Release merges,
-tags, workflow dispatch, and publication remain operator Gates A/B; a script or
-green check does not grant publication approval.
+generated package name to be `@industrialalgebra/amari-wasm`. Before Gate B,
+run `npm pack --ignore-scripts --dry-run --json` in `amari-wasm/pkg`, record the
+archive hash and file list, and verify JavaScript, WASM, and declarations are
+present. Release merges, tags, workflow dispatch, and publication remain
+operator Gates A/B; a script or green check does not grant publication
+approval.
 
 ### Manual Workflow Dispatch
 

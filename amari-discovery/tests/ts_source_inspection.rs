@@ -167,18 +167,30 @@ fn semicolonless_side_effect_imports_are_all_retained() {
         temp.path().join("src/side-effects.ts"),
         r#"import "@justinelliottcobb/amari-wasm"
 import "@industrialalgebra/amari-wasm"
+import "@justinelliottcobb/amari-wasm"; import "@industrialalgebra/amari-wasm";
+import
+  "@justinelliottcobb/amari-wasm";
 "#,
     )
     .unwrap();
     let inspection = inspect(temp.path(), &InspectionLimits::default());
 
-    for package_name in [
-        "@justinelliottcobb/amari-wasm",
-        "@industrialalgebra/amari-wasm",
+    for (package_name, minimum) in [
+        ("@justinelliottcobb/amari-wasm", 3),
+        ("@industrialalgebra/amari-wasm", 2),
     ] {
-        assert!(inspection.imports.iter().any(|import| {
-            import.package_name == package_name && import.kind == TypeScriptImportKind::SideEffect
-        }));
+        let count = inspection
+            .imports
+            .iter()
+            .filter(|import| {
+                import.package_name == package_name
+                    && import.kind == TypeScriptImportKind::SideEffect
+            })
+            .count();
+        assert!(
+            count >= minimum,
+            "{package_name}: expected at least {minimum}, got {count}"
+        );
     }
 }
 
@@ -189,15 +201,24 @@ fn reexports_and_template_text_do_not_create_import_evidence() {
         temp.path().join("src/not-imports.ts"),
         r#"export { LegacyThing } from "@justinelliottcobb/amari-wasm";
 const text = `import { NewThing } from "@industrialalgebra/amari-wasm"`;
+import { GoodThing } from "@justinelliottcobb/amari-wasm"; export { BadThing } from "@industrialalgebra/amari-wasm";
+const quoted = "import { FakeThing } from '@industrialalgebra/amari-wasm'";
 "#,
     )
     .unwrap();
     let inspection = inspect(temp.path(), &InspectionLimits::default());
 
-    assert!(!inspection
+    let file_imports: Vec<_> = inspection
         .imports
         .iter()
-        .any(|import| import.source.path == "src/not-imports.ts"));
+        .filter(|import| import.source.path == "src/not-imports.ts")
+        .collect();
+    assert_eq!(file_imports.len(), 1);
+    assert_eq!(file_imports[0].imported_name.as_deref(), Some("GoodThing"));
+    assert_eq!(
+        file_imports[0].package_name,
+        "@justinelliottcobb/amari-wasm"
+    );
 }
 
 #[test]
