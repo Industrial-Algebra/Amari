@@ -89,6 +89,41 @@ backward-search and residual-replay traces. The source link is used until the
 updated suite is deployed and verified. The suite does not claim live
 WebAssembly rewrite bindings.
 
+## Audit and correctness programme (0.25.0)
+
+Thue's rewrite surface lands on top of a correctness-first audit programme
+that has run since 2026-09-19 alongside 0.25 development: audit first; fixes
+ship only as separately reviewed, operator-approved contracts; every
+implementation runs a TDD loop with independent execution review; and the
+operator merges every PR. Review convergence means zero unresolved P1/P2
+findings — every round of every loop in this cycle found real defects, and
+none were waived.
+
+What 0.25.0 carries from the programme:
+
+- **Core foundations** ([audit](docs/audits/2026-09-19-core-foundations.md)) —
+  finite-arithmetic contracts, metric policy, inverse/exponential law, and
+  rotor duality, each with independent-oracle gates; followed by SIMD/unsafe
+  audits, the no_std host repair, and a full-workspace Clippy sweep.
+- **Sibling remediations** — `amari-flynn` and `amari-surreal` audited and
+  remediated under their own converged contracts; wasm-bindgen exact-pinned to
+  kill catalog drift; all remediated against Rust 1.89 (MSRV) and 1.100.
+- **Holographic (VSA) remediation, H1–H5** ([audit register](docs/audits/2026-11-18-amari-holographic-audit.md)) —
+  the audit found kernel-level mathematical errors (wrong Clifford products,
+  zero-divisor inverses, a 4× power-API defect, an "attractor" that ignored
+  its input, non-portable seeds, and a false no_std promise). Five packages
+  (H1 kernel, H2 binding domain, H3 additive memory, H4 optical/Lee,
+  H5 selectors/portability) each landed as contract → TDD units → review loop.
+  Every breaking change is disclosed with a migration path: rebuild derived
+  bindings/traces from original operands in new namespaces, never rescale or
+  reinterpret stored state.
+
+The ledger, registers, contracts, and per-package evidence appendices live in
+[docs/audits](docs/audits/README.md) and [docs/plans](plans); the
+[1.0 audit](docs/1.0-audit.md) tracks the remaining census (dual, relativistic,
+tropical) toward 1.0. Migration specifics for this release are in the
+[Changelog](CHANGELOG.md) under `[Unreleased]`.
+
 ## v0.22.0 Highlights
 
 - **`amari-cgt`** is now a first-class short combinatorial game theory crate with arena-backed games, canonicalization, outcome/comparison helpers, nimbers, bounded/exact layer generation, and growth-reporting utilities.
