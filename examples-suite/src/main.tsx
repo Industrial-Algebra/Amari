@@ -29,6 +29,7 @@ import { Relativistic } from './pages/Relativistic'
 import { Network } from './pages/Network'
 import { Measure } from './pages/Measure'
 import { Holographic } from './pages/Holographic'
+import { Rewrite } from './pages/Rewrite'
 import { Optimization } from './pages/Optimization'
 import { Topology } from './pages/Topology'
 import { Dynamics } from './pages/Dynamics'
@@ -102,6 +103,10 @@ const router = createBrowserRouter([
       {
         path: "fusion",
         element: <Fusion />,
+      },
+      {
+        path: "rewrite",
+        element: <Rewrite />,
       },
       {
         path: "automata",

@@ -2,14 +2,14 @@
 
 **Comprehensive Mathematical Computing Platform with Geometric Algebra, Differential Calculus, Measure Theory, Probability Theory, Functional Analysis, Algebraic Topology, Dynamical Systems, and Vector Symbolic Architectures**
 
-A unified mathematical computing library featuring geometric algebra, differential calculus, measure theory, probability theory on geometric spaces, functional analysis (Hilbert spaces, operators, spectral theory), algebraic topology (homology, persistent homology, Morse theory), dynamical systems analysis (ODE solvers, stability, bifurcations, chaos, Lyapunov exponents), relativistic physics, tropical algebra, automatic differentiation, holographic associative memory (Vector Symbolic Architectures), optical field operations for holographic displays, term rewriting (ARS/TRS), and information geometry. The library provides multi-GPU infrastructure with intelligent workload distribution and complete WebAssembly support for browser deployment. The 0.24.0 cycle adds the agent-first `amari-discovery` runtime and canonical additive holographic `superpose`/`scale` operations while preserving the 0.23 exact rational, surcomplex, arbitrary-signature WASM, and rewrite foundations.
+A unified mathematical computing library featuring geometric algebra, differential calculus, measure theory, probability theory on geometric spaces, functional analysis (Hilbert spaces, operators, spectral theory), algebraic topology (homology, persistent homology, Morse theory), dynamical systems analysis (ODE solvers, stability, bifurcations, chaos, Lyapunov exponents), relativistic physics, tropical algebra, automatic differentiation, holographic associative memory (Vector Symbolic Architectures), optical field operations for holographic displays, first-class forward and inverse term rewriting, and information geometry. The library provides multi-GPU infrastructure with intelligent workload distribution and WebAssembly support for the currently exposed browser surface. **Amari 0.25.0 — Thue** completes the comprehensive rewrite/inverse feature branch: relational predecessors, replay certificates, residual round trips, tree automata and preimages, bounded completion and synthesis, and optional neural/geometric/holographic/Z3 evidence and guidance. Feature-branch acceptance is complete; registry publication remains blocked by the external dependencies documented below.
 
 [![Rust](https://img.shields.io/badge/Rust-1.89+-orange.svg)](https://www.rust-lang.org/)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-Ready-blue.svg)](https://webassembly.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-green.svg)](LICENSE)
 
-**[Live Examples Suite](https://amari-math.netlify.app)** | **[API Documentation](https://docs.rs/amari)** | **[MCP Server](https://github.com/justinelliottcobb/Amari-mcp)**
+**[Live Examples Suite](https://amari-math.netlify.app)** | **[Thue Rewrite Examples](https://amari-math.netlify.app/rewrite)** | **[API Documentation](https://docs.rs/amari)** | **[MCP Server](https://github.com/justinelliottcobb/Amari-mcp)**
 
 
 ## v0.23.0 Highlights
@@ -46,12 +46,16 @@ release-status caveats. The workspace and catalogs are synchronized to 0.24.0;
 source metadata alone is not proof of crates.io/npm publication, registry
 installation, or the `v0.24.0` tag.
 
-## 0.25.0 rewrite/inverse work (in flight, `[Unreleased]`)
+## Amari 0.25.0 — Thue (feature-branch complete, `[Unreleased]`)
 
-The 0.25.0 cycle expands `amari-rewrite` into a first-class inverse-rewriting
-surface. The workspace version is still 0.24.1 and every change is recorded
-under `[Unreleased]`; **this is not a shipped release**. Publication,
-packaging, registry installation, and tagging are separate Task 55/56 gates.
+Named for **Axel Thue**, whose Thue systems form a direct historical foundation
+of rewriting, the 0.25.0 cycle expands `amari-rewrite` into a first-class
+inverse-rewriting surface. Tasks 50–56 and their independent review/acceptance
+gates are complete. The workspace version is still 0.24.1 and every change is
+recorded under `[Unreleased]`; **this is not a shipped release**. Registry
+publication remains blocked pending optimizer-capable Katakuri and
+Borsalino-tensor releases and publication of the two Amari Z3 providers under
+the operator's release gates.
 
 Highlights of the source contract:
 
@@ -79,8 +83,10 @@ Highlights of the source contract:
 
 Start with the [crate README](amari-rewrite/README.md) for the feature/example
 matrix and [the inverse guide](docs/guide/amari-rewrite-inverse.md) for the
-contract details. The task-54 examples are listed there with their exact
-feature flags.
+contract details. Explore the [Thue examples suite](https://amari-math.netlify.app/rewrite)
+for real Rust source, exact commands, recorded outputs, and step-through
+backward-search and residual-replay traces. The suite does not claim live
+WebAssembly rewrite bindings.
 
 ## v0.22.0 Highlights
 
@@ -126,7 +132,7 @@ feature flags.
 - **Short Surreal Numbers** *(v0.22.0 extension focus)*: Exact dyadic arithmetic, numeric-game validation, simplest-number construction, and game/value round trips via `amari-surreal`
 - **GPU Backend Stabilization** *(v0.20.0 baseline)*: Hardware-validated WebGPU acceleration with public API tests, CPU-baseline correctness checks, benchmark/crossover documentation, and explicit GPU-backed vs GPU-recommended guidance
 - **Arbitrary-Signature GA** *(v0.23.0)*: Runtime Clifford algebra signature selection via `WasmGenericMultivector(p, q, r)` — all 84 DIM ≤ 6 signatures dispatched through a compile-time match table, with a Cayley-table fallback for larger signatures. 8 fast-path aliases cover the most common signatures (Euclidean, Minkowski, CGA, quaternion, etc.)
-- **Term Rewriting** *(v0.23.0)*: Foundational ARS/TRS term-rewriting crate with `Rewritable` traits, path replacement/traversal, substitution/matching, bounded inverse rewriting, anti-unification, and rule inference scaffolding via `amari-rewrite`
+- **Term Rewriting and Inverse Rewriting** *(0.25.0 Thue)*: Relational symbolic predecessors, backward/bidirectional witnesses, residual replay, tree automata and regular preimages, bounded Knuth–Bendix completion and synthesis, and optional neural/geometric/holographic/Z3 evidence and guidance via `amari-rewrite`
 
 ### GPU Acceleration & Multi-GPU Infrastructure
 

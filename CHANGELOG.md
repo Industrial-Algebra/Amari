@@ -37,7 +37,14 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 - Doctests for stable contracts: relational (not functional) predecessor semantics, the existential-hole distinction, residual replay authority, exact/exhaustive/partial/approximate search authority, three-valued membership, and solver outcome distinction
 - New [inverse guide](docs/guide/amari-rewrite-inverse.md) covering the closure matrix, replay certificates, completion/synthesis evidence, guidance boundaries, solver initialization, and resource/security limits; expanded crate README with the feature/example matrix, MSRV, build costs, and authority vocabulary
 - Discovery guide and executable shell examples for `amari discover` search/detail/graph/recommendation plus bounded rewrite probes; solver remains metadata-only with no discovery probe or runtime-Z3 claim
-- Scope note: this is documentation and example coverage under `[Unreleased]`. Publication, packaging, and CI matrices remain Task 55; the full feature-branch acceptance matrix (including the stale Rust 1.85 and `catalog/generated.json` references) remains Task 56. No release or publication is claimed
+- Scope note: Tasks 55 and 56 completed the publication audit and full feature-branch acceptance matrix. Registry publication remains blocked by the external dependencies recorded in the Task 55 audit; no release or publication is claimed
+
+#### Thue documentation and examples
+
+- Named the 0.25.0 rewrite/inverse cycle **Thue** for Axel Thue's foundational rewriting work, and refreshed the root README and release-facing navigation around the completed feature branch
+- Added a dedicated `/rewrite` examples-suite page with eight real Rust examples, exact Cargo commands, recorded outputs, and accessible step-through backward-search and residual-replay traces
+- The suite explicitly presents recorded Rust execution; it does not emulate rewriting in TypeScript or claim live WebAssembly bindings
+- Feature-branch audit and acceptance evidence is complete in [the Task 55 gate audit](docs/releases/v0.25.0-rewrite-feature-gates.md) and [Task 56 acceptance record](docs/releases/v0.25.0-rewrite-feature-acceptance.md). External registry blockers and aggregate release gates remain separate
 
 ### Fixed
 

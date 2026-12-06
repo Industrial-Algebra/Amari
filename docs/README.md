@@ -10,14 +10,20 @@ This directory contains comprehensive documentation for the Amari mathematical c
 - **[Changelog](../CHANGELOG.md)** - Version history and changes
 - **[Version Management](../VERSION_MANAGEMENT.md)** - Version synchronization procedures
 - **[Amari Discovery Guide](guide/amari-discovery.md)** - Human and agent discovery, planning, probes, protocol, privacy, and contributor workflows
+- **[Amari Rewrite Inverse Guide](guide/amari-rewrite-inverse.md)** - Thue 0.25.0 predecessor, replay, preimage, completion, synthesis, guidance, and solver contracts
+- **[Thue Rewrite Examples](https://amari-math.netlify.app/rewrite)** - Real Rust source, exact commands, recorded outputs, and step-through traces
 
 ### 📘 Guides
 
 - **[Amari Discovery](guide/amari-discovery.md)** - Complete `amari` command workflow and safety model for the 0.24.0 discovery runtime
+- **[Amari Rewrite Inverse](guide/amari-rewrite-inverse.md)** - Complete Thue rewrite/inverse source contract and runnable-example links
 
 ### 📦 Releases
 
 Current release process documentation:
+
+- **[v0.25.0 Thue Feature-Gate Audit](releases/v0.25.0-rewrite-feature-gates.md)** - Dependency, packaging, and CI audit with explicit registry blockers
+- **[v0.25.0 Thue Feature-Branch Acceptance](releases/v0.25.0-rewrite-feature-acceptance.md)** - Full Rust 1.89 feature, workspace, property, catalog, and discovery evidence
 
 - **[v0.9.8 Release Process](releases/RELEASE_PROCESS_v0.9.8.md)** - Current release procedures and lessons learned
 - **[v0.24.0 Aggregate Release Gates](releases/v0.24.0-aggregate-release-gates.md)** - Feature-branch evidence, hold conditions, publication order, verified packaging, and post-publication acceptance

@@ -1,10 +1,16 @@
-# amari-rewrite inverse guide (0.25)
+# amari-rewrite inverse guide (0.25.0 Thue)
 
-This guide describes the 0.25 inverse-rewriting surface of `amari-rewrite`.
-The workspace version is 0.24.1 and the 0.25 work is in flight under
-`[Unreleased]`; this document describes source-contract behavior, not a
-published release. Publication, packaging, registry installation, and tagging
-remain Task 55/56 gates.
+This guide describes the 0.25.0 Thue inverse-rewriting surface of
+`amari-rewrite`. Tasks 50–56 are merged and feature-branch acceptance is
+complete. The workspace version remains 0.24.1 under `[Unreleased]`; this
+document describes source-contract behavior, not a published release. External
+Katakuri, Borsalino-tensor, and Z3-provider registry blockers remain under the
+operator's release gates.
+
+For a guided presentation of real Rust source, exact commands, and recorded
+traces, see the [Thue examples suite](https://amari-math.netlify.app/rewrite).
+The browser page does not execute `amari-rewrite` or claim WebAssembly
+bindings.
 
 Every `bash` block below runs from the Amari workspace root against this
 checkout. `text` blocks are not runnable as written.
