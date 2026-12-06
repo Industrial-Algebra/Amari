@@ -35,7 +35,7 @@ pub struct NpmPackage {
     pub name: Option<String>,
     /// Optional npm package version.
     pub version: Option<String>,
-    /// Direct `@justinelliottcobb/amari-wasm` declarations.
+    /// Direct legacy or industrial-algebra Amari WASM declarations.
     pub dependencies: Vec<NpmDependencyEvidence>,
     /// Provenance of `package.json`.
     pub source: NpmSource,

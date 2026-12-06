@@ -28,8 +28,10 @@ use crate::inspect::{
 };
 use crate::{CapabilityId, Catalog};
 
-const AMARI_PACKAGE: &str = "@justinelliottcobb/amari-wasm";
-const DECLARATION_PATH: &str = "node_modules/@justinelliottcobb/amari-wasm/amari_wasm.d.ts";
+const AMARI_PACKAGES: [&str; 2] = [
+    "@justinelliottcobb/amari-wasm",
+    "@industrialalgebra/amari-wasm",
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CandidateKind {
@@ -120,20 +122,23 @@ fn collect_candidates(
             kind: CandidateKind::Source,
         });
     }
-    let has_amari = npm
-        .package
-        .dependencies
-        .iter()
-        .any(|dependency| dependency.package_name == AMARI_PACKAGE);
-    if has_amari {
-        if DECLARATION_PATH.split('/').count() as u64 > limits.max_traversal_depth {
-            depth_pruned.set(true);
-        } else {
-            candidates.push(Candidate {
-                relative: DECLARATION_PATH.to_string(),
-                absolute: root.join(DECLARATION_PATH),
-                kind: CandidateKind::Declaration,
-            });
+    for package_name in AMARI_PACKAGES {
+        let has_amari = npm
+            .package
+            .dependencies
+            .iter()
+            .any(|dependency| dependency.package_name == package_name);
+        if has_amari {
+            let declaration_path = format!("node_modules/{package_name}/amari_wasm.d.ts");
+            if declaration_path.split('/').count() as u64 > limits.max_traversal_depth {
+                depth_pruned.set(true);
+            } else {
+                candidates.push(Candidate {
+                    relative: declaration_path.clone(),
+                    absolute: root.join(&declaration_path),
+                    kind: CandidateKind::Declaration,
+                });
+            }
         }
     }
     candidates.sort_by(|a, b| a.relative.cmp(&b.relative));
@@ -150,7 +155,7 @@ enum OpenOutcome {
 }
 
 #[cfg(unix)]
-fn open_declaration(root: &Path) -> std::io::Result<OpenOutcome> {
+fn open_declaration(root: &Path, relative: &str) -> std::io::Result<OpenOutcome> {
     use rustix::fs::{open, openat, Mode, OFlags};
 
     let mut directory = open(
@@ -158,7 +163,7 @@ fn open_declaration(root: &Path) -> std::io::Result<OpenOutcome> {
         OFlags::DIRECTORY | OFlags::NONBLOCK | OFlags::RDONLY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
-    for component in ["node_modules", "@justinelliottcobb", "amari-wasm"] {
+    for component in relative.trim_end_matches("/amari_wasm.d.ts").split('/') {
         directory = match openat(
             &directory,
             component,
@@ -198,9 +203,9 @@ fn open_declaration(root: &Path) -> std::io::Result<OpenOutcome> {
 }
 
 #[cfg(not(unix))]
-fn open_declaration(root: &Path) -> std::io::Result<OpenOutcome> {
+fn open_declaration(root: &Path, relative: &str) -> std::io::Result<OpenOutcome> {
     let mut current = root.to_path_buf();
-    for component in ["node_modules", "@justinelliottcobb", "amari-wasm"] {
+    for component in relative.trim_end_matches("/amari_wasm.d.ts").split('/') {
         current.push(component);
         match std::fs::symlink_metadata(&current) {
             Ok(metadata) if metadata.file_type().is_symlink() => return Ok(OpenOutcome::Symlink),
@@ -222,7 +227,7 @@ fn open_declaration(root: &Path) -> std::io::Result<OpenOutcome> {
 
 fn open_candidate(root: &Path, candidate: &Candidate) -> std::io::Result<OpenOutcome> {
     if candidate.kind == CandidateKind::Declaration {
-        return open_declaration(root);
+        return open_declaration(root, &candidate.relative);
     }
     match nofollow_open_readonly(&candidate.absolute) {
         Ok(NofollowResult::Opened(file)) => Ok(OpenOutcome::Opened(file)),
@@ -378,6 +383,7 @@ fn push_named(
     clause: &str,
     type_only: bool,
     source: &SourceLocation,
+    package_name: &str,
     out: &mut Vec<TypeScriptImport>,
 ) {
     let (Some(start), Some(end)) = (clause.find('{'), clause.rfind('}')) else {
@@ -399,7 +405,7 @@ fn push_named(
             imported
         };
         out.push(TypeScriptImport {
-            package_name: AMARI_PACKAGE.to_string(),
+            package_name: package_name.to_string(),
             imported_name: Some(imported.to_string()),
             local_name: Some(local.to_string()),
             kind: TypeScriptImportKind::Named,
@@ -409,7 +415,11 @@ fn push_named(
     }
 }
 
-fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
+fn scan_imports_for_package(
+    text: &str,
+    base: &SourceLocation,
+    package_name: &str,
+) -> Vec<TypeScriptImport> {
     let cleaned = mask(text, false);
     let mut out = Vec::new();
     let mut offset = 0;
@@ -417,8 +427,8 @@ fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
         let normalized = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
         let source = located(base, Some(line_at(&cleaned, offset)));
         let markers = [
-            format!("from \"{AMARI_PACKAGE}\""),
-            format!("from '{AMARI_PACKAGE}'"),
+            format!("from \"{package_name}\""),
+            format!("from '{package_name}'"),
         ];
         if let Some(start) = normalized.find("import ") {
             let statement = &normalized[start..];
@@ -428,7 +438,7 @@ fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
                 if type_only {
                     clause = clause.trim_start_matches("type ").trim();
                 }
-                push_named(clause, type_only, &source, &mut out);
+                push_named(clause, type_only, &source, package_name, &mut out);
                 let words: Vec<_> = clause.split_whitespace().collect();
                 if let Some(namespace) = words
                     .windows(3)
@@ -436,7 +446,7 @@ fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
                     .map(|w| w[2])
                 {
                     out.push(TypeScriptImport {
-                        package_name: AMARI_PACKAGE.to_string(),
+                        package_name: package_name.to_string(),
                         imported_name: None,
                         local_name: Some(namespace.trim_end_matches(',').to_string()),
                         kind: TypeScriptImportKind::Namespace,
@@ -447,7 +457,7 @@ fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
                 let first = clause.split(',').next().unwrap_or("").trim();
                 if !first.is_empty() && !first.starts_with('{') && !first.starts_with('*') {
                     out.push(TypeScriptImport {
-                        package_name: AMARI_PACKAGE.to_string(),
+                        package_name: package_name.to_string(),
                         imported_name: Some("default".to_string()),
                         local_name: Some(first.to_string()),
                         kind: TypeScriptImportKind::Default,
@@ -460,25 +470,25 @@ fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
         let compact: String = normalized.chars().filter(|c| !c.is_whitespace()).collect();
         for (needle, kind) in [
             (
-                format!("import(\"{AMARI_PACKAGE}\")"),
+                format!("import(\"{package_name}\")"),
                 TypeScriptImportKind::Dynamic,
             ),
             (
-                format!("import('{AMARI_PACKAGE}')"),
+                format!("import('{package_name}')"),
                 TypeScriptImportKind::Dynamic,
             ),
             (
-                format!("require(\"{AMARI_PACKAGE}\")"),
+                format!("require(\"{package_name}\")"),
                 TypeScriptImportKind::Require,
             ),
             (
-                format!("require('{AMARI_PACKAGE}')"),
+                format!("require('{package_name}')"),
                 TypeScriptImportKind::Require,
             ),
         ] {
             if compact.contains(&needle) {
                 out.push(TypeScriptImport {
-                    package_name: AMARI_PACKAGE.to_string(),
+                    package_name: package_name.to_string(),
                     imported_name: None,
                     local_name: None,
                     kind,
@@ -488,12 +498,12 @@ fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
             }
         }
         for needle in [
-            format!("import\"{AMARI_PACKAGE}\""),
-            format!("import'{AMARI_PACKAGE}'"),
+            format!("import\"{package_name}\""),
+            format!("import'{package_name}'"),
         ] {
             if compact.starts_with(&needle) {
                 out.push(TypeScriptImport {
-                    package_name: AMARI_PACKAGE.to_string(),
+                    package_name: package_name.to_string(),
                     imported_name: None,
                     local_name: None,
                     kind: TypeScriptImportKind::SideEffect,
@@ -503,6 +513,16 @@ fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
             }
         }
         offset += chunk.len();
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn scan_imports(text: &str, base: &SourceLocation) -> Vec<TypeScriptImport> {
+    let mut out = Vec::new();
+    for package_name in AMARI_PACKAGES {
+        out.extend(scan_imports_for_package(text, base, package_name));
     }
     out.sort();
     out.dedup();

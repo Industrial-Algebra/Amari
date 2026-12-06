@@ -103,6 +103,29 @@ fn write_lock(root: &Path, lockfile_version: u64, resolved_version: &str) {
     .unwrap();
 }
 
+fn write_scoped_project(
+    root: &Path,
+    package: &str,
+    schema: u64,
+    declared_version: &str,
+    resolved_version: &str,
+) {
+    fs::write(
+        root.join("package.json"),
+        format!(
+            r#"{{"name":"scoped-project","version":"1.0.0","dependencies":{{"{package}":"{declared_version}"}}}}"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("package-lock.json"),
+        format!(
+            r#"{{"name":"scoped-project","version":"1.0.0","lockfileVersion":{schema},"packages":{{"":{{"dependencies":{{"{package}":"{declared_version}"}}}},"node_modules/{package}":{{"version":"{resolved_version}"}}}},"dependencies":{{"{package}":{{"version":"{resolved_version}"}}}}}}"#
+        ),
+    )
+    .unwrap();
+}
+
 #[test]
 fn current_manifest_and_v3_lock_resolve_applicable_wasm_package() {
     let temp = materialize_current();
@@ -419,4 +442,79 @@ fn capabilities_scope_names_only_the_npm_typescript_inspector() {
     assert!(!ids
         .iter()
         .any(|id| id.contains("yarn") || id.contains("pnpm")));
+}
+
+#[test]
+fn industrial_scope_manifest_and_lock_resolve_applicable_package() {
+    let version = amari_discovery::Catalog::embedded()
+        .unwrap()
+        .version()
+        .to_string();
+    for schema in [2, 3] {
+        let temp = TempDir::new().unwrap();
+        write_scoped_project(
+            temp.path(),
+            "@industrialalgebra/amari-wasm",
+            schema,
+            &version,
+            &version,
+        );
+        let inspection = inspect_npm_project(temp.path(), &InspectionLimits::default()).unwrap();
+        let dependency = inspection
+            .package
+            .dependencies
+            .iter()
+            .find(|dependency| dependency.package_name == "@industrialalgebra/amari-wasm")
+            .unwrap();
+        assert_eq!(
+            dependency.resolved_version.as_deref(),
+            Some(version.as_str())
+        );
+        assert_eq!(dependency.compatibility.status, "applicable");
+    }
+}
+
+#[test]
+fn dual_scope_lock_resolution_preserves_package_identity() {
+    let version = amari_discovery::Catalog::embedded()
+        .unwrap()
+        .version()
+        .to_string();
+    let temp = TempDir::new().unwrap();
+    fs::write(
+        temp.path().join("package.json"),
+        format!(
+            r#"{{"name":"dual-project","dependencies":{{"{PACKAGE}":"{version}","@industrialalgebra/amari-wasm":"0.0.0"}}}}"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("package-lock.json"),
+        format!(
+            r#"{{"name":"dual-project","lockfileVersion":3,"packages":{{"node_modules/{PACKAGE}":{{"version":"{version}"}},"node_modules/@industrialalgebra/amari-wasm":{{"version":"0.0.0"}}}},"dependencies":{{"{PACKAGE}":{{"version":"{version}"}},"@industrialalgebra/amari-wasm":{{"version":"0.0.0"}}}}}}"#
+        ),
+    )
+    .unwrap();
+
+    let inspection = inspect_npm_project(temp.path(), &InspectionLimits::default()).unwrap();
+    let legacy = inspection
+        .package
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.package_name == PACKAGE)
+        .unwrap();
+    let industrial = inspection
+        .package
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.package_name == "@industrialalgebra/amari-wasm")
+        .unwrap();
+    assert_eq!(legacy.resolved_version.as_deref(), Some(version.as_str()));
+    assert_eq!(legacy.compatibility.status, "applicable");
+    assert_eq!(industrial.resolved_version.as_deref(), Some("0.0.0"));
+    assert_eq!(industrial.compatibility.status, "unknown_version");
+    assert!(!inspection.warnings.iter().any(|warning| matches!(
+        warning,
+        NpmInspectionWarning::AmbiguousLockResolution { .. }
+    )));
 }

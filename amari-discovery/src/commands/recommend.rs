@@ -7,6 +7,7 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use crate::inspect::npm::is_amari_wasm_package;
 use crate::inspect::{
     inspect_supported_project, nofollow_open_readonly, snapshot_compatibility, InspectionLimits,
     NofollowResult,
@@ -339,7 +340,7 @@ fn ranking_context(context: &PlanningContext) -> RankingContext {
     };
     let npm_current = context.snapshot.npm.as_ref().is_some_and(|npm| {
         npm.package.dependencies.iter().any(|dependency| {
-            dependency.package_name == "@justinelliottcobb/amari-wasm"
+            is_amari_wasm_package(&dependency.package_name)
                 && dependency.compatibility.status == "applicable"
         })
     });

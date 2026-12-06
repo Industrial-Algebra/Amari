@@ -19,7 +19,7 @@ const DECLARATION_PATH: &str = "node_modules/@justinelliottcobb/amari-wasm/amari
 const GOAL: &str = "compute the geometric product of multivectors in browser WebAssembly";
 const CORE_CAPABILITY: &str = "amari:amari-core:product:geometric-product";
 const CORE_PROBE: &str = "amari-probe:core:geometric-product:v1";
-const WASM_PACKAGE: &str = "@justinelliottcobb/amari-wasm";
+const WASM_PACKAGE: &str = "@industrialalgebra/amari-wasm";
 
 fn fixture_source() -> &'static Path {
     Path::new(concat!(
@@ -65,6 +65,35 @@ fn copy_and_transform(src: &Path, dst: &Path, version: &str) {
             fs::copy(source, dst.join(name)).unwrap();
         }
     }
+}
+
+fn migrate_fixture_scope(root: &Path) {
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            migrate_fixture_scope(&path);
+        } else if let Ok(contents) = fs::read_to_string(&path) {
+            let updated = contents.replace(
+                "@justinelliottcobb/amari-wasm",
+                "@industrialalgebra/amari-wasm",
+            );
+            if updated != contents {
+                fs::write(&path, updated).unwrap();
+            }
+        }
+    }
+}
+
+fn materialize_industrial_fixture(version: &str) -> TempDir {
+    let temp = materialize_fixture(version);
+    fs::rename(
+        temp.path().join("node_modules/@justinelliottcobb"),
+        temp.path().join("node_modules/@industrialalgebra"),
+    )
+    .unwrap();
+    migrate_fixture_scope(temp.path());
+    temp
 }
 
 fn tree_contents(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
@@ -172,6 +201,24 @@ fn goal_file_recommends_exact_wasm_package_symbols_probes_and_tests() {
     let serialized = serde_json::to_string(&value).unwrap();
     assert!(!serialized.contains(fixture.path().to_str().unwrap()));
     assert!(!serialized.contains("Browser-side Amari WASM integration"));
+}
+
+#[test]
+fn industrial_scope_project_recommends_the_new_package() {
+    let catalog = Catalog::embedded().unwrap();
+    let fixture = materialize_industrial_fixture(catalog.version());
+    let value = recommend_json(fixture.path(), None, Some(goal_fixture()), None);
+
+    assert_eq!(value["provenance"]["compatibility"]["status"], "applicable");
+    assert!(recommendation(&value)["preferred"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|step| {
+            step["kind"] == "dependency"
+                && step["package"] == WASM_PACKAGE
+                && step["version"] == catalog.version()
+        }));
 }
 
 #[test]
@@ -301,7 +348,7 @@ fn typescript_human_output_projects_wasm_plan_actions() {
 
     assert!(human.contains(CORE_CAPABILITY));
     assert!(human.contains(CORE_PROBE));
-    assert!(human.contains("@justinelliottcobb/amari-wasm: npm package tests"));
+    assert!(human.contains("@industrialalgebra/amari-wasm: npm package tests"));
 }
 
 #[test]

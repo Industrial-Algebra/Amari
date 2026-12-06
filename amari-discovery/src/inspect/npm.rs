@@ -43,7 +43,14 @@ use crate::inspect::{nofollow_open_readonly, NofollowResult};
 
 const PACKAGE_PATH: &str = "package.json";
 const LOCK_PATH: &str = "package-lock.json";
-const AMARI_WASM_PACKAGE: &str = "@justinelliottcobb/amari-wasm";
+pub(crate) const AMARI_WASM_PACKAGES: [&str; 2] = [
+    "@justinelliottcobb/amari-wasm",
+    "@industrialalgebra/amari-wasm",
+];
+
+pub(crate) fn is_amari_wasm_package(package_name: &str) -> bool {
+    AMARI_WASM_PACKAGES.contains(&package_name)
+}
 
 #[derive(Default)]
 struct Provenance {
@@ -192,28 +199,30 @@ fn parse_package(bytes: &[u8], catalog_version: &str) -> DiscoveryResult<NpmPack
         ("optionalDependencies", NpmDependencyKind::Optional),
         ("peerDependencies", NpmDependencyKind::Peer),
     ] {
-        let Some(requirement) = object
-            .get(section)
-            .and_then(serde_json::Value::as_object)
-            .and_then(|table| table.get(AMARI_WASM_PACKAGE))
-            .and_then(serde_json::Value::as_str)
-        else {
-            continue;
-        };
-        let declared_version = if is_safe_version_requirement(requirement) {
-            requirement.to_owned()
-        } else {
-            "unsupported".to_owned()
-        };
-        dependencies.push(NpmDependencyEvidence {
-            package_name: AMARI_WASM_PACKAGE.to_string(),
-            kind,
-            declared_version: declared_version.clone(),
-            resolved_version: None,
-            compatibility: unresolved_compatibility(&declared_version, catalog_version),
-            manifest_source: package_source.clone(),
-            lock_source: None,
-        });
+        for package_name in AMARI_WASM_PACKAGES {
+            let Some(requirement) = object
+                .get(section)
+                .and_then(serde_json::Value::as_object)
+                .and_then(|table| table.get(package_name))
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            let declared_version = if is_safe_version_requirement(requirement) {
+                requirement.to_owned()
+            } else {
+                "unsupported".to_owned()
+            };
+            dependencies.push(NpmDependencyEvidence {
+                package_name: package_name.to_string(),
+                kind,
+                declared_version: declared_version.clone(),
+                resolved_version: None,
+                compatibility: unresolved_compatibility(&declared_version, catalog_version),
+                manifest_source: package_source.clone(),
+                lock_source: None,
+            });
+        }
     }
     dependencies.sort_by_key(|dependency| dependency.kind);
     Ok(NpmPackage {
@@ -264,39 +273,47 @@ fn parse_lock(bytes: &[u8]) -> Result<NpmLock, NpmInspectionWarning> {
     }
 
     let mut versions = BTreeSet::new();
-    if let Some(resolved) = value
-        .get("packages")
-        .and_then(serde_json::Value::as_object)
-        .and_then(|packages| packages.get(&format!("node_modules/{AMARI_WASM_PACKAGE}")))
-        .and_then(serde_json::Value::as_object)
-        .and_then(|package| package.get("version"))
-        .and_then(serde_json::Value::as_str)
-    {
-        versions.insert(if is_safe_version_requirement(resolved) {
-            resolved.to_owned()
-        } else {
-            "unknown".to_owned()
-        });
-    }
-    if let Some(resolved) = value
-        .get("dependencies")
-        .and_then(serde_json::Value::as_object)
-        .and_then(|dependencies| dependencies.get(AMARI_WASM_PACKAGE))
-        .and_then(serde_json::Value::as_object)
-        .and_then(|package| package.get("version"))
-        .and_then(serde_json::Value::as_str)
-    {
-        versions.insert(if is_safe_version_requirement(resolved) {
-            resolved.to_owned()
-        } else {
-            "unknown".to_owned()
-        });
+    for package_name in AMARI_WASM_PACKAGES {
+        if let Some(resolved) = value
+            .get("packages")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|packages| packages.get(&format!("node_modules/{package_name}")))
+            .and_then(serde_json::Value::as_object)
+            .and_then(|package| package.get("version"))
+            .and_then(serde_json::Value::as_str)
+        {
+            versions.insert((
+                package_name,
+                if is_safe_version_requirement(resolved) {
+                    resolved.to_owned()
+                } else {
+                    "unknown".to_owned()
+                },
+            ));
+        }
+        if let Some(resolved) = value
+            .get("dependencies")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|dependencies| dependencies.get(package_name))
+            .and_then(serde_json::Value::as_object)
+            .and_then(|package| package.get("version"))
+            .and_then(serde_json::Value::as_str)
+        {
+            versions.insert((
+                package_name,
+                if is_safe_version_requirement(resolved) {
+                    resolved.to_owned()
+                } else {
+                    "unknown".to_owned()
+                },
+            ));
+        }
     }
 
     let packages = versions
         .into_iter()
-        .map(|version| NpmLockedPackage {
-            package_name: AMARI_WASM_PACKAGE.to_string(),
+        .map(|(package_name, version)| NpmLockedPackage {
+            package_name: package_name.to_string(),
             version,
             source: lock_source.clone(),
         })
@@ -314,23 +331,23 @@ fn resolve_dependencies(
     catalog_version: &str,
     warnings: &mut Vec<NpmInspectionWarning>,
 ) {
-    let versions: BTreeSet<&str> = lock
-        .packages
-        .iter()
-        .filter(|package| package.package_name == AMARI_WASM_PACKAGE)
-        .map(|package| package.version.as_str())
-        .collect();
-    if versions.len() > 1 {
-        warnings.push(NpmInspectionWarning::AmbiguousLockResolution {
-            package_name: AMARI_WASM_PACKAGE.to_string(),
-            version_count: versions.len(),
-        });
-        return;
-    }
-    let Some(version) = versions.first().copied() else {
-        return;
-    };
     for dependency in &mut package.dependencies {
+        let versions: BTreeSet<&str> = lock
+            .packages
+            .iter()
+            .filter(|package| package.package_name == dependency.package_name)
+            .map(|package| package.version.as_str())
+            .collect();
+        if versions.len() > 1 {
+            warnings.push(NpmInspectionWarning::AmbiguousLockResolution {
+                package_name: dependency.package_name.clone(),
+                version_count: versions.len(),
+            });
+            continue;
+        }
+        let Some(version) = versions.first().copied() else {
+            continue;
+        };
         dependency.resolved_version = Some(version.to_string());
         dependency.lock_source = Some(lock.source.clone());
         dependency.compatibility = if version == catalog_version {

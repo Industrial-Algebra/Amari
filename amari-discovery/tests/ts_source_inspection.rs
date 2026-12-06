@@ -59,6 +59,35 @@ fn copy_and_transform(src: &Path, dst: &Path, version: &str) {
     }
 }
 
+fn replace_legacy_scope(root: &Path) {
+    for entry in fs::read_dir(root).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            replace_legacy_scope(&path);
+        } else if let Ok(content) = fs::read_to_string(&path) {
+            let updated = content.replace(
+                "@justinelliottcobb/amari-wasm",
+                "@industrialalgebra/amari-wasm",
+            );
+            if updated != content {
+                fs::write(&path, updated).unwrap();
+            }
+        }
+    }
+}
+
+fn materialize_industrial_fixture() -> TempDir {
+    let temp = materialize_fixture();
+    fs::rename(
+        temp.path().join("node_modules/@justinelliottcobb"),
+        temp.path().join("node_modules/@industrialalgebra"),
+    )
+    .unwrap();
+    replace_legacy_scope(temp.path());
+    temp
+}
+
 fn inspect(root: &Path, limits: &InspectionLimits) -> amari_discovery::TypeScriptInspection {
     let npm = inspect_npm_project(root, limits).unwrap();
     let catalog = Catalog::embedded().unwrap();
@@ -87,6 +116,25 @@ fn imports_and_aliases_are_package_scoped() {
     assert!(inspection.imports.iter().all(|import| {
         import.package_name == "@justinelliottcobb/amari-wasm"
             && !import.source.content_hash.is_empty()
+    }));
+}
+
+#[test]
+fn industrial_scope_imports_and_declarations_are_recognized() {
+    let temp = materialize_industrial_fixture();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(!inspection.imports.is_empty());
+    assert!(inspection
+        .imports
+        .iter()
+        .all(|import| import.package_name == "@industrialalgebra/amari-wasm"));
+    assert!(!inspection.declaration_exports.is_empty());
+    assert!(inspection.declaration_exports.iter().all(|export| {
+        export
+            .source
+            .path
+            .starts_with("node_modules/@industrialalgebra/amari-wasm/")
     }));
 }
 

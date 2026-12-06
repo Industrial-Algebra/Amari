@@ -14,7 +14,7 @@ use crate::{
     ProbeReplayHash, ProjectKind, RankedCandidate,
 };
 
-const AMARI_WASM_PACKAGE: &str = "@justinelliottcobb/amari-wasm";
+const AMARI_WASM_PACKAGE: &str = "@industrialalgebra/amari-wasm";
 
 /// Deterministic catalog-backed candidate-plan generator.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

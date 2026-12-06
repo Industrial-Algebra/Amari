@@ -14,15 +14,25 @@ required once the package is linked on npmjs.com (see below). The legacy
 `NPM_TOKEN` secret (classic token) is unused; npm revoked classic tokens in
 the granular-token transition.
 
-### npm Trusted Publishing (one-time setup)
+### npm Trusted Publishing (bootstrap, then OIDC)
 
-On npmjs.com, for `@justinelliottcobb/amari-wasm`: **Settings → Trusted
-Publishers → GitHub Actions** with:
+The release identity is `@industrialalgebra/amari-wasm`. Because that package
+does not yet exist on npm, its first approved publication is a **manual 2FA
+bootstrap** from a verified artifact. Do not dispatch the workflow or attempt
+OIDC publication before that package exists.
+
+After the bootstrap publication, configure npmjs.com for
+`@industrialalgebra/amari-wasm`: **Settings → Trusted Publishers → GitHub
+Actions** with:
 
 - Repository owner: `Industrial-Algebra`
 - Repository: `Amari`
 - Workflow filename: `publish.yml` (exact, case-sensitive, include `.yml`)
 - Environment: leave blank
+
+Later releases then use the same OIDC pipeline as Ijima. The bootstrap and the
+trusted-publisher configuration are separate operator-gated actions; this guide
+does not claim either has occurred.
 
 npm does not validate the configuration when saving, so double-check each
 field. Trusted publishing requires GitHub-hosted runners, Node >= 22.14.0,
@@ -85,19 +95,19 @@ The workflow publishes crates in dependency order:
    - Web (`pkg/`)
    - Node.js (`pkg-node/`)
    - Bundler (`pkg-bundler/`)
-2. Publishes `@amari/core` to npm
+2. Publishes `@industrialalgebra/amari-wasm` to npm after the approved bootstrap
 
 ### 3. Examples Update
-After successful npm publishing:
-1. Creates new branch `update-examples-with-published-library`
-2. Updates examples suite to use published `@amari/core`
-3. Creates PR to integrate real functionality
+The migration has two stages. Stage 1 changes package/pipeline identity and
+preserves current consumers. After the bootstrap package exists, stage 2
+updates consumer manifests, imports, mocks, and lockfiles to
+`@industrialalgebra/amari-wasm` and verifies clean registry installation.
 
 ## Package Information
 
 ### npm Package
-- **Name**: `@amari/core`
-- **Scope**: `@amari`
+- **Name**: `@industrialalgebra/amari-wasm`
+- **Scope**: `@industrialalgebra`
 - **Access**: Public
 - **Targets**: Web, Node.js, Bundler
 

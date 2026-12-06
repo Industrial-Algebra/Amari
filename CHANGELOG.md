@@ -21,6 +21,12 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 
 ### Added
 
+#### npm namespace migration (stage 1)
+
+- Package and publication identity moves to `@industrialalgebra/amari-wasm`; wasm-pack builds and the existing Ijima-style OIDC workflow use the new scope. The initial publication remains an operator-approved manual-2FA bootstrap, with npm trusted publishing configured only after the package exists
+- `amari-discovery` recognizes both legacy and new package identities in manifests, imports, and lockfiles while resolving each lock entry by its own package identity; newly generated plans use `@industrialalgebra/amari-wasm`
+- Version synchronization accepts either scope during transition. Consumer manifests/imports/lockfiles remain stage 2 after the bootstrap package exists; no publication or trusted-publisher configuration is claimed
+
 #### `amari-rewrite` analysis and completion (0.25.0 Cohort 6)
 
 - Metered critical-pair enumeration with typed evidence (`analysis::critical_pairs`): trivial-overlap accounting and non-left-linear rule reporting

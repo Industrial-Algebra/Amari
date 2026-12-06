@@ -40,7 +40,7 @@ The script synchronizes versions across:
 1. **Cargo workspace package/dependencies** - Main version and root internal references
 2. **Nested Cargo manifests** - Every versioned `amari-*` path dependency
 3. **JavaScript package metadata** - Published packages, examples, and package-lock root
-4. **Internal WASM requirements** - Versioned `@justinelliottcobb/amari-wasm` example dependencies
+4. **Internal WASM requirements** - Versioned `@justinelliottcobb/amari-wasm` and `@industrialalgebra/amari-wasm` dependencies during the two-stage namespace migration
 5. **Discovery catalogs** - Semantic and probe `catalog_version` values
 
 Run `./scripts/test-version-sync.sh` after changing synchronization behavior.
@@ -113,7 +113,7 @@ amari-core = { path = "amari-core", version = "0.9.3" }
 
 ```json
 {
-  "name": "@justinelliottcobb/amari-wasm",
+  "name": "@industrialalgebra/amari-wasm",
   "version": "0.9.3",
   ...
 }

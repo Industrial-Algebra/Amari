@@ -10,7 +10,7 @@ use crate::protocol::CapabilityId;
 /// Bounded TypeScript source and declaration inspection result.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TypeScriptInspection {
-    /// Package-scoped imports of `@justinelliottcobb/amari-wasm`.
+    /// Package-scoped imports of legacy or industrial-algebra Amari WASM.
     pub imports: Vec<TypeScriptImport>,
     /// Exports parsed from the installed generated declaration surface.
     pub declaration_exports: Vec<TypeScriptDeclarationExport>,
