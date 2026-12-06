@@ -28,9 +28,17 @@ public access:
 cd amari-wasm/pkg
 # Before Gate B:
 npm pack --ignore-scripts --dry-run --json
-# After Gate B approval:
-npm publish --ignore-scripts --access public
+npm pack --ignore-scripts --json
+sha256sum industrialalgebra-amari-wasm-<version>.tgz
+# Record the exact filename, hash, and dry-run file list for approval.
+# After Gate B approval, verify the same archive and hash:
+sha256sum industrialalgebra-amari-wasm-<version>.tgz
+npm publish industrialalgebra-amari-wasm-<version>.tgz \
+  --ignore-scripts --access public
 ```
+
+The approved object is the exact tarball and SHA-256, not the directory or an
+unpinned future rebuild.
 
 The dry-run must include the generated JavaScript, WASM binary, and TypeScript
 declarations as well as metadata.
@@ -91,9 +99,10 @@ Build and inspect the web, Node, and bundler artifacts and require every
 generated package name to be `@industrialalgebra/amari-wasm`. Before Gate B,
 run `npm pack --ignore-scripts --dry-run --json` in `amari-wasm/pkg`, record the
 archive hash and file list, and verify JavaScript, WASM, and declarations are
-present. Release merges, tags, workflow dispatch, and publication remain
-operator Gates A/B; a script or green check does not grant publication
-approval.
+present. Then run `npm pack --ignore-scripts --json` and pin Gate B to the exact
+tarball filename and SHA-256. Release merges, tags, workflow dispatch, and
+publication remain operator Gates A/B; a script or green check does not grant
+publication approval.
 
 ### Manual Workflow Dispatch
 
@@ -163,13 +172,10 @@ Do not use `scripts/publish-crates.sh` as a crates-only shortcut: it also
 triggers the npm publication job.
 
 ### npm
-```bash
-cd amari-wasm
-npm run build  # Build the web artifact
-# After explicit Gate B approval:
-cd pkg
-npm publish --ignore-scripts --access public
-```
+Use the exact approved tarball recipe above: build, dry-run, pack, hash, and
+review before Gate B, then verify the same filename and SHA-256 before running
+`npm publish <approved.tar.gz> --ignore-scripts --access public`. Do not publish
+the source directory or a different rebuild.
 
 ## Troubleshooting
 

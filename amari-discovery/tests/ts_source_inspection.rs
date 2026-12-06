@@ -203,6 +203,11 @@ fn reexports_and_template_text_do_not_create_import_evidence() {
 const text = `import { NewThing } from "@industrialalgebra/amari-wasm"`;
 import { GoodThing } from "@justinelliottcobb/amari-wasm"; export { BadThing } from "@industrialalgebra/amari-wasm";
 const quoted = "import { FakeThing } from '@industrialalgebra/amari-wasm'";
+const nested = `outer ${`import { NestedThing } from "@industrialalgebra/amari-wasm"`}`;
+const computed = import("@industrialalgebra/amari-wasm" + "/subpath");
+member.require("@justinelliottcobb/amari-wasm");
+member.import("@industrialalgebra/amari-wasm");
+export * from "@justinelliottcobb/amari-wasm";
 "#,
     )
     .unwrap();
@@ -245,6 +250,37 @@ import {
         import.imported_name.as_deref() == Some("LegacyThing")
             && import.package_name == "@justinelliottcobb/amari-wasm"
     }));
+}
+
+#[test]
+fn default_and_namespace_imports_do_not_emit_named_bindings() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/default-namespace.ts"),
+        r#"import DefaultThing from "@justinelliottcobb/amari-wasm";
+import * as NewThings from "@industrialalgebra/amari-wasm";
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+    let file_imports: Vec<_> = inspection
+        .imports
+        .iter()
+        .filter(|import| import.source.path == "src/default-namespace.ts")
+        .collect();
+
+    assert_eq!(file_imports.len(), 2);
+    assert!(file_imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Default
+            && import.local_name.as_deref() == Some("DefaultThing")
+    }));
+    assert!(file_imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Namespace
+            && import.local_name.as_deref() == Some("NewThings")
+    }));
+    assert!(!file_imports
+        .iter()
+        .any(|import| import.kind == TypeScriptImportKind::Named));
 }
 
 #[test]

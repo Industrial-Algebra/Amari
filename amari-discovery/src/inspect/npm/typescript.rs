@@ -397,6 +397,49 @@ struct LocatedModuleToken<'a> {
     offset: usize,
 }
 
+fn skip_quoted(bytes: &[u8], i: &mut usize, quote: u8) {
+    while *i < bytes.len() {
+        if bytes[*i] == b'\\' {
+            *i = (*i + 2).min(bytes.len());
+            continue;
+        }
+        *i += 1;
+        if bytes[*i - 1] == quote {
+            return;
+        }
+    }
+}
+
+fn skip_template_literal(bytes: &[u8], i: &mut usize) {
+    let mut interpolation_depth = 0usize;
+    while *i < bytes.len() {
+        match bytes[*i] {
+            b'\\' => *i = (*i + 2).min(bytes.len()),
+            b'`' if interpolation_depth == 0 => {
+                *i += 1;
+                return;
+            }
+            b'$' if bytes.get(*i + 1) == Some(&b'{') => {
+                interpolation_depth += 1;
+                *i += 2;
+            }
+            b'}' if interpolation_depth > 0 => {
+                interpolation_depth -= 1;
+                *i += 1;
+            }
+            b'`' => {
+                *i += 1;
+                skip_template_literal(bytes, i);
+            }
+            quote @ (b'\'' | b'"') if interpolation_depth > 0 => {
+                *i += 1;
+                skip_quoted(bytes, i, quote);
+            }
+            _ => *i += 1,
+        }
+    }
+}
+
 fn lex_module_tokens(text: &str) -> Vec<LocatedModuleToken<'_>> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
@@ -422,7 +465,12 @@ fn lex_module_tokens(text: &str) -> Vec<LocatedModuleToken<'_>> {
             i = (i + 2).min(bytes.len());
             continue;
         }
-        if matches!(byte, b'\'' | b'"' | b'`') {
+        if byte == b'`' {
+            i += 1;
+            skip_template_literal(bytes, &mut i);
+            continue;
+        }
+        if matches!(byte, b'\'' | b'"') {
             let quote = byte;
             i += 1;
             let content_start = i;
@@ -477,6 +525,12 @@ fn push_named_tokens(
     package_name: &str,
     out: &mut Vec<TypeScriptImport>,
 ) {
+    if !matches!(
+        clause.first().map(|token| token.token),
+        Some(ModuleToken::Punct('{'))
+    ) {
+        return;
+    }
     let mut depth = 0usize;
     let mut item_start = 0usize;
     for index in 0..=clause.len() {
@@ -585,6 +639,10 @@ fn scan_imports_for_package(
             i += 1;
             continue;
         };
+        if i > 0 && matches!(tokens[i - 1].token, ModuleToken::Punct('.')) {
+            i += 1;
+            continue;
+        }
         if keyword == "require" {
             if matches!(
                 tokens.get(i + 1).map(|token| token.token),
@@ -632,6 +690,9 @@ fn scan_imports_for_package(
         if matches!(
             tokens.get(i + 1).map(|token| token.token),
             Some(ModuleToken::Punct('('))
+        ) && matches!(
+            tokens.get(i + 3).map(|token| token.token),
+            Some(ModuleToken::Punct(')'))
         ) {
             if let Some(ModuleToken::Text(package)) = tokens.get(i + 2).map(|token| token.token) {
                 if package == package_name {
