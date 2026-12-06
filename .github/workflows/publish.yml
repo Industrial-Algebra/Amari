@@ -251,6 +251,18 @@ jobs:
           wasm-pack build --target nodejs --out-dir pkg-node --scope industrialalgebra
           wasm-pack build --target bundler --out-dir pkg-bundler --scope industrialalgebra
 
+      - name: Verify uploaded package identities
+        run: |
+          cd amari-wasm
+          node - <<'JS'
+          for (const dir of ['pkg', 'pkg-node', 'pkg-bundler']) {
+            const pkg = require(`./${dir}/package.json`);
+            if (pkg.name !== '@industrialalgebra/amari-wasm') {
+              throw new Error(`${dir}: unexpected package name ${pkg.name}`);
+            }
+          }
+          JS
+
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v7
         with:

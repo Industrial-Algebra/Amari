@@ -248,6 +248,34 @@ fn unresolved_compatibility(requirement: &str, catalog_version: &str) -> Compati
     }
 }
 
+fn lock_identity_supported(value: &serde_json::Value, package_name: &str) -> bool {
+    let packages_entry = value
+        .get("packages")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|packages| packages.get(&format!("node_modules/{package_name}")));
+    let dependencies_entry = value
+        .get("dependencies")
+        .and_then(serde_json::Value::as_object)
+        .and_then(|dependencies| dependencies.get(package_name));
+    for entry in [packages_entry, dependencies_entry].into_iter().flatten() {
+        if entry
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|name| name != package_name)
+        {
+            return false;
+        }
+        if entry
+            .get("version")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|version| version.starts_with("npm:"))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn parse_lock(bytes: &[u8]) -> Result<NpmLock, NpmInspectionWarning> {
     let lock_source = source(LOCK_PATH, bytes);
     if std::str::from_utf8(bytes).is_err() {
@@ -274,6 +302,9 @@ fn parse_lock(bytes: &[u8]) -> Result<NpmLock, NpmInspectionWarning> {
 
     let mut versions = BTreeSet::new();
     for package_name in AMARI_WASM_PACKAGES {
+        if !lock_identity_supported(&value, package_name) {
+            continue;
+        }
         if let Some(resolved) = value
             .get("packages")
             .and_then(serde_json::Value::as_object)

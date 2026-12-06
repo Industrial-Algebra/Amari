@@ -18,8 +18,19 @@ the granular-token transition.
 
 The release identity is `@industrialalgebra/amari-wasm`. Because that package
 does not yet exist on npm, its first approved publication is a **manual 2FA
-bootstrap** from a verified artifact. Do not dispatch the workflow or attempt
-OIDC publication before that package exists.
+bootstrap** from the generated `amari-wasm/pkg/` artifact, not the source
+manifest directory. Do not dispatch the workflow or attempt OIDC publication
+before that package exists. After explicit Gate B approval, inspect and
+publish that artifact with public access:
+
+```bash
+cd amari-wasm/pkg
+npm pack --ignore-scripts --dry-run --json
+npm publish --ignore-scripts --access public
+```
+
+The dry-run must include the generated JavaScript, WASM binary, and TypeScript
+declarations as well as metadata.
 
 After the bootstrap publication, configure npmjs.com for
 `@industrialalgebra/amari-wasm`: **Settings → Trusted Publishers → GitHub
@@ -139,8 +150,10 @@ cargo publish
 ### npm
 ```bash
 cd amari-wasm
-npm run build  # Build WASM
-npm publish    # Publish to npm
+npm run build  # Build the web artifact
+# After explicit Gate B approval:
+cd pkg
+npm publish --ignore-scripts --access public
 ```
 
 ## Troubleshooting
@@ -161,8 +174,8 @@ npm publish    # Publish to npm
 - Ensure package version is incremented
 
 **Examples update fails**
-- Check that `@amari/core` package is available on npm
-- Verify GitHub token has repository write permissions
+- Check that `@industrialalgebra/amari-wasm` is available on npm after bootstrap
+- Perform the stage-2 consumer migration manually; no automatic examples PR is promised
 
 ### Version Management
 - All Rust crates use workspace versioning
@@ -171,14 +184,14 @@ npm publish    # Publish to npm
 
 ## Next Steps
 
-After publishing:
-1. 📦 Packages are available on npm and crates.io
-2. 🔄 Examples suite PR is created automatically
-3. ✅ Merge the examples PR to complete the integration
-4. 🚀 Examples now demonstrate real Amari functionality!
+After the approved bootstrap:
+1. 📦 `@industrialalgebra/amari-wasm` is available on npm
+2. 🔄 Create the stage-2 consumer-migration PR manually
+3. ✅ Verify clean registry installs, imports, mocks, and examples
+4. 🔐 Configure npm Trusted Publishers for subsequent OIDC releases
 
 ## Monitoring
 
 - **GitHub Actions**: Monitor publishing progress
-- **npm**: Check package at https://npmjs.com/package/@amari/core
+- **npm**: Check package at https://npmjs.com/package/@industrialalgebra/amari-wasm
 - **crates.io**: Check crates at https://crates.io/search?q=amari

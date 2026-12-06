@@ -329,6 +329,44 @@ fn current_and_stale_wasm_versions_are_typed_and_still_deterministic() {
 }
 
 #[test]
+fn current_new_scope_does_not_refresh_stale_legacy_declarations() {
+    let catalog = Catalog::embedded().unwrap();
+    let fixture = materialize_fixture(catalog.version());
+    let package_path = fixture.path().join("package.json");
+    let lock_path = fixture.path().join("package-lock.json");
+    let mut package: Value = serde_json::from_slice(&fs::read(&package_path).unwrap()).unwrap();
+    package["dependencies"]["@justinelliottcobb/amari-wasm"] = json!("0.19.0");
+    fs::write(&package_path, serde_json::to_vec_pretty(&package).unwrap()).unwrap();
+    let mut lock: Value = serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+    lock["packages"][""]["dependencies"]["@justinelliottcobb/amari-wasm"] = json!("0.19.0");
+    lock["packages"]["node_modules/@justinelliottcobb/amari-wasm"]["version"] = json!("0.19.0");
+    lock["dependencies"]["@justinelliottcobb/amari-wasm"]["version"] = json!("0.19.0");
+    fs::write(&lock_path, serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+    let stale_first = recommend_json(fixture.path(), None, Some(goal_fixture()), None);
+
+    package["dependencies"]["@industrialalgebra/amari-wasm"] = json!(catalog.version());
+    fs::write(&package_path, serde_json::to_vec_pretty(&package).unwrap()).unwrap();
+    lock["packages"][""]["dependencies"]["@industrialalgebra/amari-wasm"] =
+        json!(catalog.version());
+    lock["packages"]["node_modules/@industrialalgebra/amari-wasm"] =
+        json!({"version": catalog.version()});
+    lock["dependencies"]["@industrialalgebra/amari-wasm"] = json!({"version": catalog.version()});
+    fs::write(&lock_path, serde_json::to_vec_pretty(&lock).unwrap()).unwrap();
+    let with_new_scope = recommend_json(fixture.path(), None, Some(goal_fixture()), None);
+
+    for component in ["applicability", "platform", "risk"] {
+        assert_eq!(
+            stale_first["data"]["data"]["scores"][0]["components"][component],
+            with_new_scope["data"]["data"]["scores"][0]["components"][component]
+        );
+    }
+    assert_eq!(
+        stale_first["provenance"]["compatibility"]["status"],
+        with_new_scope["provenance"]["compatibility"]["status"]
+    );
+}
+
+#[test]
 fn typescript_human_output_projects_wasm_plan_actions() {
     let version = Catalog::embedded().unwrap().version().to_owned();
     let fixture = materialize_fixture(&version);

@@ -475,6 +475,40 @@ fn industrial_scope_manifest_and_lock_resolve_applicable_package() {
 }
 
 #[test]
+fn aliased_lock_identity_is_unresolved_in_both_schemas() {
+    let version = amari_discovery::Catalog::embedded()
+        .unwrap()
+        .version()
+        .to_string();
+    for schema in [2, 3] {
+        let temp = TempDir::new().unwrap();
+        write_scoped_project(
+            temp.path(),
+            "@industrialalgebra/amari-wasm",
+            schema,
+            &version,
+            &version,
+        );
+        let lock_path = temp.path().join("package-lock.json");
+        let lock = fs::read_to_string(&lock_path).unwrap().replace(
+            &format!("\"node_modules/@industrialalgebra/amari-wasm\":{{\"version\":\"{version}\"}}"),
+            &format!("\"node_modules/@industrialalgebra/amari-wasm\":{{\"name\":\"{PACKAGE}\",\"version\":\"{version}\"}}"),
+        );
+        fs::write(&lock_path, lock).unwrap();
+
+        let inspection = inspect_npm_project(temp.path(), &InspectionLimits::default()).unwrap();
+        let dependency = inspection
+            .package
+            .dependencies
+            .iter()
+            .find(|dependency| dependency.package_name == "@industrialalgebra/amari-wasm")
+            .unwrap();
+        assert_eq!(dependency.resolved_version, None);
+        assert_eq!(dependency.compatibility.status, "unknown_version");
+    }
+}
+
+#[test]
 fn dual_scope_lock_resolution_preserves_package_identity() {
     let version = amari_discovery::Catalog::embedded()
         .unwrap()

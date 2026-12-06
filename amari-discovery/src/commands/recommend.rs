@@ -7,7 +7,7 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use crate::inspect::npm::is_amari_wasm_package;
+use crate::inspect::npm::{is_amari_wasm_package, AMARI_WASM_PACKAGES};
 use crate::inspect::{
     inspect_supported_project, nofollow_open_readonly, snapshot_compatibility, InspectionLimits,
     NofollowResult,
@@ -338,9 +338,22 @@ fn ranking_context(context: &PlanningContext) -> RankingContext {
         probe_results: context.probe_results.clone(),
         ..RankingContext::default()
     };
+    let declaration_packages: BTreeSet<&str> = context
+        .snapshot
+        .typescript
+        .as_ref()
+        .into_iter()
+        .flat_map(|typescript| &typescript.capabilities)
+        .filter_map(|evidence| {
+            AMARI_WASM_PACKAGES.into_iter().find(|package_name| {
+                evidence.source.path == format!("node_modules/{package_name}/amari_wasm.d.ts")
+            })
+        })
+        .collect();
     let npm_current = context.snapshot.npm.as_ref().is_some_and(|npm| {
         npm.package.dependencies.iter().any(|dependency| {
-            is_amari_wasm_package(&dependency.package_name)
+            declaration_packages.contains(dependency.package_name.as_str())
+                && is_amari_wasm_package(&dependency.package_name)
                 && dependency.compatibility.status == "applicable"
         })
     });

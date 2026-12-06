@@ -209,7 +209,7 @@ jobs:
           echo "🏗️ Building WASM package with wasm-pack..."
 
           # Try standard build first
-          if wasm-pack build --target web --out-dir pkg --scope amari --verbose; then
+          if wasm-pack build --target web --out-dir pkg --scope industrialalgebra --verbose; then
             echo "✅ Standard WASM build succeeded"
           else
             echo "⚠️ Standard build failed, trying alternative approaches..."
@@ -226,7 +226,7 @@ jobs:
             rustup target list --installed | grep wasm32-unknown-unknown
 
             # Try build again
-            if wasm-pack build --target web --out-dir pkg --scope amari --verbose; then
+            if wasm-pack build --target web --out-dir pkg --scope industrialalgebra --verbose; then
               echo "✅ WASM build succeeded after target reinstall"
             else
               echo "❌ WASM build failed even after target reinstall"

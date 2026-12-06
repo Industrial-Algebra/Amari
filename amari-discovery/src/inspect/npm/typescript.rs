@@ -430,10 +430,14 @@ fn scan_imports_for_package(
             format!("from \"{package_name}\""),
             format!("from '{package_name}'"),
         ];
-        if let Some(start) = normalized.find("import ") {
-            let statement = &normalized[start..];
-            if let Some(marker) = markers.iter().find_map(|marker| statement.find(marker)) {
-                let mut clause = statement[7..marker].trim();
+        for marker in markers {
+            let mut search_offset = 0;
+            while let Some(relative_marker) = normalized[search_offset..].find(&marker) {
+                let marker_start = search_offset + relative_marker;
+                let Some(start) = normalized[..marker_start].rfind("import ") else {
+                    break;
+                };
+                let mut clause = normalized[start + 7..marker_start].trim();
                 let type_only = clause.starts_with("type ");
                 if type_only {
                     clause = clause.trim_start_matches("type ").trim();
@@ -465,6 +469,7 @@ fn scan_imports_for_package(
                         source: source.clone(),
                     });
                 }
+                search_offset = marker_start + marker.len();
             }
         }
         let compact: String = normalized.chars().filter(|c| !c.is_whitespace()).collect();

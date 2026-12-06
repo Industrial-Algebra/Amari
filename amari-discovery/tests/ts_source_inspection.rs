@@ -139,6 +139,28 @@ fn industrial_scope_imports_and_declarations_are_recognized() {
 }
 
 #[test]
+fn semicolonless_imports_bind_each_clause_to_its_own_scope() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/dual.ts"),
+        r#"import { LegacyThing } from "@justinelliottcobb/amari-wasm"
+import { NewThing } from "@industrialalgebra/amari-wasm"
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("LegacyThing")
+            && import.package_name == "@justinelliottcobb/amari-wasm"
+    }));
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("NewThing")
+            && import.package_name == "@industrialalgebra/amari-wasm"
+    }));
+}
+
+#[test]
 fn javascript_tests_examples_and_vocabulary_are_classified() {
     let temp = materialize_fixture();
     let inspection = inspect(temp.path(), &InspectionLimits::default());
