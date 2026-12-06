@@ -26,14 +26,17 @@ The sequence is:
 6. 0.29.0 — audit cycle and v1 readiness re-baseline;
 7. 1.0.0 — stable release.
 
-## 0.25.0 — rewrite/inverse research (in flight)
+## 0.25.0 — Thue rewrite/inverse research (feature-branch complete)
 
-Unchanged from the prior sequence document. Symbolic relation
-authority, constrained backward/bidirectional search, tree automata and
-grammar extraction, closure theorems, bounded KB completion,
-hypothesis-directed synthesis, learned/Z3/holographic guidance, and
-discovery surfacing. The symbolic relation remains authoritative;
-learned/SMT guidance never creates rewrite transitions.
+Named for Axel Thue and the Thue-system foundations of rewriting. Symbolic
+relation authority, constrained backward/bidirectional search, tree automata
+and grammar extraction, closure theorems, bounded KB completion,
+hypothesis-directed synthesis, learned/Z3/holographic guidance, and discovery
+surfacing are implemented and have passed the Task 56 feature-branch
+acceptance matrix. The symbolic relation remains authoritative; learned/SMT
+guidance never creates rewrite transitions. Registry publication remains
+blocked by the external dependencies in the Task 55 audit, so this heading is
+not a shipped-release claim.
 
 > **Correction 2026-12-03 (0.25.0 Task 54).** Earlier wording in this
 > document named "Candle" as the neural backend. That wording is superseded:
@@ -42,14 +45,14 @@ learned/SMT guidance never creates rewrite transitions.
 > package publication). The vendored-Z3 route remains `amari-z3` /
 > `amari-z3-sys` with no host fallback on rewrite's selected route, and the
 > holographic guidance surface is unchanged in scope.
->
-> Task 54 (examples, public documentation, discovery/probe shell examples,
-> split-catalog regeneration) is implemented on its feature branch but not
-> merged in this document's status. Task 55 (publication/packaging/CI
-> matrices) and Task 56 (full feature-branch acceptance matrix, including the
-> still-stale Rust 1.85 and `catalog/generated.json` references) remain open
-> gates. Existence of the examples and docs is not a release or publication
-> claim.
+
+Tasks 54–56 are merged. The examples and public documentation, split
+catalog, publication/packaging audit, and full Rust 1.89 feature-branch
+acceptance matrix are complete. The [Thue examples suite source](../../examples-suite/src/pages/Rewrite.tsx)
+presents real Rust source, exact commands, and recorded execution rather
+than live WebAssembly rewriting. External registry blockers and aggregate
+release gates remain separate; existence of the examples, documentation,
+and feature-branch evidence is not a release or publication claim.
 
 ### Post-rewrite discovery cohort (queued)
 

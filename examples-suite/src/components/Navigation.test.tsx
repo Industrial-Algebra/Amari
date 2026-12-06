@@ -82,7 +82,6 @@ describe('Navigation', () => {
   it('links navigate to correct paths', () => {
     render(<Navigation />);
 
-    // Check that links have correct hrefs
     const geometricAlgebraLink = screen.getByText('Geometric Algebra').closest('a');
     expect(geometricAlgebraLink).toHaveAttribute('href', '/geometric-algebra');
 
@@ -91,5 +90,12 @@ describe('Navigation', () => {
 
     const surcomplexLink = screen.getByText('Rational Surcomplex').closest('a');
     expect(surcomplexLink).toHaveAttribute('href', '/surcomplex');
+  });
+
+  it('links to the Thue rewrite examples', () => {
+    render(<Navigation />);
+
+    const link = screen.getByText('Thue: Inverse Rewriting').closest('a');
+    expect(link).toHaveAttribute('href', '/rewrite');
   });
 });

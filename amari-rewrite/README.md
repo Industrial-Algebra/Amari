@@ -1,8 +1,9 @@
-# amari-rewrite
+# amari-rewrite — Thue (0.25.0)
 
 Foundational abstract and term rewriting systems for the Amari library, with a
 0.25 inverse-rewriting research surface that is explicit about what each result
-authorizes.
+authorizes. The release codename honors Axel Thue and the Thue-system
+foundations of rewriting.
 
 `amari-rewrite` is a toolkit for building and exploring rewrite systems over
 Amari-owned or user-owned data structures. The stable symbolic core is the
@@ -10,10 +11,11 @@ default surface; every solver, learned, geometric, and holographic surface is
 opt-in behind a non-default feature, and none of them ever creates a rewrite
 transition. In 0.25 the symbolic engine remains the only transition generator.
 
-> Release status: the workspace version is 0.24.1 and the 0.25 rewrite work is
-> in flight under `[Unreleased]`. Passing source checks is not proof of package
-> publication. Publication, packaging, registry installs, and tagging remain
-> separate release gates (Task 55/56 of the rewrite programme).
+> Release status: Tasks 50–56 are merged and feature-branch acceptance is
+> complete. The workspace version remains 0.24.1 under `[Unreleased]`; passing
+> source checks is not proof of package publication. Katakuri, Borsalino-tensor,
+> and the Amari Z3 providers remain external registry blockers under the
+> operator's release gates.
 
 ## Minimum supported Rust version
 
@@ -85,6 +87,11 @@ guarantee. Explicit `z3-src` overrides (for example a system source directory)
 are honored when set deliberately; offline Cargo resolution is not implied.
 
 ## Examples and exact commands
+
+The [Thue examples suite source](../examples-suite/src/pages/Rewrite.tsx) presents
+selected examples with source, exact commands, recorded outputs, and
+step-through traces. It is a presentation layer for real Rust execution, not a
+TypeScript rewrite engine or a claim of live WebAssembly bindings.
 
 The default/no-default symbolic examples need no optional backend. Every
 feature-gated example has a matching `[[example]] required-features` entry, so

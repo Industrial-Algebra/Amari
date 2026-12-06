@@ -70,6 +70,11 @@ const navigationSections: NavSection[] = [
         title: "Dynamics",
         href: "/dynamics",
         description: "Chaos, attractors, and bifurcations"
+      },
+      {
+        title: "Thue: Inverse Rewriting",
+        href: "/rewrite",
+        description: "Backward search, replay, preimages, and completion"
       }
     ]
   },
