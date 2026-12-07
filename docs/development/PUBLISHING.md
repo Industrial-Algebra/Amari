@@ -26,18 +26,26 @@ public access:
 
 ```bash
 set -euo pipefail
+VERSION="${AMARI_VERSION:?set the release version}"
+TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
 cd amari-wasm/pkg
-# Before Gate B:
 npm pack --ignore-scripts --dry-run --json
 npm pack --ignore-scripts --json
-sha256sum industrialalgebra-amari-wasm-<version>.tgz
+sha256sum "$TGZ"
 # Record the exact filename, hash, and dry-run file list for approval.
-APPROVED_SHA256=<approved-sha256>
-# After Gate B approval, require an exact digest match:
-echo "$APPROVED_SHA256  industrialalgebra-amari-wasm-<version>.tgz" \
-  | sha256sum -c -
-npm publish industrialalgebra-amari-wasm-<version>.tgz \
-  --ignore-scripts --access public
+```
+
+After Gate B approval, verify that exact artifact and publish only if the
+recorded digest matches:
+
+```bash
+set -euo pipefail
+VERSION="${AMARI_VERSION:?set the release version}"
+APPROVED_SHA256="${AMARI_APPROVED_SHA256:?set the approved archive digest}"
+TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
+cd amari-wasm/pkg
+echo "$APPROVED_SHA256  $TGZ" | sha256sum -c -
+npm publish "$TGZ" --ignore-scripts --access public
 ```
 
 The approved object is the exact tarball and SHA-256, not the directory or an
@@ -88,8 +96,10 @@ For manual publishing:
 Before any publication decision, run the current repository checks, including:
 
 ```bash
-scripts/version-sync.sh verify <version>
-python3 scripts/verify-release-metadata.py <version>
+set -euo pipefail
+AMARI_VERSION="${AMARI_VERSION:?set the release version}"
+scripts/version-sync.sh verify "$AMARI_VERSION"
+python3 scripts/verify-release-metadata.py "$AMARI_VERSION"
 python3 scripts/verify-publish-order.py
 python3 scripts/verify-publish-test-scope.py
 scripts/verify-workflow-crates.sh
@@ -163,12 +173,11 @@ If you need to publish manually:
 
 ### Crates.io
 ```bash
-# Publish individual crate
-cd amari-core
-cargo publish
-
-# Or publish another explicitly approved crate after its dependencies
-cargo publish -p <crate>
+set -euo pipefail
+# Publish an explicitly approved crate after its dependencies
+CRATE=amari-core
+cd "$CRATE"
+cargo publish -p "$CRATE"
 ```
 
 Do not use `scripts/publish-crates.sh` as a crates-only shortcut: it also

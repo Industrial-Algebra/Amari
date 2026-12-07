@@ -689,7 +689,7 @@ fn scan_imports_for_package(
                         i += 1;
                         break;
                     }
-                    ModuleToken::Word("import")
+                    ModuleToken::Word("import" | "require")
                         if depth == 0 && line_at(text, tokens[i].offset) > export_line =>
                     {
                         break;
@@ -772,7 +772,7 @@ fn scan_imports_for_package(
             Some(ModuleToken::Word("type"))
         ) && !matches!(
             tokens.get(clause_start + 1).map(|token| token.token),
-            Some(ModuleToken::Word("from"))
+            Some(ModuleToken::Word("from") | ModuleToken::Punct(','))
         ) {
             type_only = true;
             clause_start += 1;

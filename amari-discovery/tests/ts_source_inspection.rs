@@ -323,6 +323,7 @@ fn semicolonless_reexports_do_not_hide_following_imports() {
         temp.path().join("src/following-import.ts"),
         r#"export { ReexportedThing } from "@justinelliottcobb/amari-wasm"
 import { RealThing } from "@industrialalgebra/amari-wasm"
+const required = require("@industrialalgebra/amari-wasm");
 "#,
     )
     .unwrap();
@@ -336,6 +337,10 @@ import { RealThing } from "@industrialalgebra/amari-wasm"
         .imports
         .iter()
         .any(|import| import.imported_name.as_deref() == Some("ReexportedThing")));
+    assert!(inspection
+        .imports
+        .iter()
+        .any(|import| import.kind == TypeScriptImportKind::Require));
 }
 
 #[test]
@@ -345,6 +350,7 @@ fn contextual_keyword_default_bindings_are_preserved() {
         temp.path().join("src/keyword-bindings.ts"),
         r#"import type from "@justinelliottcobb/amari-wasm";
 import from from "@industrialalgebra/amari-wasm";
+import type, { NamedThing } from "@justinelliottcobb/amari-wasm";
 "#,
     )
     .unwrap();
@@ -355,6 +361,11 @@ import from from "@industrialalgebra/amari-wasm";
     }));
     assert!(inspection.imports.iter().any(|import| {
         import.kind == TypeScriptImportKind::Default && import.local_name.as_deref() == Some("from")
+    }));
+    assert!(inspection.imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Named
+            && import.imported_name.as_deref() == Some("NamedThing")
+            && !import.type_only
     }));
 }
 
