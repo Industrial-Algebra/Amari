@@ -205,6 +205,7 @@ import { GoodThing } from "@justinelliottcobb/amari-wasm"; export { BadThing } f
 const quoted = "import { FakeThing } from '@industrialalgebra/amari-wasm'";
 const nested = `outer ${`import { NestedThing } from "@industrialalgebra/amari-wasm"`}`;
 const nestedObject = `outer ${{ text: `import { NestedObjectThing } from "@industrialalgebra/amari-wasm"` }}`;
+const commentTemplate = `outer ${{ /* } */ text: `import { CommentThing } from "@industrialalgebra/amari-wasm"` }}`;
 const computed = import("@industrialalgebra/amari-wasm" + "/subpath");
 member.require("@justinelliottcobb/amari-wasm");
 member.import("@industrialalgebra/amari-wasm");
@@ -313,6 +314,48 @@ const lazy = import("@industrialalgebra/amari-wasm", { with: { type: "wasm" } })
     assert!(file_imports
         .iter()
         .any(|import| import.kind == TypeScriptImportKind::Dynamic));
+}
+
+#[test]
+fn semicolonless_reexports_do_not_hide_following_imports() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/following-import.ts"),
+        r#"export { ReexportedThing } from "@justinelliottcobb/amari-wasm"
+import { RealThing } from "@industrialalgebra/amari-wasm"
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("RealThing")
+            && import.package_name == "@industrialalgebra/amari-wasm"
+    }));
+    assert!(!inspection
+        .imports
+        .iter()
+        .any(|import| import.imported_name.as_deref() == Some("ReexportedThing")));
+}
+
+#[test]
+fn contextual_keyword_default_bindings_are_preserved() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/keyword-bindings.ts"),
+        r#"import type from "@justinelliottcobb/amari-wasm";
+import from from "@industrialalgebra/amari-wasm";
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(inspection.imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Default && import.local_name.as_deref() == Some("type")
+    }));
+    assert!(inspection.imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Default && import.local_name.as_deref() == Some("from")
+    }));
 }
 
 #[test]

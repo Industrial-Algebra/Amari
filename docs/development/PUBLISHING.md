@@ -25,6 +25,7 @@ hash and dry-run contents; after approval, publish that exact artifact with
 public access:
 
 ```bash
+set -euo pipefail
 cd amari-wasm/pkg
 # Before Gate B:
 npm pack --ignore-scripts --dry-run --json

@@ -417,6 +417,19 @@ fn skip_template_literal(bytes: &[u8], i: &mut usize) {
         steps += 1;
         let depth = stack.last_mut().expect("stack is nonempty");
         match bytes[*i] {
+            b'/' if *depth > 0 && bytes.get(*i + 1) == Some(&b'/') => {
+                *i += 2;
+                while *i < bytes.len() && bytes[*i] != b'\n' {
+                    *i += 1;
+                }
+            }
+            b'/' if *depth > 0 && bytes.get(*i + 1) == Some(&b'*') => {
+                *i += 2;
+                while *i + 1 < bytes.len() && !(bytes[*i] == b'*' && bytes[*i + 1] == b'/') {
+                    *i += 1;
+                }
+                *i = (*i + 2).min(bytes.len());
+            }
             b'\\' => *i = (*i + 2).min(bytes.len()),
             b'`' if *depth == 0 => {
                 *i += 1;
@@ -615,10 +628,12 @@ fn parse_import_clause(
         }
     }
     let default_name = match clause.first().map(|token| token.token) {
-        Some(ModuleToken::Word("type")) => clause.get(1).and_then(|token| match token.token {
-            ModuleToken::Word(name) => Some(name),
-            _ => None,
-        }),
+        Some(ModuleToken::Word("type")) if type_only => {
+            clause.get(1).and_then(|token| match token.token {
+                ModuleToken::Word(name) => Some(name),
+                _ => None,
+            })
+        }
         Some(ModuleToken::Word(first)) => Some(first),
         _ => None,
     };
@@ -755,6 +770,9 @@ fn scan_imports_for_package(
         if matches!(
             tokens.get(clause_start).map(|token| token.token),
             Some(ModuleToken::Word("type"))
+        ) && !matches!(
+            tokens.get(clause_start + 1).map(|token| token.token),
+            Some(ModuleToken::Word("from"))
         ) {
             type_only = true;
             clause_start += 1;
@@ -766,7 +784,13 @@ fn scan_imports_for_package(
             match tokens[j].token {
                 ModuleToken::Punct('{') => depth += 1,
                 ModuleToken::Punct('}') => depth = depth.saturating_sub(1),
-                ModuleToken::Word("from") if depth == 0 => {
+                ModuleToken::Word("from")
+                    if depth == 0
+                        && matches!(
+                            tokens.get(j + 1).map(|token| token.token),
+                            Some(ModuleToken::Text(_))
+                        ) =>
+                {
                     from = Some(j);
                     break;
                 }
