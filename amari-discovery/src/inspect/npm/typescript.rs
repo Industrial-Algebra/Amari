@@ -411,27 +411,34 @@ fn skip_quoted(bytes: &[u8], i: &mut usize, quote: u8) {
 }
 
 fn skip_template_literal(bytes: &[u8], i: &mut usize) {
-    let mut interpolation_depth = 0usize;
-    while *i < bytes.len() {
+    let mut stack = vec![0usize];
+    let mut steps = 0usize;
+    while !stack.is_empty() && *i < bytes.len() && steps <= bytes.len() {
+        steps += 1;
+        let depth = stack.last_mut().expect("stack is nonempty");
         match bytes[*i] {
             b'\\' => *i = (*i + 2).min(bytes.len()),
-            b'`' if interpolation_depth == 0 => {
+            b'`' if *depth == 0 => {
                 *i += 1;
-                return;
-            }
-            b'$' if bytes.get(*i + 1) == Some(&b'{') => {
-                interpolation_depth += 1;
-                *i += 2;
-            }
-            b'}' if interpolation_depth > 0 => {
-                interpolation_depth -= 1;
-                *i += 1;
+                stack.pop();
             }
             b'`' => {
                 *i += 1;
-                skip_template_literal(bytes, i);
+                stack.push(0);
             }
-            quote @ (b'\'' | b'"') if interpolation_depth > 0 => {
+            b'$' if bytes.get(*i + 1) == Some(&b'{') => {
+                *depth += 1;
+                *i += 2;
+            }
+            b'{' if *depth > 0 => {
+                *depth += 1;
+                *i += 1;
+            }
+            b'}' if *depth > 0 => {
+                *depth -= 1;
+                *i += 1;
+            }
+            quote @ (b'\'' | b'"') if *depth > 0 => {
                 *i += 1;
                 skip_quoted(bytes, i, quote);
             }
@@ -525,12 +532,13 @@ fn push_named_tokens(
     package_name: &str,
     out: &mut Vec<TypeScriptImport>,
 ) {
-    if !matches!(
-        clause.first().map(|token| token.token),
-        Some(ModuleToken::Punct('{'))
-    ) {
+    let Some(opening_brace) = clause
+        .iter()
+        .position(|token| matches!(token.token, ModuleToken::Punct('{')))
+    else {
         return;
-    }
+    };
+    let clause = &clause[opening_brace..];
     let mut depth = 0usize;
     let mut item_start = 0usize;
     for index in 0..=clause.len() {
@@ -643,6 +651,39 @@ fn scan_imports_for_package(
             i += 1;
             continue;
         }
+        if keyword == "export"
+            && matches!(
+                tokens.get(i + 1).map(|token| token.token),
+                Some(ModuleToken::Punct('{' | '*') | ModuleToken::Word("type"))
+            )
+        {
+            let export_line = line_at(text, tokens[i].offset);
+            let mut depth = 0usize;
+            i += 1;
+            while i < tokens.len() {
+                match tokens[i].token {
+                    ModuleToken::Punct('{') => {
+                        depth += 1;
+                        i += 1;
+                    }
+                    ModuleToken::Punct('}') => {
+                        depth = depth.saturating_sub(1);
+                        i += 1;
+                    }
+                    ModuleToken::Punct(';') if depth == 0 => {
+                        i += 1;
+                        break;
+                    }
+                    ModuleToken::Word("import")
+                        if depth == 0 && line_at(text, tokens[i].offset) > export_line =>
+                    {
+                        break;
+                    }
+                    _ => i += 1,
+                }
+            }
+            continue;
+        }
         if keyword == "require" {
             if matches!(
                 tokens.get(i + 1).map(|token| token.token),
@@ -692,7 +733,7 @@ fn scan_imports_for_package(
             Some(ModuleToken::Punct('('))
         ) && matches!(
             tokens.get(i + 3).map(|token| token.token),
-            Some(ModuleToken::Punct(')'))
+            Some(ModuleToken::Punct(')' | ','))
         ) {
             if let Some(ModuleToken::Text(package)) = tokens.get(i + 2).map(|token| token.token) {
                 if package == package_name {

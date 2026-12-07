@@ -31,8 +31,10 @@ npm pack --ignore-scripts --dry-run --json
 npm pack --ignore-scripts --json
 sha256sum industrialalgebra-amari-wasm-<version>.tgz
 # Record the exact filename, hash, and dry-run file list for approval.
-# After Gate B approval, verify the same archive and hash:
-sha256sum industrialalgebra-amari-wasm-<version>.tgz
+APPROVED_SHA256=<approved-sha256>
+# After Gate B approval, require an exact digest match:
+echo "$APPROVED_SHA256  industrialalgebra-amari-wasm-<version>.tgz" \
+  | sha256sum -c -
 npm publish industrialalgebra-amari-wasm-<version>.tgz \
   --ignore-scripts --access public
 ```

@@ -204,10 +204,12 @@ const text = `import { NewThing } from "@industrialalgebra/amari-wasm"`;
 import { GoodThing } from "@justinelliottcobb/amari-wasm"; export { BadThing } from "@industrialalgebra/amari-wasm";
 const quoted = "import { FakeThing } from '@industrialalgebra/amari-wasm'";
 const nested = `outer ${`import { NestedThing } from "@industrialalgebra/amari-wasm"`}`;
+const nestedObject = `outer ${{ text: `import { NestedObjectThing } from "@industrialalgebra/amari-wasm"` }}`;
 const computed = import("@industrialalgebra/amari-wasm" + "/subpath");
 member.require("@justinelliottcobb/amari-wasm");
 member.import("@industrialalgebra/amari-wasm");
 export * from "@justinelliottcobb/amari-wasm";
+export { import as ExportedThing } from "@industrialalgebra/amari-wasm";
 "#,
     )
     .unwrap();
@@ -281,6 +283,36 @@ import * as NewThings from "@industrialalgebra/amari-wasm";
     assert!(!file_imports
         .iter()
         .any(|import| import.kind == TypeScriptImportKind::Named));
+}
+
+#[test]
+fn combined_default_named_and_dynamic_options_are_preserved() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/combined.ts"),
+        r#"import DefaultThing, { NamedThing } from "@justinelliottcobb/amari-wasm";
+const lazy = import("@industrialalgebra/amari-wasm", { with: { type: "wasm" } });
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+    let file_imports: Vec<_> = inspection
+        .imports
+        .iter()
+        .filter(|import| import.source.path == "src/combined.ts")
+        .collect();
+
+    assert!(file_imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Default
+            && import.local_name.as_deref() == Some("DefaultThing")
+    }));
+    assert!(file_imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Named
+            && import.imported_name.as_deref() == Some("NamedThing")
+    }));
+    assert!(file_imports
+        .iter()
+        .any(|import| import.kind == TypeScriptImportKind::Dynamic));
 }
 
 #[test]
