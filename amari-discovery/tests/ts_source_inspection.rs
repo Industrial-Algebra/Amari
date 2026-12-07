@@ -351,6 +351,26 @@ export function load() {
 }
 
 #[test]
+fn semicolonless_reexport_does_not_hide_function_imports() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/function-after-reexport.ts"),
+        r#"export { ReexportedThing } from "@justinelliottcobb/amari-wasm"
+function load() {
+  return import("@industrialalgebra/amari-wasm");
+}
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(inspection
+        .imports
+        .iter()
+        .any(|import| import.kind == TypeScriptImportKind::Dynamic));
+}
+
+#[test]
 fn contextual_keyword_default_bindings_are_preserved() {
     let temp = materialize_fixture();
     fs::write(
@@ -360,6 +380,7 @@ import from from "@industrialalgebra/amari-wasm";
 import type, { NamedThing } from "@justinelliottcobb/amari-wasm";
 import type type from "@justinelliottcobb/amari-wasm";
 import type from from "@industrialalgebra/amari-wasm";
+import { type InlineThing } from "@justinelliottcobb/amari-wasm";
 "#,
     )
     .unwrap();
@@ -384,6 +405,11 @@ import type from from "@industrialalgebra/amari-wasm";
     assert!(inspection.imports.iter().any(|import| {
         import.kind == TypeScriptImportKind::Default
             && import.local_name.as_deref() == Some("from")
+            && import.type_only
+    }));
+    assert!(inspection.imports.iter().any(|import| {
+        import.kind == TypeScriptImportKind::Named
+            && import.imported_name.as_deref() == Some("InlineThing")
             && import.type_only
     }));
 }

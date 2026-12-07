@@ -577,17 +577,33 @@ fn push_named_tokens(
             })
             .collect();
         if let Some(imported) = words.first() {
-            let local = if words.len() == 3 && words[1] == "as" {
-                words[2]
+            let (item_type_only, imported, local) = if words.len() >= 2 && words[0] == "type" {
+                (
+                    true,
+                    words[1],
+                    if words.len() == 4 && words[2] == "as" {
+                        words[3]
+                    } else {
+                        words[1]
+                    },
+                )
             } else {
-                imported
+                (
+                    type_only,
+                    *imported,
+                    if words.len() == 3 && words[1] == "as" {
+                        words[2]
+                    } else {
+                        imported
+                    },
+                )
             };
             out.push(TypeScriptImport {
                 package_name: package_name.to_string(),
                 imported_name: Some((*imported).to_string()),
                 local_name: Some(local.to_string()),
                 kind: TypeScriptImportKind::Named,
-                type_only,
+                type_only: item_type_only,
                 source: source.clone(),
             });
         }
@@ -666,11 +682,19 @@ fn scan_imports_for_package(
                 Some(ModuleToken::Punct('{' | '*') | ModuleToken::Word("type"))
             )
         {
-            let export_line = line_at(text, tokens[i].offset);
             let mut depth = 0usize;
             i += 1;
             while i < tokens.len() {
                 match tokens[i].token {
+                    ModuleToken::Word("from")
+                        if matches!(
+                            tokens.get(i + 1).map(|token| token.token),
+                            Some(ModuleToken::Text(_))
+                        ) =>
+                    {
+                        i += 2;
+                        break;
+                    }
                     ModuleToken::Punct('{') => {
                         depth += 1;
                         i += 1;
@@ -679,13 +703,8 @@ fn scan_imports_for_package(
                         depth = depth.saturating_sub(1);
                         i += 1;
                     }
-                    ModuleToken::Punct(';') if depth == 0 => {
+                    ModuleToken::Punct(';') => {
                         i += 1;
-                        break;
-                    }
-                    ModuleToken::Word("import" | "require" | "export")
-                        if depth == 0 && line_at(text, tokens[i].offset) > export_line =>
-                    {
                         break;
                     }
                     _ => i += 1,

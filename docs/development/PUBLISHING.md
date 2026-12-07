@@ -30,8 +30,10 @@ VERSION="${AMARI_VERSION:?set the release version}"
 TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
 cd amari-wasm/pkg
 npm pack --ignore-scripts --dry-run --json
+PACK_REPORT=$(mktemp)
 rm -f "$TGZ"
-npm pack --ignore-scripts --json
+npm pack --ignore-scripts --json > "$PACK_REPORT"
+node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[0];if(r.name!=="@industrialalgebra/amari-wasm"||r.version!==process.argv[2]||r.filename!==process.argv[3])throw new Error("unexpected package identity or archive");' "$PACK_REPORT" "$VERSION" "$TGZ"
 test -f "$TGZ"
 sha256sum "$TGZ"
 # Record the exact filename, hash, and dry-run file list for approval.
