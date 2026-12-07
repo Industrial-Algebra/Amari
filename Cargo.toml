@@ -122,7 +122,7 @@ bytemuck = "1.14"
 rayon = "1.8"
 thiserror = "2.0"
 num-traits = "0.2"
-approx = "0.5"
+approx = "0.7"
 serde = { version = "1.0", features = ["derive"] }
 nalgebra = "0.35"
 rand = "0.10"
