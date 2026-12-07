@@ -123,13 +123,13 @@ publication approval.
 
 ### Manual Workflow Dispatch
 
-Only after the applicable operator approvals:
+Before dispatch or an npm-enabled tag push:
 
-1. Go to **Actions** → **Publish to npm and crates.io**
-2. Click **Run workflow**
-3. Enter the reviewed version and publishing options
-4. Verify the trusted-publisher link and complete the artifact preflight above
-5. Confirm the exact commit and artifact before running it
+1. Verify the trusted-publisher link and complete the artifact preflight above
+2. Confirm the exact commit, version, options, and archive identity and record Gate B approval
+3. Go to **Actions** → **Publish to npm and crates.io**
+4. Click **Run workflow**
+5. Enter the reviewed version and publishing options and run it
 
 ## Publishing Process
 

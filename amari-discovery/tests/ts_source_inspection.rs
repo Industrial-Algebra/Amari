@@ -415,6 +415,47 @@ import { type InlineThing } from "@justinelliottcobb/amari-wasm";
 }
 
 #[test]
+fn semicolonless_local_exports_do_not_hide_following_imports() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/local-export.ts"),
+        r#"export { LocalThing }
+import { FollowingThing } from "@industrialalgebra/amari-wasm"
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("FollowingThing")
+            && import.package_name == "@industrialalgebra/amari-wasm"
+    }));
+}
+
+#[test]
+fn runtime_aliases_and_quoted_names_are_not_type_only() {
+    let temp = materialize_fixture();
+    fs::write(
+        temp.path().join("src/aliases.ts"),
+        r#"import { type as RenamedType, "quoted-name" as quotedLocal } from "@justinelliottcobb/amari-wasm";
+"#,
+    )
+    .unwrap();
+    let inspection = inspect(temp.path(), &InspectionLimits::default());
+
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("type")
+            && import.local_name.as_deref() == Some("RenamedType")
+            && !import.type_only
+    }));
+    assert!(inspection.imports.iter().any(|import| {
+        import.imported_name.as_deref() == Some("quoted-name")
+            && import.local_name.as_deref() == Some("quotedLocal")
+            && !import.type_only
+    }));
+}
+
+#[test]
 fn javascript_tests_examples_and_vocabulary_are_classified() {
     let temp = materialize_fixture();
     let inspection = inspect(temp.path(), &InspectionLimits::default());

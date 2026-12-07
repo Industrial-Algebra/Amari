@@ -572,12 +572,15 @@ fn push_named_tokens(
         let words: Vec<&str> = clause[item_start..index]
             .iter()
             .filter_map(|token| match token.token {
-                ModuleToken::Word(word) => Some(word),
+                ModuleToken::Word(word) | ModuleToken::Text(word) => Some(word),
                 _ => None,
             })
             .collect();
         if let Some(imported) = words.first() {
-            let (item_type_only, imported, local) = if words.len() >= 2 && words[0] == "type" {
+            let (item_type_only, imported, local) = if words.len() >= 2
+                && matches!(clause[item_start].token, ModuleToken::Word("type"))
+                && words[1] != "as"
+            {
                 (
                     true,
                     words[1],
@@ -702,6 +705,14 @@ fn scan_imports_for_package(
                     ModuleToken::Punct('}') => {
                         depth = depth.saturating_sub(1);
                         i += 1;
+                        if depth == 0
+                            && !matches!(
+                                tokens.get(i).map(|token| token.token),
+                                Some(ModuleToken::Word("from"))
+                            )
+                        {
+                            break;
+                        }
                     }
                     ModuleToken::Punct(';') => {
                         i += 1;
