@@ -30,7 +30,9 @@ VERSION="${AMARI_VERSION:?set the release version}"
 TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
 cd amari-wasm/pkg
 npm pack --ignore-scripts --dry-run --json
+rm -f "$TGZ"
 npm pack --ignore-scripts --json
+test -f "$TGZ"
 sha256sum "$TGZ"
 # Record the exact filename, hash, and dry-run file list for approval.
 ```

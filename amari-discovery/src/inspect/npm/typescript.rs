@@ -628,12 +628,6 @@ fn parse_import_clause(
         }
     }
     let default_name = match clause.first().map(|token| token.token) {
-        Some(ModuleToken::Word("type")) if type_only => {
-            clause.get(1).and_then(|token| match token.token {
-                ModuleToken::Word(name) => Some(name),
-                _ => None,
-            })
-        }
         Some(ModuleToken::Word(first)) => Some(first),
         _ => None,
     };
@@ -689,7 +683,7 @@ fn scan_imports_for_package(
                         i += 1;
                         break;
                     }
-                    ModuleToken::Word("import" | "require")
+                    ModuleToken::Word("import" | "require" | "export")
                         if depth == 0 && line_at(text, tokens[i].offset) > export_line =>
                     {
                         break;
@@ -772,7 +766,10 @@ fn scan_imports_for_package(
             Some(ModuleToken::Word("type"))
         ) && !matches!(
             tokens.get(clause_start + 1).map(|token| token.token),
-            Some(ModuleToken::Word("from") | ModuleToken::Punct(','))
+            Some(ModuleToken::Punct(','))
+        ) && !matches!(
+            tokens.get(clause_start + 2).map(|token| token.token),
+            Some(ModuleToken::Text(_))
         ) {
             type_only = true;
             clause_start += 1;
