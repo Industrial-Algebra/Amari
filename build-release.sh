@@ -65,13 +65,13 @@ cd amari-wasm
 
 # Build for different targets
 echo "  Building for web..."
-wasm-pack build --target web --out-dir pkg --scope amari
+wasm-pack build --target web --out-dir pkg --scope industrialalgebra
 
 echo "  Building for Node.js..."
-wasm-pack build --target nodejs --out-dir pkg-node --scope amari
+wasm-pack build --target nodejs --out-dir pkg-node --scope industrialalgebra
 
 echo "  Building for bundlers..."
-wasm-pack build --target bundler --out-dir pkg-bundler --scope amari
+wasm-pack build --target bundler --out-dir pkg-bundler --scope industrialalgebra
 
 echo -e "${GREEN}✅ WASM packages built successfully${NC}"
 

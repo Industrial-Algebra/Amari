@@ -247,9 +247,21 @@ jobs:
       - name: Build WASM package
         run: |
           cd amari-wasm
-          wasm-pack build --target web --out-dir pkg --scope justinelliottcobb
-          wasm-pack build --target nodejs --out-dir pkg-node --scope justinelliottcobb
-          wasm-pack build --target bundler --out-dir pkg-bundler --scope justinelliottcobb
+          wasm-pack build --target web --out-dir pkg --scope industrialalgebra
+          wasm-pack build --target nodejs --out-dir pkg-node --scope industrialalgebra
+          wasm-pack build --target bundler --out-dir pkg-bundler --scope industrialalgebra
+
+      - name: Verify uploaded package identities
+        run: |
+          cd amari-wasm
+          node - <<'JS'
+          for (const dir of ['pkg', 'pkg-node', 'pkg-bundler']) {
+            const pkg = require(`./${dir}/package.json`);
+            if (pkg.name !== '@industrialalgebra/amari-wasm') {
+              throw new Error(`${dir}: unexpected package name ${pkg.name}`);
+            }
+          }
+          JS
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v7
@@ -303,13 +315,13 @@ jobs:
       - name: Build WASM package for npm
         run: |
           cd amari-wasm
-          wasm-pack build --target web --out-dir pkg --scope justinelliottcobb
+          wasm-pack build --target web --out-dir pkg --scope industrialalgebra
           echo "Generated package.json before fix:"
           cat pkg/package.json
           echo "Fixing package name..."
           node -e "
             const pkg = require('./pkg/package.json');
-            pkg.name = '@justinelliottcobb/amari-wasm';
+            pkg.name = '@industrialalgebra/amari-wasm';
             require('fs').writeFileSync('./pkg/package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
           echo "Fixed package.json:"

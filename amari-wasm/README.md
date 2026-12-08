@@ -1,8 +1,13 @@
-# @justinelliottcobb/amari-wasm v0.22.0
+# @industrialalgebra/amari-wasm v0.22.0
+
+> Namespace migration: the package and publication pipeline now use the
+> `@industrialalgebra` scope. The first publication is an approved manual-2FA
+> bootstrap; existing consumer manifests and lockfiles migrate in stage 2 after
+> that package exists. This document does not claim the bootstrap has occurred.
 
 **Unified Mathematical Computing Library with High-Precision WebAssembly Support**
 
-[![npm version](https://badge.fury.io/js/%40justinelliottcobb%2Famari-wasm.svg)](https://www.npmjs.com/package/@justinelliottcobb/amari-wasm)
+[![npm version](https://badge.fury.io/js/%40industrialalgebra%2Famari-wasm.svg)](https://www.npmjs.com/package/@industrialalgebra/amari-wasm)
 [![CI](https://github.com/justinelliottcobb/Amari/actions/workflows/ci.yml/badge.svg)](https://github.com/justinelliottcobb/Amari/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
@@ -86,13 +91,13 @@ The `0.21.0` release exposes the new optimization-oriented Rust APIs to JavaScri
 ## Installation
 
 ```bash
-npm install @justinelliottcobb/amari-wasm
+npm install @industrialalgebra/amari-wasm
 ```
 
 Or with yarn:
 
 ```bash
-yarn add @justinelliottcobb/amari-wasm
+yarn add @industrialalgebra/amari-wasm
 ```
 
 ## Quick Start
@@ -103,7 +108,7 @@ import init, {
   WasmGenericRotor,
   WasmMultivector,   // alias for WasmMultivector300 (Cl 3,0,0)
   WasmRotor,
-} from '@justinelliottcobb/amari-wasm';
+} from '@industrialalgebra/amari-wasm';
 
 async function main() {
   await init();
@@ -193,7 +198,7 @@ MIT License - see [LICENSE](https://github.com/justinelliottcobb/Amari/blob/mast
 ## Contact
 
 - GitHub: [@justinelliottcobb](https://github.com/justinelliottcobb)
-- NPM: [@justinelliottcobb/amari-wasm](https://www.npmjs.com/package/@justinelliottcobb/amari-wasm)
+- NPM: [@industrialalgebra/amari-wasm](https://www.npmjs.com/package/@industrialalgebra/amari-wasm)
 
 ---
 

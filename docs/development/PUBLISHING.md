@@ -14,15 +14,69 @@ required once the package is linked on npmjs.com (see below). The legacy
 `NPM_TOKEN` secret (classic token) is unused; npm revoked classic tokens in
 the granular-token transition.
 
-### npm Trusted Publishing (one-time setup)
+### npm Trusted Publishing (bootstrap, then OIDC)
 
-On npmjs.com, for `@justinelliottcobb/amari-wasm`: **Settings → Trusted
-Publishers → GitHub Actions** with:
+The release identity is `@industrialalgebra/amari-wasm`. Because that package
+does not yet exist on npm, its first approved publication is a **manual 2FA
+bootstrap** from the generated `amari-wasm/pkg/` artifact, not the source
+manifest directory. Do not dispatch the workflow or attempt OIDC publication
+before that package exists. Before Gate B, inspect the artifact and record its
+hash and dry-run contents; after approval, publish that exact artifact with
+public access:
+
+```bash
+set -euo pipefail
+VERSION="${AMARI_VERSION:?set the release version}"
+TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
+cd amari-wasm/pkg
+npm pack --ignore-scripts --dry-run --json
+PACK_REPORT=$(mktemp)
+rm -f "$TGZ"
+npm pack --ignore-scripts --json > "$PACK_REPORT"
+node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[0];if(r.name!=="@industrialalgebra/amari-wasm"||r.version!==process.argv[2]||r.filename!==process.argv[3])throw new Error("unexpected package identity or archive");' "$PACK_REPORT" "$VERSION" "$TGZ"
+test -f "$TGZ"
+sha256sum "$TGZ"
+# Record the exact filename, hash, and dry-run file list for approval.
+```
+
+After Gate B approval, verify that exact artifact and publish only if the
+recorded digest matches:
+
+```bash
+set -euo pipefail
+VERSION="${AMARI_VERSION:?set the release version}"
+APPROVED_SHA256="${AMARI_APPROVED_SHA256:?set the approved archive digest}"
+TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
+cd amari-wasm/pkg
+echo "$APPROVED_SHA256  $TGZ" | sha256sum -c -
+npm publish "$TGZ" --ignore-scripts --access public
+```
+
+The approved object is the exact tarball and SHA-256, not the directory or an
+unpinned future rebuild.
+
+The dry-run must include the generated JavaScript, WASM binary, and TypeScript
+declarations as well as metadata.
+
+After the bootstrap publication, configure npmjs.com for
+`@industrialalgebra/amari-wasm`: **Settings → Trusted Publishers → GitHub
+Actions** with:
 
 - Repository owner: `Industrial-Algebra`
 - Repository: `Amari`
 - Workflow filename: `publish.yml` (exact, case-sensitive, include `.yml`)
 - Environment: leave blank
+
+Later releases then use the same OIDC pipeline as Ijima. The bootstrap and the
+trusted-publisher configuration are separate operator-gated actions; this guide
+does not claim either has occurred.
+
+Before any subsequent OIDC dispatch **or npm-enabled tag push**, the operator
+must verify that the trusted-publisher link is present and exactly matches this
+repository and workflow. Gate B also requires an artifact preflight: package
+name/version, registry state, archive hash, and the dry-run file list
+(including JavaScript, WASM, and declarations) must be reviewed **before**
+approval. A configured link alone is not publication approval.
 
 npm does not validate the configuration when saving, so double-check each
 field. Trusted publishing requires GitHub-hosted runners, Node >= 22.14.0,
@@ -41,63 +95,68 @@ For manual publishing:
 
 ## Automated Publishing (Recommended)
 
-### Release via Script
+### Required validation and operator gates
+
+Before any publication decision, run the current repository checks, including:
+
 ```bash
-# Publish version 0.1.0 to both npm and crates.io
-./release.sh 0.1.0
-
-# Publish only to npm
-./release.sh 0.1.1 true false
-
-# Publish only to crates.io
-./release.sh 0.1.2 false true
+set -euo pipefail
+AMARI_VERSION="${AMARI_VERSION:?set the release version}"
+scripts/version-sync.sh verify "$AMARI_VERSION"
+python3 scripts/verify-release-metadata.py "$AMARI_VERSION"
+python3 scripts/verify-publish-order.py
+python3 scripts/verify-publish-test-scope.py
+scripts/verify-workflow-crates.sh
+python3 scripts/verify-amari-binary-owner.py
+cargo run -p amari-discovery --example generate_catalog -- .
+git diff --exit-code
 ```
 
-The script will:
-1. ✅ Update all version numbers
-2. ✅ Run tests and build checks
-3. ✅ Commit and tag the release
-4. ✅ Push to GitHub (triggers publishing workflow)
+Build and inspect the web, Node, and bundler artifacts and require every
+generated package name to be `@industrialalgebra/amari-wasm`. Before Gate B,
+run `npm pack --ignore-scripts --dry-run --json` in `amari-wasm/pkg`, record the
+archive hash and file list, and verify JavaScript, WASM, and declarations are
+present. Then run `npm pack --ignore-scripts --json` and pin Gate B to the exact
+tarball filename and SHA-256. Release merges, tags, workflow dispatch, and
+publication remain operator Gates A/B; a script or green check does not grant
+publication approval.
 
 ### Manual Workflow Dispatch
-You can also trigger publishing via GitHub Actions:
 
-1. Go to **Actions** → **Publish to npm and crates.io**
-2. Click **Run workflow**
-3. Enter version and publishing options
+Before dispatch or an npm-enabled tag push:
+
+1. Verify the trusted-publisher link and complete the artifact preflight above
+2. Confirm the exact commit, version, options, and archive identity and record Gate B approval
+3. Go to **Actions** → **Publish to npm and crates.io**
 4. Click **Run workflow**
+5. Enter the reviewed version and publishing options and run it
 
 ## Publishing Process
 
 ### 1. Crates.io Publishing
-The workflow publishes crates in dependency order:
-1. `amari-core` - Core geometric algebra
-2. `amari-tropical` - Tropical algebra
-3. `amari-dual` - Dual number AD
-4. `amari-info-geom` - Information geometry
-5. `amari-fusion` - Fusion system
-6. `amari-automata` - Cellular automata
-7. `amari-gpu` - GPU acceleration
-8. `amari` - Main umbrella crate
+The workflow publishes crates in dependency tiers derived and verified by
+`python3 scripts/verify-publish-order.py`. Providers and unpublished external
+dependencies must be handled before dependent crates; do not substitute an
+outdated hand-written order for that check.
 
 ### 2. npm Publishing
 1. Builds WASM packages for multiple targets:
    - Web (`pkg/`)
    - Node.js (`pkg-node/`)
    - Bundler (`pkg-bundler/`)
-2. Publishes `@amari/core` to npm
+2. Publishes `@industrialalgebra/amari-wasm` to npm after the approved bootstrap
 
 ### 3. Examples Update
-After successful npm publishing:
-1. Creates new branch `update-examples-with-published-library`
-2. Updates examples suite to use published `@amari/core`
-3. Creates PR to integrate real functionality
+The migration has two stages. Stage 1 changes package/pipeline identity and
+preserves current consumers. After the bootstrap package exists, stage 2
+updates consumer manifests, imports, mocks, and lockfiles to
+`@industrialalgebra/amari-wasm` and verifies clean registry installation.
 
 ## Package Information
 
 ### npm Package
-- **Name**: `@amari/core`
-- **Scope**: `@amari`
+- **Name**: `@industrialalgebra/amari-wasm`
+- **Scope**: `@industrialalgebra`
 - **Access**: Public
 - **Targets**: Web, Node.js, Bundler
 
@@ -118,20 +177,21 @@ If you need to publish manually:
 
 ### Crates.io
 ```bash
-# Publish individual crate
-cd amari-core
-cargo publish
-
-# Or use the dependency order script
-./scripts/publish-crates.sh
+set -euo pipefail
+# Publish an explicitly approved crate after its dependencies
+CRATE=amari-core
+cd "$CRATE"
+cargo publish -p "$CRATE"
 ```
+
+Do not use `scripts/publish-crates.sh` as a crates-only shortcut: it also
+triggers the npm publication job.
 
 ### npm
-```bash
-cd amari-wasm
-npm run build  # Build WASM
-npm publish    # Publish to npm
-```
+Use the exact approved tarball recipe above: build, dry-run, pack, hash, and
+review before Gate B, then verify the same filename and SHA-256 before running
+`npm publish <approved.tar.gz> --ignore-scripts --access public`. Do not publish
+the source directory or a different rebuild.
 
 ## Troubleshooting
 
@@ -151,8 +211,8 @@ npm publish    # Publish to npm
 - Ensure package version is incremented
 
 **Examples update fails**
-- Check that `@amari/core` package is available on npm
-- Verify GitHub token has repository write permissions
+- Check that `@industrialalgebra/amari-wasm` is available on npm after bootstrap
+- Perform the stage-2 consumer migration manually; no automatic examples PR is promised
 
 ### Version Management
 - All Rust crates use workspace versioning
@@ -161,14 +221,14 @@ npm publish    # Publish to npm
 
 ## Next Steps
 
-After publishing:
-1. 📦 Packages are available on npm and crates.io
-2. 🔄 Examples suite PR is created automatically
-3. ✅ Merge the examples PR to complete the integration
-4. 🚀 Examples now demonstrate real Amari functionality!
+After the approved bootstrap:
+1. 📦 `@industrialalgebra/amari-wasm` is available on npm
+2. 🔄 Create the stage-2 consumer-migration PR manually
+3. ✅ Verify clean registry installs, imports, mocks, and examples
+4. 🔐 Configure npm Trusted Publishers for subsequent OIDC releases
 
 ## Monitoring
 
 - **GitHub Actions**: Monitor publishing progress
-- **npm**: Check package at https://npmjs.com/package/@amari/core
+- **npm**: Check package at https://npmjs.com/package/@industrialalgebra/amari-wasm
 - **crates.io**: Check crates at https://crates.io/search?q=amari
