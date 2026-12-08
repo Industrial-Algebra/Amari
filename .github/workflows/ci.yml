@@ -246,6 +246,10 @@ jobs:
           node ../scripts/test-h3-wasm.mjs pkg
           node ../scripts/test-h4-wasm.mjs pkg
 
+      - name: Verify uploaded WASM package identity
+        run: |
+          node -e 'const pkg = require("./amari-wasm/pkg/package.json"); if (pkg.name !== "@industrialalgebra/amari-wasm") throw new Error(`unexpected package name: ${pkg.name}`)'
+
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v7
         with:

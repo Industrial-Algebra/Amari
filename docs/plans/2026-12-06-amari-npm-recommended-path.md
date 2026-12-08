@@ -1,7 +1,7 @@
 # Amari npm migration — recommended path design and PR A plan
 
-**Operator approved:** 2026-12-06  
-**Base:** `6a2ca6dc` (Thue docs/examples merge)  
+**Operator approved:** 2026-12-06
+**Base:** `6a2ca6dc` (Thue docs/examples merge)
 **PR A branch:** `chore/amari-npm-package-stage1`
 
 ## Lessons from PR #409

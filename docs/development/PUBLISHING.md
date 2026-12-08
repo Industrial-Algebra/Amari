@@ -27,16 +27,31 @@ public access:
 ```bash
 set -euo pipefail
 VERSION="${AMARI_VERSION:?set the release version}"
+BOOTSTRAP_REF="${AMARI_BOOTSTRAP_REF:?set the exact bootstrap commit}"
+BOOTSTRAP_DIR=$(mktemp -d)
 TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
-cd amari-wasm/pkg
+git worktree add --detach "$BOOTSTRAP_DIR" "$BOOTSTRAP_REF"
+cd "$BOOTSTRAP_DIR/amari-wasm"
+wasm-pack build --target web --out-dir pkg --scope industrialalgebra
+cd pkg
 npm pack --ignore-scripts --dry-run --json
 PACK_REPORT=$(mktemp)
 rm -f "$TGZ"
 npm pack --ignore-scripts --json > "$PACK_REPORT"
-node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[0];if(r.name!=="@industrialalgebra/amari-wasm"||r.version!==process.argv[2]||r.filename!==process.argv[3])throw new Error("unexpected package identity or archive");' "$PACK_REPORT" "$VERSION" "$TGZ"
+node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[0];if(r.name!=="@industrialalgebra/amari-wasm"||r.version!==process.argv[2]||r.filename!==process.argv[3])throw new Error("unexpected package identity or archive");for(const suffix of [".js",".wasm",".d.ts"]){if(!r.files.some(file=>file.path.endsWith(suffix)))throw new Error(`missing ${suffix}`);}' "$PACK_REPORT" "$VERSION" "$TGZ"
 test -f "$TGZ"
-sha256sum "$TGZ"
-# Record the exact filename, hash, and dry-run file list for approval.
+REGISTRY_ERROR=$(mktemp)
+if npm view @industrialalgebra/amari-wasm version --json > /dev/null 2> "$REGISTRY_ERROR"; then
+  echo "registry is already occupied; bootstrap is not a missing-package publish" >&2
+  exit 1
+elif ! grep -q 'E404' "$REGISTRY_ERROR"; then
+  cat "$REGISTRY_ERROR" >&2
+  exit 1
+fi
+ACTUAL_SHA256=$(sha256sum "$TGZ" | awk '{print $1}')
+printf 'ref=%s archive=%s sha256=%s registry=absent(E404)\n' \
+  "$BOOTSTRAP_REF" "$TGZ" "$ACTUAL_SHA256"
+# Record the exact ref, filename, hash, and dry-run file list for approval.
 ```
 
 After Gate B approval, verify that exact artifact and publish only if the
@@ -46,9 +61,14 @@ recorded digest matches:
 set -euo pipefail
 VERSION="${AMARI_VERSION:?set the release version}"
 APPROVED_SHA256="${AMARI_APPROVED_SHA256:?set the approved archive digest}"
+APPROVED_REF="${AMARI_APPROVED_REF:?set the approved bootstrap commit}"
+BOOTSTRAP_DIR="${AMARI_BOOTSTRAP_DIR:?set the fresh bootstrap checkout}"
 TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
-cd amari-wasm/pkg
-echo "$APPROVED_SHA256  $TGZ" | sha256sum -c -
+cd "$BOOTSTRAP_DIR/amari-wasm/pkg"
+[[ "$(git -C "$BOOTSTRAP_DIR" rev-parse HEAD)" == "$APPROVED_REF" ]]
+ACTUAL_SHA256=$(sha256sum "$TGZ" | awk '{print $1}')
+[[ "$ACTUAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
+[[ "$APPROVED_SHA256" == "$ACTUAL_SHA256" ]]
 npm publish "$TGZ" --ignore-scripts --access public
 ```
 
@@ -113,23 +133,22 @@ git diff --exit-code
 ```
 
 Build and inspect the web, Node, and bundler artifacts and require every
-generated package name to be `@industrialalgebra/amari-wasm`. Before Gate B,
-run `npm pack --ignore-scripts --dry-run --json` in `amari-wasm/pkg`, record the
-archive hash and file list, and verify JavaScript, WASM, and declarations are
-present. Then run `npm pack --ignore-scripts --json` and pin Gate B to the exact
-tarball filename and SHA-256. Release merges, tags, workflow dispatch, and
-publication remain operator Gates A/B; a script or green check does not grant
-publication approval.
+generated package name to be `@industrialalgebra/amari-wasm`. For an OIDC
+release, authorize the exact workflow ref and commit SHA and the artifact built
+from that ref; do not approve a local tarball that the workflow never consumes.
+The local tarball recipe above is only for the manual bootstrap. Release
+merges, tags, workflow dispatch, and publication remain operator Gates A/B; a
+script or green check does not grant publication approval.
 
 ### Manual Workflow Dispatch
 
 Before dispatch or an npm-enabled tag push:
 
 1. Verify the trusted-publisher link and complete the artifact preflight above
-2. Confirm the exact commit, version, options, and archive identity and record Gate B approval
+2. Select the exact workflow ref and record its resolved commit SHA and Gate B approval
 3. Go to **Actions** → **Publish to npm and crates.io**
-4. Click **Run workflow**
-5. Enter the reviewed version and publishing options and run it
+4. Click **Run workflow** and select that same ref explicitly
+5. Enter the reviewed version and options, then verify the selected ref SHA before running it
 
 ## Publishing Process
 
@@ -147,10 +166,11 @@ outdated hand-written order for that check.
 2. Publishes `@industrialalgebra/amari-wasm` to npm after the approved bootstrap
 
 ### 3. Examples Update
-The migration has two stages. Stage 1 changes package/pipeline identity and
-preserves current consumers. After the bootstrap package exists, stage 2
-updates consumer manifests, imports, mocks, and lockfiles to
-`@industrialalgebra/amari-wasm` and verifies clean registry installation.
+The migration has three stages. Stage A changes package/pipeline identity and
+preserves current consumers. Stage B defines conservative discovery evidence.
+After the bootstrap package exists, stage C updates consumer manifests,
+imports, mocks, and lockfiles to `@industrialalgebra/amari-wasm` and verifies
+clean registry installation.
 
 ## Package Information
 
