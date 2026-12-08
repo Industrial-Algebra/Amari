@@ -109,9 +109,14 @@ for line in path.read_text().splitlines(keepends=True):
     code = code_only(line)
     internal = re.match(r'\s*"?amari(?:-[a-z0-9-]+)?"?\s*=', code)
     independent = re.match(r'\s*"?amari-z3(?:-sys)?"?\s*=', code)
-    has_path = re.search(r'(?:"path"|path)\s*=', code)
+    has_path = re.search(r'(?:^|[{,])\s*(?:"path"|\'path\'|path)\s*=', code)
     if internal and not independent and has_path:
-        line = re.sub(r'version\s*=\s*"[^"]+"', f'version = "{new_version}"', line)
+        updated = re.sub(
+            r'version\s*=\s*(["\'])(.*?)\1',
+            lambda match: f'version = {match.group(1)}{new_version}{match.group(1)}',
+            code,
+        )
+        line = updated + line[len(code):]
     output.append(line)
 path.write_text(''.join(output))
 PY
@@ -239,10 +244,10 @@ for path in Path('.').rglob('Cargo.toml'):
         code = code_only(line)
         internal = re.match(r'\s*"?amari(?:-[a-z0-9-]+)?"?\s*=', code)
         independent = re.match(r'\s*"?amari-z3(?:-sys)?"?\s*=', code)
-        has_path = re.search(r'(?:"path"|path)\s*=', code)
+        has_path = re.search(r'(?:^|[{,])\s*(?:"path"|\'path\'|path)\s*=', code)
         if internal and not independent and has_path:
-            match = re.search(r'version\s*=\s*"([^"]+)"', code)
-            if match and match.group(1) != expected:
+            match = re.search(r'version\s*=\s*(["\'])(.*?)\1', code)
+            if match and match.group(2) != expected:
                 print(f"{path}:{line.strip()}")
 PY
     )
