@@ -139,7 +139,7 @@ for raw_path in sys.argv[2:]:
                 requirement = dependencies.get(package_name)
                 if not isinstance(requirement, str) or requirement == "latest":
                     continue
-                match = re.fullmatch(r"([~^]?)[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+)?(\+[a-zA-Z0-9-]+)?", requirement)
+                match = re.fullmatch(r"([~^]?)[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?", requirement)
                 if match:
                     dependencies[package_name] = f"{match.group(1)}{new_version}"
     path.write_text(json.dumps(data, indent=2) + "\n")
@@ -213,7 +213,7 @@ for raw_path in sys.argv[2:]:
                 requirement = dependencies.get(package_name)
                 if not isinstance(requirement, str) or requirement == "latest":
                     continue
-                match = re.fullmatch(r"[~^]?([0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+)?(\+[a-zA-Z0-9-]+)?)", requirement)
+                match = re.fullmatch(r"[~^]?([0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?)", requirement)
                 if match and match.group(1) != expected:
                     errors.append(f"{path}: {section} amari-wasm requirement {requirement}")
 if errors:

@@ -31,6 +31,8 @@ BOOTSTRAP_REF="${AMARI_BOOTSTRAP_REF:?set the exact bootstrap commit}"
 BOOTSTRAP_DIR=$(mktemp -d)
 TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
 git worktree add --detach "$BOOTSTRAP_DIR" "$BOOTSTRAP_REF"
+BOOTSTRAP_COMMIT=$(git -C "$BOOTSTRAP_DIR" rev-parse HEAD)
+[[ "$BOOTSTRAP_COMMIT" =~ ^[0-9a-f]{40}$ ]]
 cd "$BOOTSTRAP_DIR/amari-wasm"
 wasm-pack build --target web --out-dir pkg --scope industrialalgebra
 cd pkg
@@ -39,18 +41,19 @@ PACK_REPORT=$(mktemp)
 rm -f "$TGZ"
 npm pack --ignore-scripts --json > "$PACK_REPORT"
 node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[0];if(r.name!=="@industrialalgebra/amari-wasm"||r.version!==process.argv[2]||r.filename!==process.argv[3])throw new Error("unexpected package identity or archive");for(const suffix of [".js",".wasm",".d.ts"]){if(!r.files.some(file=>file.path.endsWith(suffix)))throw new Error(`missing ${suffix}`);}' "$PACK_REPORT" "$VERSION" "$TGZ"
+node -e 'const fs=require("fs");const pkg=JSON.parse(fs.readFileSync("package.json","utf8"));if(pkg.main!=="amari_wasm.js"||pkg.types!=="amari_wasm.d.ts")throw new Error("unexpected entry points");for(const file of [pkg.main,pkg.types,"amari_wasm_bg.wasm"]){if(!fs.existsSync(file))throw new Error(`missing entry point ${file}`);}'
 test -f "$TGZ"
 REGISTRY_ERROR=$(mktemp)
-if npm view @industrialalgebra/amari-wasm version --json > /dev/null 2> "$REGISTRY_ERROR"; then
+if npm view --registry=https://registry.npmjs.org @industrialalgebra/amari-wasm version --json > /dev/null 2> "$REGISTRY_ERROR"; then
   echo "registry is already occupied; bootstrap is not a missing-package publish" >&2
   exit 1
-elif ! grep -q 'E404' "$REGISTRY_ERROR"; then
+elif ! grep -q '^npm error code E404$' "$REGISTRY_ERROR"; then
   cat "$REGISTRY_ERROR" >&2
   exit 1
 fi
 ACTUAL_SHA256=$(sha256sum "$TGZ" | awk '{print $1}')
 printf 'ref=%s archive=%s sha256=%s registry=absent(E404)\n' \
-  "$BOOTSTRAP_REF" "$TGZ" "$ACTUAL_SHA256"
+  "$BOOTSTRAP_COMMIT" "$TGZ" "$ACTUAL_SHA256"
 # Record the exact ref, filename, hash, and dry-run file list for approval.
 ```
 

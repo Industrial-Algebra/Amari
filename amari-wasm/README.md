@@ -2,7 +2,7 @@
 
 > Namespace migration: the package and publication pipeline now use the
 > `@industrialalgebra` scope. The first publication is an approved manual-2FA
-> bootstrap; existing consumer manifests and lockfiles migrate in stage 2 after
+> bootstrap; existing consumer manifests and lockfiles migrate in stage C after
 > that package exists. This document does not claim the bootstrap has occurred.
 
 **Unified Mathematical Computing Library with High-Precision WebAssembly Support**
