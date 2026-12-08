@@ -48,6 +48,8 @@ tar -tzf "$TGZ" | grep -Fxq 'package/amari_wasm.js'
 tar -tzf "$TGZ" | grep -Fxq 'package/amari_wasm.d.ts'
 tar -tzf "$TGZ" | grep -Fxq 'package/package.json'
 [[ "$(npm config get registry)" == "https://registry.npmjs.org/" ]]
+SCOPED_REGISTRY=$(npm config get @industrialalgebra:registry || true)
+[[ -z "$SCOPED_REGISTRY" || "$SCOPED_REGISTRY" == "https://registry.npmjs.org/" ]]
 REGISTRY_ERROR=$(mktemp)
 if npm view --registry=https://registry.npmjs.org @industrialalgebra/amari-wasm version --json > /dev/null 2> "$REGISTRY_ERROR"; then
   echo "registry is already occupied; bootstrap is not a missing-package publish" >&2
@@ -74,10 +76,13 @@ BOOTSTRAP_DIR="${AMARI_BOOTSTRAP_DIR:?set the fresh bootstrap checkout}"
 TGZ="industrialalgebra-amari-wasm-${VERSION}.tgz"
 cd "$BOOTSTRAP_DIR/amari-wasm/pkg"
 [[ "$(git -C "$BOOTSTRAP_DIR" rev-parse HEAD)" == "$APPROVED_REF" ]]
+[[ "$(npm config get registry)" == "https://registry.npmjs.org/" ]]
+SCOPED_REGISTRY=$(npm config get @industrialalgebra:registry || true)
+[[ -z "$SCOPED_REGISTRY" || "$SCOPED_REGISTRY" == "https://registry.npmjs.org/" ]]
 ACTUAL_SHA256=$(sha256sum "$TGZ" | awk '{print $1}')
 [[ "$ACTUAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
 [[ "$APPROVED_SHA256" == "$ACTUAL_SHA256" ]]
-npm publish "$TGZ" --ignore-scripts --access public
+npm publish "$TGZ" --ignore-scripts --access public --registry=https://registry.npmjs.org
 ```
 
 The approved object is the exact tarball and SHA-256, not the directory or an

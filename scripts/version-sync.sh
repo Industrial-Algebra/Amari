@@ -88,7 +88,7 @@ update_cargo_version() {
     sed -i.bak "s/^version = \".*\"/version = \"$new_version\"/" "$CARGO_TOML"
 
     # Update all workspace.dependencies versions
-    sed -i.bak "s/version = \"[0-9]\+\.[0-9]\+\.[0-9]\+\"/version = \"$new_version\"/g" "$CARGO_TOML"
+    sed -i.bak "s/version = \"[0-9]\+\.[0-9]\+\.[0-9]\+\(-[a-zA-Z0-9-]\+\(\.[a-zA-Z0-9-]\+\)*\)\?\(\+[a-zA-Z0-9-]\+\(\.[a-zA-Z0-9-]\+\)*\)\?\"/version = \"$new_version\"/g" "$CARGO_TOML"
 
     # Remove backup file
     rm -f "$CARGO_TOML.bak"
@@ -101,7 +101,7 @@ update_path_dependency_versions() {
     local new_version=$1
 
     while IFS= read -r -d '' manifest; do
-        sed -E -i.bak "/^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=/ { /^[[:space:]]*amari-z3(-sys)?[[:space:]]*=/! s/version = \"[0-9]+\.[0-9]+\.[0-9]+\"/version = \"$new_version\"/g; }" "$manifest"
+        sed -E -i.bak "/^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=/ { /^[[:space:]]*amari-z3(-sys)?[[:space:]]*=/! s/version = \"[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?\"/version = \"$new_version\"/g; }" "$manifest"
         rm -f "$manifest.bak"
     done < <(find . -name Cargo.toml -not -path './target/*' -not -path './.worktrees/*' -print0)
 }
