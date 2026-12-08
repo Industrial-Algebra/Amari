@@ -43,6 +43,11 @@ npm pack --ignore-scripts --json > "$PACK_REPORT"
 node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"))[0];if(r.name!=="@industrialalgebra/amari-wasm"||r.version!==process.argv[2]||r.filename!==process.argv[3])throw new Error("unexpected package identity or archive");for(const suffix of [".js",".wasm",".d.ts"]){if(!r.files.some(file=>file.path.endsWith(suffix)))throw new Error(`missing ${suffix}`);}' "$PACK_REPORT" "$VERSION" "$TGZ"
 node -e 'const fs=require("fs");const pkg=JSON.parse(fs.readFileSync("package.json","utf8"));if(pkg.main!=="amari_wasm.js"||pkg.types!=="amari_wasm.d.ts")throw new Error("unexpected entry points");for(const file of [pkg.main,pkg.types,"amari_wasm_bg.wasm"]){if(!fs.existsSync(file))throw new Error(`missing entry point ${file}`);}'
 test -f "$TGZ"
+tar -tzf "$TGZ" | grep -Fxq 'package/amari_wasm_bg.wasm'
+tar -tzf "$TGZ" | grep -Fxq 'package/amari_wasm.js'
+tar -tzf "$TGZ" | grep -Fxq 'package/amari_wasm.d.ts'
+tar -tzf "$TGZ" | grep -Fxq 'package/package.json'
+[[ "$(npm config get registry)" == "https://registry.npmjs.org/" ]]
 REGISTRY_ERROR=$(mktemp)
 if npm view --registry=https://registry.npmjs.org @industrialalgebra/amari-wasm version --json > /dev/null 2> "$REGISTRY_ERROR"; then
   echo "registry is already occupied; bootstrap is not a missing-package publish" >&2
@@ -235,7 +240,7 @@ the source directory or a different rebuild.
 
 **Examples update fails**
 - Check that `@industrialalgebra/amari-wasm` is available on npm after bootstrap
-- Perform the stage-2 consumer migration manually; no automatic examples PR is promised
+- Perform the stage-C consumer migration manually; no automatic examples PR is promised
 
 ### Version Management
 - All Rust crates use workspace versioning
@@ -246,7 +251,7 @@ the source directory or a different rebuild.
 
 After the approved bootstrap:
 1. 📦 `@industrialalgebra/amari-wasm` is available on npm
-2. 🔄 Create the stage-2 consumer-migration PR manually
+2. 🔄 Create the stage-C consumer-migration PR manually
 3. ✅ Verify clean registry installs, imports, mocks, and examples
 4. 🔐 Configure npm Trusted Publishers for subsequent OIDC releases
 

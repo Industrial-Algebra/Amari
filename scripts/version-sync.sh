@@ -49,7 +49,7 @@ print_error() {
 # Function to validate semantic version format
 validate_version() {
     local version=$1
-    if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+)?(\+[a-zA-Z0-9-]+)?$ ]]; then
+    if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?$ ]]; then
         print_error "Invalid version format: $version"
         print_error "Expected format: MAJOR.MINOR.PATCH (e.g., 1.2.3, 1.2.3-alpha, 1.2.3+build)"
         return 1
