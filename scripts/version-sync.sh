@@ -87,8 +87,8 @@ update_cargo_version() {
     # Update workspace.package version
     sed -i.bak "s/^version = \".*\"/version = \"$new_version\"/" "$CARGO_TOML"
 
-    # Update all workspace.dependencies versions
-    sed -i.bak "s/version = \"[0-9]\+\.[0-9]\+\.[0-9]\+\(-[a-zA-Z0-9-]\+\(\.[a-zA-Z0-9-]\+\)*\)\?\(\+[a-zA-Z0-9-]\+\(\.[a-zA-Z0-9-]\+\)*\)\?\"/version = \"$new_version\"/g" "$CARGO_TOML"
+    # Update only internal Amari dependencies, preserving external prerelease pins.
+    sed -E -i.bak "/^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=/ { /^[[:space:]]*amari-z3(-sys)?[[:space:]]*=/! s/version = \"[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?\"/version = \"$new_version\"/g; }" "$CARGO_TOML"
 
     # Remove backup file
     rm -f "$CARGO_TOML.bak"
