@@ -91,8 +91,8 @@ update_cargo_version() {
 
     print_status "Updating Cargo.toml workspace version to $new_version..."
 
-    # Update workspace.package version
-    sed -i.bak "s/^version = \".*\"/version = \"$new_version\"/" "$CARGO_TOML"
+    # Update workspace.package version only
+    sed -i.bak "/^\[workspace\.package\]/,/^\[/s/^version = \".*\"/version = \"$new_version\"/" "$CARGO_TOML"
 
     # Update only internal Amari dependencies, preserving external prerelease pins.
     update_manifest_versions "$new_version" "$CARGO_TOML"

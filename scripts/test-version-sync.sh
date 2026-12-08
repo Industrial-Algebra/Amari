@@ -17,6 +17,7 @@ mkdir -p \
   "$fixture/examples/web/interactive-demos" \
   "$fixture/examples-suite"
 cp "$repo_root/scripts/version-sync.sh" "$fixture/scripts/version-sync.sh"
+cp "$repo_root/scripts/version-sync-cargo.py" "$fixture/scripts/version-sync-cargo.py"
 cp "$repo_root/scripts/bump-version.sh" "$fixture/scripts/bump-version.sh"
 
 cat > "$fixture/Cargo.toml" <<'TOML'

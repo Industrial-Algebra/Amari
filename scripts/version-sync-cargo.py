@@ -31,9 +31,12 @@ def has_path_key(code):
             elif char == quote and not escaped:
                 quote = None
         elif quote is None and (index == 0 or code[index - 1] in '{,'):
+            start = index
+            while start < len(code) and code[start].isspace():
+                start += 1
             for candidate in ('path', '"path"', "'path'"):
-                if code.startswith(candidate, index):
-                    tail = code[index + len(candidate):].lstrip()
+                if code.startswith(candidate, start):
+                    tail = code[start + len(candidate):].lstrip()
                     if tail.startswith('='):
                         return True
         escaped = char == '\\' and not escaped
