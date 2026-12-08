@@ -78,6 +78,45 @@ get_package_json_version() {
     grep -E '^\s*"version":' "$PACKAGE_JSON" | head -1 | sed 's/.*"version": "\(.*\)".*/\1/'
 }
 
+# Update one manifest's internal path dependency versions without matching comments.
+update_manifest_versions() {
+    local new_version=$1
+    local manifest=$2
+    python3 - "$new_version" "$manifest" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+new_version, raw_path = sys.argv[1:]
+path = Path(raw_path)
+
+def code_only(line):
+    quote = None
+    escaped = False
+    for index, char in enumerate(line):
+        if char in "\"'":
+            if quote is None:
+                quote = char
+            elif char == quote and not escaped:
+                quote = None
+        if char == '#' and quote is None:
+            return line[:index]
+        escaped = char == '\\' and not escaped
+    return line
+
+output = []
+for line in path.read_text().splitlines(keepends=True):
+    code = code_only(line)
+    internal = re.match(r'\s*"?amari(?:-[a-z0-9-]+)?"?\s*=', code)
+    independent = re.match(r'\s*"?amari-z3(?:-sys)?"?\s*=', code)
+    has_path = re.search(r'(?:"path"|path)\s*=', code)
+    if internal and not independent and has_path:
+        line = re.sub(r'version\s*=\s*"[^"]+"', f'version = "{new_version}"', line)
+    output.append(line)
+path.write_text(''.join(output))
+PY
+}
+
 # Function to update workspace version in Cargo.toml
 update_cargo_version() {
     local new_version=$1
@@ -88,7 +127,7 @@ update_cargo_version() {
     sed -i.bak "s/^version = \".*\"/version = \"$new_version\"/" "$CARGO_TOML"
 
     # Update only internal Amari dependencies, preserving external prerelease pins.
-    sed -E -i.bak "/^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=/ { /^[[:space:]]*amari-z3(-sys)?[[:space:]]*=/! s/version = \"[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?\"/version = \"$new_version\"/g; }" "$CARGO_TOML"
+    update_manifest_versions "$new_version" "$CARGO_TOML"
 
     # Remove backup file
     rm -f "$CARGO_TOML.bak"
@@ -101,7 +140,7 @@ update_path_dependency_versions() {
     local new_version=$1
 
     while IFS= read -r -d '' manifest; do
-        sed -E -i.bak "/^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=/ { /^[[:space:]]*amari-z3(-sys)?[[:space:]]*=/! s/version = \"[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?(\+[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*)?\"/version = \"$new_version\"/g; }" "$manifest"
+        update_manifest_versions "$new_version" "$manifest"
         rm -f "$manifest.bak"
     done < <(find . -name Cargo.toml -not -path './target/*' -not -path './.worktrees/*' -print0)
 }
@@ -170,13 +209,43 @@ verify_versions() {
         return 1
     fi
 
-    # Check every path dependency in every manifest.
+    # Check every actual internal path dependency, excluding comments and providers.
     local stale_manifest_lines
-    stale_manifest_lines=$(find . -name Cargo.toml -not -path './target/*' -not -path './.worktrees/*' -print0 \
-        | xargs -0 grep -H -E '^[[:space:]]*amari(-[[:alnum:]-]+)?[[:space:]]*=.*path[[:space:]]*=' \
-        | grep 'version = ' \
-        | grep -v -E '^[^:]*:[[:space:]]*amari-z3(-sys)?[[:space:]]*=' \
-        | grep -v "version = \"$expected_version\"" || true)
+    stale_manifest_lines=$(python3 - "$expected_version" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+expected = sys.argv[1]
+
+def code_only(line):
+    quote = None
+    escaped = False
+    for index, char in enumerate(line):
+        if char in "\"'":
+            if quote is None:
+                quote = char
+            elif char == quote and not escaped:
+                quote = None
+        if char == '#' and quote is None:
+            return line[:index]
+        escaped = char == '\\' and not escaped
+    return line
+
+for path in Path('.').rglob('Cargo.toml'):
+    if 'target' in path.parts or '.worktrees' in path.parts:
+        continue
+    for line in path.read_text().splitlines():
+        code = code_only(line)
+        internal = re.match(r'\s*"?amari(?:-[a-z0-9-]+)?"?\s*=', code)
+        independent = re.match(r'\s*"?amari-z3(?:-sys)?"?\s*=', code)
+        has_path = re.search(r'(?:"path"|path)\s*=', code)
+        if internal and not independent and has_path:
+            match = re.search(r'version\s*=\s*"([^"]+)"', code)
+            if match and match.group(1) != expected:
+                print(f"{path}:{line.strip()}")
+PY
+    )
     if [[ -n "$stale_manifest_lines" ]]; then
         print_error "Stale path dependency versions found:"
         printf '%s\n' "$stale_manifest_lines" >&2
