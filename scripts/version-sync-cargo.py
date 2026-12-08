@@ -69,8 +69,12 @@ def replace_version(code, new_version):
 
 
 def table_name(code):
-    match = re.match(r'\s*\[workspace\.dependencies\.([^\]]+)\]', code)
-    return match.group(1).strip('"\'') if match else None
+    dependency = re.match(r'\s*\[(?:workspace\.)?dependencies(?:\.([^\]]+))?\]', code)
+    if dependency:
+        return dependency.group(1) or '__base_dependencies__'
+    if re.match(r'\s*\[[^\]]+\]', code):
+        return '__other__'
+    return None
 
 
 def process_manifest(path, new_version=None, expected=None):
@@ -102,7 +106,10 @@ def process_manifest(path, new_version=None, expected=None):
             flush_table()
             table = next_table
             output.append(original)
-            table_start = len(output)
+            if next_table == '__base_dependencies__':
+                table = None
+            else:
+                table_start = len(output)
             continue
         if table is not None:
             if has_path_key(code):
