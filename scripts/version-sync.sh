@@ -82,44 +82,7 @@ get_package_json_version() {
 update_manifest_versions() {
     local new_version=$1
     local manifest=$2
-    python3 - "$new_version" "$manifest" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-new_version, raw_path = sys.argv[1:]
-path = Path(raw_path)
-
-def code_only(line):
-    quote = None
-    escaped = False
-    for index, char in enumerate(line):
-        if char in "\"'":
-            if quote is None:
-                quote = char
-            elif char == quote and not escaped:
-                quote = None
-        if char == '#' and quote is None:
-            return line[:index]
-        escaped = char == '\\' and not escaped
-    return line
-
-output = []
-for line in path.read_text().splitlines(keepends=True):
-    code = code_only(line)
-    internal = re.match(r'\s*"?amari(?:-[a-z0-9-]+)?"?\s*=', code)
-    independent = re.match(r'\s*"?amari-z3(?:-sys)?"?\s*=', code)
-    has_path = re.search(r'(?:^|[{,])\s*(?:"path"|\'path\'|path)\s*=', code)
-    if internal and not independent and has_path:
-        updated = re.sub(
-            r'version\s*=\s*(["\'])(.*?)\1',
-            lambda match: f'version = {match.group(1)}{new_version}{match.group(1)}',
-            code,
-        )
-        line = updated + line[len(code):]
-    output.append(line)
-path.write_text(''.join(output))
-PY
+    python3 scripts/version-sync-cargo.py update "$new_version" "$manifest"
 }
 
 # Function to update workspace version in Cargo.toml
@@ -217,38 +180,22 @@ verify_versions() {
     # Check every actual internal path dependency, excluding comments and providers.
     local stale_manifest_lines
     stale_manifest_lines=$(python3 - "$expected_version" <<'PY'
-import re
+import subprocess
 import sys
 from pathlib import Path
 
 expected = sys.argv[1]
-
-def code_only(line):
-    quote = None
-    escaped = False
-    for index, char in enumerate(line):
-        if char in "\"'":
-            if quote is None:
-                quote = char
-            elif char == quote and not escaped:
-                quote = None
-        if char == '#' and quote is None:
-            return line[:index]
-        escaped = char == '\\' and not escaped
-    return line
-
 for path in Path('.').rglob('Cargo.toml'):
     if 'target' in path.parts or '.worktrees' in path.parts:
         continue
-    for line in path.read_text().splitlines():
-        code = code_only(line)
-        internal = re.match(r'\s*"?amari(?:-[a-z0-9-]+)?"?\s*=', code)
-        independent = re.match(r'\s*"?amari-z3(?:-sys)?"?\s*=', code)
-        has_path = re.search(r'(?:^|[{,])\s*(?:"path"|\'path\'|path)\s*=', code)
-        if internal and not independent and has_path:
-            match = re.search(r'version\s*=\s*(["\'])(.*?)\1', code)
-            if match and match.group(2) != expected:
-                print(f"{path}:{line.strip()}")
+    result = subprocess.run(
+        ['python3', 'scripts/version-sync-cargo.py', 'verify', str(path), expected],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        raise SystemExit(result.stderr)
+    print(result.stdout, end='')
 PY
     )
     if [[ -n "$stale_manifest_lines" ]]; then
