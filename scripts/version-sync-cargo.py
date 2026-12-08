@@ -57,12 +57,12 @@ def independent_name(name):
 
 
 def version_match(code):
-    return re.search(r'\s*version\s*=\s*(["\'])(.*?)\1', code)
+    return re.search(r'\s*(?:"version"|\'version\'|version)\s*=\s*(["\'])(.*?)\1', code)
 
 
 def replace_version(code, new_version):
     return re.sub(
-        r'version\s*=\s*(["\'])(.*?)\1',
+        r'(?:"version"|\'version\'|version)\s*=\s*(["\'])(.*?)\1',
         lambda match: f'version = {match.group(1)}{new_version}{match.group(1)}',
         code,
     )

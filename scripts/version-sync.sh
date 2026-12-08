@@ -171,7 +171,7 @@ verify_versions() {
     print_status "Verifying version synchronization..."
 
     # Check Cargo.toml workspace version
-    local cargo_version=$(grep -E "^version = " "$CARGO_TOML" | head -1 | sed 's/version = "\(.*\)"/\1/')
+    local cargo_version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$CARGO_TOML" | head -1)
     if [[ "$cargo_version" != "$expected_version" ]]; then
         print_error "Cargo.toml workspace version mismatch: expected $expected_version, found $cargo_version"
         return 1
