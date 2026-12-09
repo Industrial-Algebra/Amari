@@ -1,7 +1,7 @@
 # Amari 0.25.0 Thue npm cutover design
 
-**Date:** 2026-12-09  
-**Status:** operator-confirmed direction; implementation not yet reviewed  
+**Date:** 2026-12-09
+**Status:** operator-confirmed direction; plan under independent review
 **Base:** `6a2ca6dcacb8b6bffa71dc1f6f42a7d2d7d42eeb`
 
 ## Outcome
@@ -53,10 +53,27 @@ reviewed step.
 
 ## Follow-up sequence
 
-After this PR merges and the operator approves Gate B, publish and verify the
-new package. Only then configure trusted publishing and migrate consumers in
-a separate PR. Discovery recognition, if still needed, is separately designed
-with a bounded grammar or a real parser; it does not gate package identity.
+This preparation PR does not itself authorize a release. After it merges:
+
+1. Land the separate 0.25.0 version-bump PR on `develop`, cut the release
+   branch, and obtain Gate A approval for the release PR to `master`.
+2. After the production merge, obtain Gate B approval for the exact `master`
+   commit, the exact bootstrap tarball and digest, manual 2FA publication, and
+   the subsequent tag on that same commit.
+3. Manually publish and verify the approved tarball. Require the exact
+   `@industrialalgebra/amari-wasm@0.25.0` version to be visible on npmjs.com
+   before any tag is pushed.
+4. Push the separately authorized `v0.25.0` tag only after that presence
+   check. The tag-triggered npm job must observe the exact existing version
+   and skip publication rather than attempting OIDC before trusted publishing
+   can be configured. Rust publication proceeds under the same approval.
+5. Configure trusted publishing only after the package exists, then use OIDC
+   for later approved releases. Verify all artifacts and complete the
+   mandatory backmerge before calling Thue shipped.
+
+Consumer migration follows in a separate PR after the package exists.
+Discovery recognition, if still needed, is separately designed with a bounded
+grammar or a real parser; it does not gate package identity.
 
 ## Acceptance evidence
 
@@ -65,8 +82,11 @@ with a bounded grammar or a real parser; it does not gate package identity.
 - GREEN: the new scope advances and verifies; the legacy pin and unrelated
   requirements stay byte-for-byte unchanged.
 - Producer-scope control fails on the baseline and passes after the cutover.
+- Registry controls distinguish an exact existing version, confirmed E404
+  absence, and lookup failure; an E503 or other error never reaches publish.
 - Web, Node, and bundler artifacts have the exact generated name and matching
   source version; an actual `npm pack` report and archive contents are checked.
+  The archived `package/package.json` is parsed and checked, not merely listed.
 - Existing release metadata/workflow/static controls pass within their scope.
 - No Cargo, discovery, or consumer file changes appear in the diff.
 - Independent review reaches zero P1/P2 before PR-final handoff.

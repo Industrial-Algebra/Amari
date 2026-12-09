@@ -20,12 +20,13 @@
 
 **Step 1: Write the failing fixture**
 
-Add both requirements to each package fixture and to the lockfile's
-`packages[""].dependencies`:
+Add both requirements plus the existing unrelated control to each package
+fixture and to the lockfile's `packages[""].dependencies`:
 
 ```json
 "@industrialalgebra/amari-wasm": "^0.23.0",
-"@justinelliottcobb/amari-wasm": "^0.24.1"
+"@justinelliottcobb/amari-wasm": "^0.24.1",
+"unrelated": "^9.8.7"
 ```
 
 After `version-sync.sh set 0.24.0`, assert in every manifest and lock root:
@@ -36,8 +37,10 @@ assert root["dependencies"]["@justinelliottcobb/amari-wasm"] == "^0.24.1"
 assert root["dependencies"]["unrelated"] == "^9.8.7"
 ```
 
-After the later bump to 0.25.0, make the new-scope lock-root pin stale and
-require `verify 0.25.0` to fail. Restore it before the final fixture success.
+After the later bump to 0.25.0, while Cargo and all other metadata are still
+valid, make only the new-scope lock-root pin stale. Require `verify 0.25.0` to
+fail with a diagnostic naming `packages[""].dependencies` and the stale pin.
+Restore it and re-verify successfully before the existing stale-Cargo test.
 
 **Step 2: Observe RED**
 
@@ -72,6 +75,7 @@ git commit --no-verify -m "fix: synchronize only Thue npm requirements"
 
 **Files:**
 - Create: `scripts/test-npm-package-scope.py`
+- Create: `scripts/check-npm-version.sh`
 - Modify: `amari-wasm/package.json`
 - Modify: `.github/workflows/ci.yml`
 - Modify: `.github/workflows/publish.yml`
@@ -82,13 +86,21 @@ git commit --no-verify -m "fix: synchronize only Thue npm requirements"
 Use Python `json` and exact text checks to require:
 
 - source `package.json.name == "@industrialalgebra/amari-wasm"`;
-- all three package build scripts contain `--scope industrialalgebra`;
-- `build-release.sh`, CI, and publish contain no `--scope amari` or
-  `--scope justinelliottcobb` and contain the new scope at every active build;
-- publish uses `--registry=https://registry.npmjs.org` for its npm existence
-  check and `npm publish --ignore-scripts --access public`.
+- each known `wasm-pack build` invocation has exactly one `--scope` value,
+  and that complete value is `industrialalgebra` (not a prefix such as
+  `industrialalgebra-sandbox`);
+- publish calls `scripts/check-npm-version.sh` and uses
+  `--registry=https://registry.npmjs.org` on the full
+  `npm publish --ignore-scripts --access public` command; the check script's
+  actual `npm view` command carries the same explicit registry;
+- generated identity checks name `pkg/package.json`,
+  `pkg-node/package.json`, and `pkg-bundler/package.json` explicitly.
 
 The control is a bounded check of known repository files, not a YAML parser.
+It also executes `check-npm-version.sh` with a stubbed `npm` for exact-version
+success, confirmed E404, E503, and a wrong-version success. It checks the
+recorded argv and `GITHUB_OUTPUT`; E503 and wrong-version success must exit
+nonzero without writing `version-exists=false`.
 
 **Step 2: Observe RED**
 
@@ -99,23 +111,32 @@ Expected: FAIL on the baseline source package name and producer scopes.
 **Step 3: Implement the minimal identity changes**
 
 Rename the source package and replace active build scopes with
-`industrialalgebra`. Before artifact upload, parse each generated
-`pkg*/package.json` and assert the exact new name and equality with the source
-package version. In `publish-npm`, replace the package-name mutation with the
-same fail-closed assertion. Add the explicit npmjs registry to view/publish.
-Do not change Rust crate publication jobs.
+`industrialalgebra`. Before artifact upload, parse each of the three explicitly
+named generated manifests and assert the exact new name and equality with the
+source package version. In `publish-npm`, replace the package-name mutation
+with the same fail-closed assertion. Add the explicit npmjs registry to
+publish. Do not change Rust crate publication jobs.
+
+Add `check-npm-version.sh` and call it from the existing workflow check. A
+zero-status `npm view` must print exactly the expected version and append
+`version-exists=true`; a nonzero result appends `version-exists=false` only
+when output contains the exact line `npm error code E404`; every other result
+exits nonzero. Because the workflow step fails, E503 cannot reach the
+conditional publish step.
 
 **Step 4: Observe GREEN**
 
 Run: `python3 scripts/test-npm-package-scope.py`
 
-Expected: exit 0 with one success line. Also run `bash -n build-release.sh`.
+Expected: exit 0 with one success line, including all stubbed registry cases.
+Also run `bash -n build-release.sh scripts/check-npm-version.sh`.
 
 **Step 5: Commit**
 
 ```bash
-git add scripts/test-npm-package-scope.py amari-wasm/package.json \
-  .github/workflows/ci.yml .github/workflows/publish.yml build-release.sh
+git add scripts/test-npm-package-scope.py scripts/check-npm-version.sh \
+  amari-wasm/package.json .github/workflows/ci.yml \
+  .github/workflows/publish.yml build-release.sh
 git commit --no-verify -m "chore: target Thue npm package scope"
 ```
 
@@ -125,6 +146,7 @@ git commit --no-verify -m "chore: target Thue npm package scope"
 - Modify: `amari-wasm/README.md`
 - Modify: `docs/development/PUBLISHING.md`
 - Modify: `docs/development/VERSION_MANAGEMENT.md`
+- Modify: `build-release.sh`
 - Modify: `CHANGELOG.md`
 
 **Step 1: Correct the contract**
@@ -134,10 +156,19 @@ Document only `@industrialalgebra/amari-wasm` for Thue and later. State that
 later releases. Version management tracks the new scope only; it does not
 advance legacy pins.
 
-Replace old `@amari/core` npm references with the actual package. Describe a
-manual 2FA bootstrap from an exact approved Git ref/resolved commit, with an
-exact tarball filename, SHA-256, required JS/WASM/declaration files, and
-npmjs.com absence evidence. After the package exists, configure Trusted
+Rewrite the publishing guide around the repository's actual gated lifecycle,
+not its stale direct-release recipes. Remove ungated `release.sh`, workflow
+dispatch, direct `npm publish`, automatic consumer-migration, and unimplemented
+`NPM_TOKEN` fallback claims. Replace `build-release.sh` tag/push advice with a
+pointer to the reviewed release process. Replace old `@amari/core` references
+with the actual package.
+
+Document this exact bootstrap order: separate version bump and Gate A-approved
+production merge; Gate B approval of the exact `master` commit, tarball,
+digest, manual 2FA publication, and subsequent tag; manual publish and public
+verification of the exact version; only then push the authorized tag. Explain
+that the tag-triggered npm job must see the existing version and skip, while
+Rust publication proceeds. After the package exists, configure Trusted
 Publishers for `Industrial-Algebra/Amari` + `publish.yml`, environment blank.
 Later OIDC runs rebuild from an approved workflow ref and do not reuse the
 bootstrap tarball. Keep Node 24/npm >=11.5.1 and ignore-scripts requirements.
@@ -145,15 +176,17 @@ bootstrap tarball. Keep Node 24/npm >=11.5.1 and ignore-scripts requirements.
 **Step 2: Verify documentation syntax and scope**
 
 Run `bash -n` on every Bash block in `PUBLISHING.md`, and run the producer and
-version-sync controls. Search the changed files for stale `@amari/core` and
-old-scope publication instructions. Historical mentions of the legacy package
-are allowed only to state that it remains at 0.24.1.
+version-sync controls. Search active instructions for stale `@amari/core`,
+old-scope publication instructions, automatic consumer migration, and token
+fallbacks; dated `CHANGELOG.md` entries are historical and excluded from the
+mechanical sweep. Historical mentions of the legacy package are allowed only
+to state that it remains at 0.24.1 and unsupported for later releases.
 
 **Step 3: Commit**
 
 ```bash
 git add amari-wasm/README.md docs/development/PUBLISHING.md \
-  docs/development/VERSION_MANAGEMENT.md CHANGELOG.md
+  docs/development/VERSION_MANAGEMENT.md build-release.sh CHANGELOG.md
 git commit --no-verify -m "docs: record Thue npm publication cutover"
 ```
 
@@ -172,7 +205,7 @@ scripts/test-version-sync.sh
 scripts/version-sync.sh verify 0.24.1
 python3 scripts/verify-publish-test-scope.py
 scripts/verify-workflow-crates.sh
-python3 scripts/verify-release-metadata.py
+python3 scripts/verify-release-metadata.py 0.24.1
 python3 scripts/verify-publish-order.py
 python3 scripts/verify-amari-binary-owner.py
 python3 scripts/verify-discovery-ci-sharding.py
@@ -194,9 +227,10 @@ package manifests and require the exact new name and source version equality.
 From `amari-wasm/pkg`, run `npm pack --json --pack-destination` into a fresh
 temporary directory. Require report name `@industrialalgebra/amari-wasm`,
 version `0.24.1`, and the actual reported tarball filename. Inspect that exact
-archive with `tar -tzf` and require `package/package.json`,
-`package/amari_wasm.js`, `package/amari_wasm_bg.wasm`, and
-`package/amari_wasm.d.ts`. Record SHA-256 as engineering evidence only.
+archive and require `package/package.json`, `package/amari_wasm.js`,
+`package/amari_wasm_bg.wasm`, and `package/amari_wasm.d.ts`. Parse the archived
+`package/package.json` with Python `tarfile` + `json` and assert its exact name
+and version. Record SHA-256 as engineering evidence only.
 
 Do not publish, approve a bootstrap artifact, or treat this as Thue 0.25.0.
 
