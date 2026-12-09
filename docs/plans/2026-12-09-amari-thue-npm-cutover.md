@@ -89,11 +89,11 @@ Use Python `json` and exact text checks to require:
 - each known `wasm-pack build` invocation has exactly one `--scope` value,
   and that complete value is `industrialalgebra` (not a prefix such as
   `industrialalgebra-sandbox`);
-- publish calls `scripts/check-npm-version.sh` and uses
-  `--registry=https://registry.npmjs.org` on the full
-  `npm publish --ignore-scripts --access public` command; the check script's
-  actual `npm view` command carries the same explicit registry and first
-  validates effective registry configuration;
+- publish calls `scripts/check-npm-version.sh` and uses both
+  `--registry=https://registry.npmjs.org` and `--scope=@industrialalgebra` on
+  the full `npm publish --ignore-scripts --access public` command; the check
+  script's actual `npm view` command carries the same explicit registry and
+  scope and first validates effective registry configuration;
 - generated identity checks name `pkg/package.json`,
   `pkg-node/package.json`, and `pkg-bundler/package.json` explicitly.
 
@@ -105,6 +105,8 @@ the script must require `npm config get registry` to return npmjs.com and
 or npmjs.com (accepting only the normal trailing-slash spelling). Test unset
 and explicit-npmjs scoped config, scoped/default mirrors, and failed config
 lookups. Mirrors and lookup failures exit nonzero without invoking `npm view`.
+An alternate `scope=@other` plus `@other:registry=<mirror>` regression case
+must still record `--scope=@industrialalgebra` on the actual view argv.
 The tests check recorded argv and `GITHUB_OUTPUT`; E503 and wrong-version
 success must exit nonzero without writing `version-exists=false`.
 
@@ -175,11 +177,13 @@ with the actual package.
 Document the same effective default/scoped registry validation for manual
 bootstrap, retaining explicit npmjs.com E404 absence evidence in Gate B
 preflight. `--registry` alone is not treated as sufficient because scoped
-configuration can override it. Document this exact bootstrap order: separate
-version bump and Gate A-approved production merge; Gate B approval of the exact
-`master` commit, tarball, digest, manual 2FA publication, and subsequent tag;
-manual publish and public verification of the exact version; only then push
-the authorized tag. Explain
+configuration can override it; both manual `npm view` and `npm publish` also
+pass `--scope=@industrialalgebra` so an alternate npm `scope` cannot redirect
+them. Document this exact bootstrap order: separate version bump and Gate
+A-approved production merge; Gate B approval of the exact `master` commit,
+tarball, digest, manual 2FA publication, and subsequent tag; manual publish
+and public verification of the exact version; only then push the authorized
+tag. Explain
 that the tag-triggered npm job must see the existing version and skip, while
 Rust publication proceeds. After the package exists, configure Trusted
 Publishers for `Industrial-Algebra/Amari` + `publish.yml`, environment blank.

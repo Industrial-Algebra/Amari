@@ -25,11 +25,13 @@ or requirement to preserve later-release dependency pins under the old scope.
    version must equal the source package version. The publish step must fail
    on mismatch rather than rewrite an unexpected package identity.
 3. Target `https://registry.npmjs.org` explicitly for the npm existence check
-   and publication. Before either operation, require the effective default
-   registry to be npmjs.com and `@industrialalgebra:registry` to be unset or
-   explicitly npmjs.com; failed config lookups and mirrors abort. Preserve
-   Node 24, npm >=11.5.1, `id-token: write`, and
-   `npm publish --ignore-scripts --access public` for later OIDC releases.
+   and publication, and pass `--scope=@industrialalgebra` on both commands so
+   npm's alternate `scope` setting cannot redirect them. Before either
+   operation, require the effective default registry to be npmjs.com and
+   `@industrialalgebra:registry` to be unset or explicitly npmjs.com; failed
+   config lookups and mirrors abort. Preserve Node 24, npm >=11.5.1,
+   `id-token: write`, and `npm publish --ignore-scripts --access public` for
+   later OIDC releases.
 4. Make `scripts/version-sync.sh` update and verify only versioned
    `@industrialalgebra/amari-wasm` requirements. Its checked-in fixture must
    prove that a new-scope requirement advances while a legacy-scope
