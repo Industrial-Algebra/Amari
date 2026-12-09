@@ -25,7 +25,10 @@ or requirement to preserve later-release dependency pins under the old scope.
    version must equal the source package version. The publish step must fail
    on mismatch rather than rewrite an unexpected package identity.
 3. Target `https://registry.npmjs.org` explicitly for the npm existence check
-   and publication. Preserve Node 24, npm >=11.5.1, `id-token: write`, and
+   and publication. Before either operation, require the effective default
+   registry to be npmjs.com and `@industrialalgebra:registry` to be unset or
+   explicitly npmjs.com; failed config lookups and mirrors abort. Preserve
+   Node 24, npm >=11.5.1, `id-token: write`, and
    `npm publish --ignore-scripts --access public` for later OIDC releases.
 4. Make `scripts/version-sync.sh` update and verify only versioned
    `@industrialalgebra/amari-wasm` requirements. Its checked-in fixture must
@@ -59,7 +62,8 @@ This preparation PR does not itself authorize a release. After it merges:
    branch, and obtain Gate A approval for the release PR to `master`.
 2. After the production merge, obtain Gate B approval for the exact `master`
    commit, the exact bootstrap tarball and digest, manual 2FA publication, and
-   the subsequent tag on that same commit.
+   the subsequent tag on that same commit. Preflight must include exact E404
+   absence evidence from npmjs.com after the effective registry checks.
 3. Manually publish and verify the approved tarball. Require the exact
    `@industrialalgebra/amari-wasm@0.25.0` version to be visible on npmjs.com
    before any tag is pushed.
@@ -84,6 +88,7 @@ grammar or a real parser; it does not gate package identity.
 - Producer-scope control fails on the baseline and passes after the cutover.
 - Registry controls distinguish an exact existing version, confirmed E404
   absence, and lookup failure; an E503 or other error never reaches publish.
+  Scoped/default mirrors and failed registry-config lookups also fail closed.
 - Web, Node, and bundler artifacts have the exact generated name and matching
   source version; an actual `npm pack` report and archive contents are checked.
   The archived `package/package.json` is parsed and checked, not merely listed.

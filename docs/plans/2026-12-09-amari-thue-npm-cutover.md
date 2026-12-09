@@ -92,15 +92,21 @@ Use Python `json` and exact text checks to require:
 - publish calls `scripts/check-npm-version.sh` and uses
   `--registry=https://registry.npmjs.org` on the full
   `npm publish --ignore-scripts --access public` command; the check script's
-  actual `npm view` command carries the same explicit registry;
+  actual `npm view` command carries the same explicit registry and first
+  validates effective registry configuration;
 - generated identity checks name `pkg/package.json`,
   `pkg-node/package.json`, and `pkg-bundler/package.json` explicitly.
 
 The control is a bounded check of known repository files, not a YAML parser.
 It also executes `check-npm-version.sh` with a stubbed `npm` for exact-version
-success, confirmed E404, E503, and a wrong-version success. It checks the
-recorded argv and `GITHUB_OUTPUT`; E503 and wrong-version success must exit
-nonzero without writing `version-exists=false`.
+success, confirmed E404, E503, and a wrong-version success. Before any view,
+the script must require `npm config get registry` to return npmjs.com and
+`npm config get @industrialalgebra:registry` to return npm's literal `undefined`
+or npmjs.com (accepting only the normal trailing-slash spelling). Test unset
+and explicit-npmjs scoped config, scoped/default mirrors, and failed config
+lookups. Mirrors and lookup failures exit nonzero without invoking `npm view`.
+The tests check recorded argv and `GITHUB_OUTPUT`; E503 and wrong-version
+success must exit nonzero without writing `version-exists=false`.
 
 **Step 2: Observe RED**
 
@@ -117,19 +123,22 @@ source package version. In `publish-npm`, replace the package-name mutation
 with the same fail-closed assertion. Add the explicit npmjs registry to
 publish. Do not change Rust crate publication jobs.
 
-Add `check-npm-version.sh` and call it from the existing workflow check. A
+Add `check-npm-version.sh` and call it from the existing workflow check. It
+first validates the effective default and scoped registries as above. A
 zero-status `npm view` must print exactly the expected version and append
 `version-exists=true`; a nonzero result appends `version-exists=false` only
 when output contains the exact line `npm error code E404`; every other result
 exits nonzero. Because the workflow step fails, E503 cannot reach the
-conditional publish step.
+conditional publish step. Remove the workflow's stale `NPM_TOKEN` fallback
+comment; do not add a token fallback.
 
 **Step 4: Observe GREEN**
 
 Run: `python3 scripts/test-npm-package-scope.py`
 
 Expected: exit 0 with one success line, including all stubbed registry cases.
-Also run `bash -n build-release.sh scripts/check-npm-version.sh`.
+Run `bash -n build-release.sh` and `bash -n scripts/check-npm-version.sh` as
+separate commands.
 
 **Step 5: Commit**
 
@@ -163,10 +172,14 @@ dispatch, direct `npm publish`, automatic consumer-migration, and unimplemented
 pointer to the reviewed release process. Replace old `@amari/core` references
 with the actual package.
 
-Document this exact bootstrap order: separate version bump and Gate A-approved
-production merge; Gate B approval of the exact `master` commit, tarball,
-digest, manual 2FA publication, and subsequent tag; manual publish and public
-verification of the exact version; only then push the authorized tag. Explain
+Document the same effective default/scoped registry validation for manual
+bootstrap, retaining explicit npmjs.com E404 absence evidence in Gate B
+preflight. `--registry` alone is not treated as sufficient because scoped
+configuration can override it. Document this exact bootstrap order: separate
+version bump and Gate A-approved production merge; Gate B approval of the exact
+`master` commit, tarball, digest, manual 2FA publication, and subsequent tag;
+manual publish and public verification of the exact version; only then push
+the authorized tag. Explain
 that the tag-triggered npm job must see the existing version and skip, while
 Rust publication proceeds. After the package exists, configure Trusted
 Publishers for `Industrial-Algebra/Amari` + `publish.yml`, environment blank.
