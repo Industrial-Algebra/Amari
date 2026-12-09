@@ -40,7 +40,7 @@ The script synchronizes versions across:
 1. **Cargo workspace package/dependencies** - Main version and root internal references
 2. **Nested Cargo manifests** - Every versioned `amari-*` path dependency
 3. **JavaScript package metadata** - Published packages, examples, and package-lock root
-4. **Internal WASM requirements** - Versioned `@justinelliottcobb/amari-wasm` example dependencies
+4. **Internal WASM requirements** - Versioned `@industrialalgebra/amari-wasm` example dependencies; legacy `@justinelliottcobb/amari-wasm` pins are not advanced
 5. **Discovery catalogs** - Semantic and probe `catalog_version` values
 
 Run `./scripts/test-version-sync.sh` after changing synchronization behavior.
@@ -113,7 +113,7 @@ amari-core = { path = "amari-core", version = "0.9.3" }
 
 ```json
 {
-  "name": "@justinelliottcobb/amari-wasm",
+  "name": "@industrialalgebra/amari-wasm",
   "version": "0.9.3",
   ...
 }
@@ -267,27 +267,12 @@ CRATES=(
 
 ## Integration with Release Automation
 
-The version sync script can be integrated into release automation:
+Version synchronization prepares a reviewed version-bump branch; it does not
+create or push release tags. Commit the changes on the feature branch, verify
+them, and open a PR to `develop`. The subsequent release branch, production
+merge, tag, and publication actions follow the Gate A/Gate B process in
+`docs/development/PUBLISHING.md`.
 
-```bash
-#!/bin/bash
-# Release automation script
-
-# Bump version
-./scripts/version-sync.sh bump minor
-
-# Get new version
-NEW_VERSION=$(grep -E "^version = " Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
-
-# Commit version bump
-git add Cargo.toml amari-wasm/package.json
-git commit -m "Release v$NEW_VERSION"
-
-# Create tag
-git tag "v$NEW_VERSION"
-
-# Push changes
-git push origin main --tags
-```
-
-This ensures consistent, automated version management across the entire project.
+For Thue and later, only `@industrialalgebra/amari-wasm` requirements are
+advanced. The legacy package remains at its existing version and is not part
+of later-release synchronization.
