@@ -36,10 +36,13 @@ if [[ "$scoped_registry" != "undefined" && "$scoped_registry" != "$npmjs" ]]; th
   exit 1
 fi
 
+cache_dir=$(mktemp -d "${TMPDIR:-/tmp}/amari-npm-view.XXXXXX")
+trap 'rm -rf -- "$cache_dir"' EXIT
+
 set +e
 view_output=$(npm view "$package_name@$expected_version" version \
   --registry=https://registry.npmjs.org --scope=@industrialalgebra \
-  --prefer-online --no-offline 2>&1)
+  --prefer-online --no-offline --cache="$cache_dir" 2>&1)
 view_status=$?
 set -e
 printf '%s\n' "$view_output"

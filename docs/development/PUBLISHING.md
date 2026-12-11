@@ -43,8 +43,9 @@ set to npmjs.com. Failed config lookups and mirrors abort. The shared
 `scripts/check-npm-version.sh` performs these checks and pins both
 `--registry=https://registry.npmjs.org` and `--scope=@industrialalgebra` on its
 lookup; scoped or alternate-scope npm settings cannot redirect it. It also
-passes `--prefer-online --no-offline`, so a cache-only offline E404 is not
-accepted as live npmjs.com absence evidence.
+passes `--prefer-online --no-offline` and gives each lookup a newly created
+private `--cache` directory, removed on exit. A cache-only E404 or stale-cache
+fallback after a connection failure is not live npmjs.com absence evidence.
 
 The script distinguishes three outcomes:
 

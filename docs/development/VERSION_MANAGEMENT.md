@@ -179,28 +179,11 @@ The order in which crates are published to crates.io is **critical** to avoid de
 
 ### Current Publishing Order
 
-The canonical publishing order is defined in `.github/workflows/publish.yml`:
-
-```bash
-CRATES=(
-  "amari-core"            # Foundation - geometric algebra core
-  "amari-tropical"        # Tropical algebra
-  "amari-dual"            # Automatic differentiation
-  "amari-network"         # Network analysis
-  "amari-info-geom"       # Information geometry
-  "amari-relativistic"    # Relativistic physics
-  "amari-fusion"          # Fusion systems
-  "amari-automata"        # Cellular automata
-  "amari-enumerative"     # Enumerative geometry
-  "amari-optimization"    # Optimization algorithms
-  "amari-flynn-macros"    # Flynn macros (compile-time)
-  "amari-flynn"           # Flynn probabilistic contracts
-  "amari-measure"         # Measure theory (NEW in v0.10.0)
-  "amari-wasm"            # WASM bindings (depends on all above)
-  "amari-gpu"             # GPU acceleration (depends on all above)
-  "amari"                 # Main crate (ALWAYS LAST)
-)
-```
+The canonical dependency-ordered schedule is the `TIERS` array in
+`.github/workflows/publish.yml`; this guide does not duplicate it. Verify the
+actual schedule with `python3 scripts/verify-publish-order.py` and
+`scripts/verify-workflow-crates.sh`. `amari-wasm` is an npm package and is not
+part of the crates.io schedule.
 
 ### Adding New Crates
 

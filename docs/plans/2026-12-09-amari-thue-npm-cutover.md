@@ -93,8 +93,9 @@ Use Python `json` and exact text checks to require:
   `--registry=https://registry.npmjs.org` and `--scope=@industrialalgebra` on
   the full `npm publish --ignore-scripts --access public` command; the check
   script's actual `npm view` command carries the same explicit registry and
-  scope plus `--prefer-online --no-offline`, and first validates effective
-  registry configuration;
+  scope plus `--prefer-online --no-offline` and a newly created private
+  `--cache` directory cleaned on exit, and first validates effective registry
+  configuration;
 - generated identity checks name `pkg/package.json`,
   `pkg-node/package.json`, and `pkg-bundler/package.json` explicitly.
 
@@ -109,7 +110,9 @@ lookups. Mirrors and lookup failures exit nonzero without invoking `npm view`.
 An alternate `scope=@other` plus `@other:registry=<mirror>` regression case
 must still record `--scope=@industrialalgebra` on the actual view argv. A
 cache-only offline E404 case must not produce `version-exists=false`; the
-command must attempt a live lookup with `--prefer-online --no-offline`.
+command must attempt a live lookup with `--prefer-online --no-offline` and a
+fresh private cache. A real seeded-cache/closed-proxy control must produce a
+network error and no `version-exists=false`, not stale-cache E404.
 The tests check recorded argv and `GITHUB_OUTPUT`; E503 and wrong-version
 success must exit nonzero without writing `version-exists=false`.
 

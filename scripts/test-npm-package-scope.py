@@ -79,6 +79,9 @@ require(f"--registry={REGISTRY}" in check_text, "view is not pinned to npmjs")
 require(f"--scope={NPM_SCOPE}" in check_text, "view is not pinned to the Thue scope")
 require("--prefer-online" in check_text, "view does not bypass cached registry data")
 require("--no-offline" in check_text, "view does not override offline npm configuration")
+require("mktemp -d" in check_text, "view does not create a private npm cache")
+require('--cache="$cache_dir"' in check_text, "view does not use its private npm cache")
+require("rm -rf -- \"$cache_dir\"" in check_text, "private npm cache is not cleaned up")
 
 doc = (ROOT / "docs/development/PUBLISHING.md").read_text()
 blocks = [part.split("```", 1)[0] for part in doc.split("```bash")[1:]]
@@ -145,6 +148,7 @@ def run_registry_case(name, overrides, expected_status, expected_output=None, ex
             GITHUB_OUTPUT=str(output),
             STUB_VIEW_OUTPUT="0.24.1\n",
             STUB_VIEW_STATUS="0",
+            npm_config_cache=str(root / "seeded-user-cache"),
         )
         env.update(overrides)
         result = subprocess.run(
@@ -167,6 +171,11 @@ def run_registry_case(name, overrides, expected_status, expected_output=None, ex
             require(f"--scope={NPM_SCOPE}" in calls, f"{name}: view lacks scope")
             require("--prefer-online" in calls, f"{name}: view can use cached data")
             require("--no-offline" in calls, f"{name}: view permits offline mode")
+            require("--cache=" in calls, f"{name}: view lacks a private cache")
+            view_command = next(line for line in calls.splitlines() if line.startswith("view "))
+            cache_arg = next(arg for arg in shlex.split(view_command) if arg.startswith("--cache="))
+            cache_path = Path(cache_arg.split("=", 1)[1])
+            require(not cache_path.exists(), f"{name}: private cache was not removed")
 
 
 run_registry_case("existing", {}, 0, "version-exists=true")

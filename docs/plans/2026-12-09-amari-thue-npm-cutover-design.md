@@ -30,8 +30,10 @@ or requirement to preserve later-release dependency pins under the old scope.
    operation, require the effective default registry to be npmjs.com and
    `@industrialalgebra:registry` to be unset or explicitly npmjs.com; failed
    config lookups and mirrors abort. Lookups also pass `--prefer-online` and
-   `--no-offline`; a cache-only E404 is not live npmjs.com absence evidence.
-   Preserve Node 24, npm >=11.5.1, `id-token: write`, and `npm publish --ignore-scripts --access public` for
+   `--no-offline` and use a newly created private npm cache, removed afterward;
+   a cache-only E404 or stale-cache fallback after a connection failure is not
+   live npmjs.com absence evidence. Preserve Node 24, npm >=11.5.1,
+   `id-token: write`, and `npm publish --ignore-scripts --access public` for
    later OIDC releases.
 4. Make `scripts/version-sync.sh` update and verify only versioned
    `@industrialalgebra/amari-wasm` requirements. Its checked-in fixture must
