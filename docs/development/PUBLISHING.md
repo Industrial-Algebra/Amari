@@ -42,7 +42,9 @@ The effective default registry must be `https://registry.npmjs.org/`. The
 set to npmjs.com. Failed config lookups and mirrors abort. The shared
 `scripts/check-npm-version.sh` performs these checks and pins both
 `--registry=https://registry.npmjs.org` and `--scope=@industrialalgebra` on its
-lookup; scoped or alternate-scope npm settings cannot redirect it.
+lookup; scoped or alternate-scope npm settings cannot redirect it. It also
+passes `--prefer-online --no-offline`, so a cache-only offline E404 is not
+accepted as live npmjs.com absence evidence.
 
 The script distinguishes three outcomes:
 
@@ -72,6 +74,7 @@ the placeholder values during the approved release; this block is not itself
 approval to execute publication.
 
 ```bash
+set -euo pipefail
 APPROVED_COMMIT="RECORD_EXACT_40_HEX_MASTER_COMMIT"
 EXPECTED_SHA256="RECORD_EXACT_64_HEX_TARBALL_SHA256"
 REPO_ROOT=$(pwd)
@@ -140,6 +143,7 @@ After explicit Gate B approval of the exact commit, tarball, digest, manual
 publication, and tag, recompute the digest immediately before publication:
 
 ```bash
+set -euo pipefail
 ACTUAL_SHA256=$(sha256sum "$PACK_DIR/$TARBALL_NAME")
 ACTUAL_SHA256=${ACTUAL_SHA256%% *}
 test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"
@@ -147,20 +151,19 @@ npm publish "$PACK_DIR/$TARBALL_NAME" --ignore-scripts --access public \
   --registry=https://registry.npmjs.org --scope=@industrialalgebra
 ```
 
-Verify the exact public version before tagging:
+Verify the exact public version before tagging. Only after that presence check,
+create the separately authorized tag on the same approved commit, verify its
+target, and push it. This is one strict Bash sequence so a failed presence or
+tag-target check cannot reach the push:
 
 ```bash
+set -euo pipefail
 : > "$GITHUB_OUTPUT"
 "$REPO_ROOT/scripts/check-npm-version.sh" \
   "@industrialalgebra/amari-wasm" "0.25.0"
 grep -Fxq 'version-exists=true' "$GITHUB_OUTPUT"
-```
-
-Only after that presence check, push the separately authorized tag on the same
-approved commit:
-
-```bash
 git tag v0.25.0 "$APPROVED_COMMIT"
+test "$(git rev-parse 'v0.25.0^{commit}')" = "$APPROVED_COMMIT"
 git push origin v0.25.0
 ```
 

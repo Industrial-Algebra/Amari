@@ -93,7 +93,8 @@ Use Python `json` and exact text checks to require:
   `--registry=https://registry.npmjs.org` and `--scope=@industrialalgebra` on
   the full `npm publish --ignore-scripts --access public` command; the check
   script's actual `npm view` command carries the same explicit registry and
-  scope and first validates effective registry configuration;
+  scope plus `--prefer-online --no-offline`, and first validates effective
+  registry configuration;
 - generated identity checks name `pkg/package.json`,
   `pkg-node/package.json`, and `pkg-bundler/package.json` explicitly.
 
@@ -106,7 +107,9 @@ or npmjs.com (accepting only the normal trailing-slash spelling). Test unset
 and explicit-npmjs scoped config, scoped/default mirrors, and failed config
 lookups. Mirrors and lookup failures exit nonzero without invoking `npm view`.
 An alternate `scope=@other` plus `@other:registry=<mirror>` regression case
-must still record `--scope=@industrialalgebra` on the actual view argv.
+must still record `--scope=@industrialalgebra` on the actual view argv. A
+cache-only offline E404 case must not produce `version-exists=false`; the
+command must attempt a live lookup with `--prefer-online --no-offline`.
 The tests check recorded argv and `GITHUB_OUTPUT`; E503 and wrong-version
 success must exit nonzero without writing `version-exists=false`.
 
@@ -129,8 +132,8 @@ Add `check-npm-version.sh` and call it from the existing workflow check. It
 first validates the effective default and scoped registries as above. A
 zero-status `npm view` must print exactly the expected version and append
 `version-exists=true`; a nonzero result appends `version-exists=false` only
-when output contains the exact line `npm error code E404`; every other result
-exits nonzero. Because the workflow step fails, E503 cannot reach the
+when output contains the exact line `npm error code E404` from a lookup using
+`--prefer-online --no-offline`; every other result exits nonzero. Because the workflow step fails, E503 cannot reach the
 conditional publish step. Remove the workflow's stale `NPM_TOKEN` fallback
 comment; do not add a token fallback.
 
@@ -183,7 +186,9 @@ them. Document this exact bootstrap order: separate version bump and Gate
 A-approved production merge; Gate B approval of the exact `master` commit,
 tarball, digest, manual 2FA publication, and subsequent tag; manual publish
 and public verification of the exact version; only then push the authorized
-tag. Explain
+tag. Every publication Bash block starts `set -euo pipefail`. The tag block
+verifies live presence, creates the tag, verifies its resolved commit equals
+the approved commit, and only then pushes. Explain
 that the tag-triggered npm job must see the existing version and skip, while
 Rust publication proceeds. After the package exists, configure Trusted
 Publishers for `Industrial-Algebra/Amari` + `publish.yml`, environment blank.

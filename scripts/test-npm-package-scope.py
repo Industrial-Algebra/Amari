@@ -77,6 +77,25 @@ require(
 )
 require(f"--registry={REGISTRY}" in check_text, "view is not pinned to npmjs")
 require(f"--scope={NPM_SCOPE}" in check_text, "view is not pinned to the Thue scope")
+require("--prefer-online" in check_text, "view does not bypass cached registry data")
+require("--no-offline" in check_text, "view does not override offline npm configuration")
+
+doc = (ROOT / "docs/development/PUBLISHING.md").read_text()
+blocks = [part.split("```", 1)[0] for part in doc.split("```bash")[1:]]
+require(len(blocks) == 3, "expected evidence, publish, and tag Bash blocks")
+for index, block in enumerate(blocks, 1):
+    require(block.lstrip().startswith("set -euo pipefail"), f"doc Bash block {index} is not strict")
+publish_block = blocks[1]
+require(
+    publish_block.index('test "$ACTUAL_SHA256" = "$EXPECTED_SHA256"')
+    < publish_block.index("npm publish"),
+    "digest check does not precede publication",
+)
+tag_block = blocks[2]
+require("grep -Fxq 'version-exists=true'" in tag_block, "tag block lacks live presence check")
+tag_target = 'test "$(git rev-parse \'v0.25.0^{commit}\')" = "$APPROVED_COMMIT"'
+require(tag_target in tag_block, "tag target commit is not verified")
+require(tag_block.index(tag_target) < tag_block.index("git push origin v0.25.0"), "tag target check follows push")
 
 STUB = r'''#!/usr/bin/env bash
 set -u
@@ -94,6 +113,14 @@ if [[ "$1" == "config" && "$2" == "get" ]]; then
   esac
 fi
 if [[ "$1" == "view" ]]; then
+  if [[ "${STUB_CACHE_ONLY:-0}" == "1" ]]; then
+    if [[ " $* " == *" --no-offline "* && " $* " == *" --prefer-online "* ]]; then
+      printf 'npm error code E503\n'
+    else
+      printf 'npm error code E404\n'
+    fi
+    exit 1
+  fi
   printf '%s' "${STUB_VIEW_OUTPUT-}"
   exit "${STUB_VIEW_STATUS:-0}"
 fi
@@ -138,6 +165,8 @@ def run_registry_case(name, overrides, expected_status, expected_output=None, ex
         if expect_view:
             require(f"--registry={REGISTRY}" in calls, f"{name}: view lacks registry")
             require(f"--scope={NPM_SCOPE}" in calls, f"{name}: view lacks scope")
+            require("--prefer-online" in calls, f"{name}: view can use cached data")
+            require("--no-offline" in calls, f"{name}: view permits offline mode")
 
 
 run_registry_case("existing", {}, 0, "version-exists=true")
@@ -159,6 +188,17 @@ run_registry_case(
     1,
 )
 run_registry_case("wrong version", {"STUB_VIEW_OUTPUT": "0.24.0\n"}, 1)
+run_registry_case(
+    "cache-only offline",
+    {"STUB_CACHE_ONLY": "1", "npm_config_offline": "true"},
+    1,
+)
+run_registry_case(
+    "offline config overridden for live lookup",
+    {"npm_config_offline": "true", "STUB_VIEW_STATUS": "1", "STUB_VIEW_OUTPUT": "npm error code E404\n"},
+    0,
+    "version-exists=false",
+)
 run_registry_case(
     "scoped mirror",
     {"STUB_SCOPED_REGISTRY": "https://mirror.invalid/"},

@@ -38,7 +38,8 @@ fi
 
 set +e
 view_output=$(npm view "$package_name@$expected_version" version \
-  --registry=https://registry.npmjs.org --scope=@industrialalgebra 2>&1)
+  --registry=https://registry.npmjs.org --scope=@industrialalgebra \
+  --prefer-online --no-offline 2>&1)
 view_status=$?
 set -e
 printf '%s\n' "$view_output"

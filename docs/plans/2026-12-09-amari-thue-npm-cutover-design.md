@@ -29,8 +29,9 @@ or requirement to preserve later-release dependency pins under the old scope.
    npm's alternate `scope` setting cannot redirect them. Before either
    operation, require the effective default registry to be npmjs.com and
    `@industrialalgebra:registry` to be unset or explicitly npmjs.com; failed
-   config lookups and mirrors abort. Preserve Node 24, npm >=11.5.1,
-   `id-token: write`, and `npm publish --ignore-scripts --access public` for
+   config lookups and mirrors abort. Lookups also pass `--prefer-online` and
+   `--no-offline`; a cache-only E404 is not live npmjs.com absence evidence.
+   Preserve Node 24, npm >=11.5.1, `id-token: write`, and `npm publish --ignore-scripts --access public` for
    later OIDC releases.
 4. Make `scripts/version-sync.sh` update and verify only versioned
    `@industrialalgebra/amari-wasm` requirements. Its checked-in fixture must
@@ -91,6 +92,8 @@ grammar or a real parser; it does not gate package identity.
 - Registry controls distinguish an exact existing version, confirmed E404
   absence, and lookup failure; an E503 or other error never reaches publish.
   Scoped/default mirrors and failed registry-config lookups also fail closed.
+  A cache-only offline E404 cannot produce `version-exists=false`; only a live
+  npmjs.com lookup can establish presence or absence.
 - Web, Node, and bundler artifacts have the exact generated name and matching
   source version; an actual `npm pack` report and archive contents are checked.
   The archived `package/package.json` is parsed and checked, not merely listed.
