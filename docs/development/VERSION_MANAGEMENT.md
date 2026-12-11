@@ -40,7 +40,7 @@ The script synchronizes versions across:
 1. **Cargo workspace package/dependencies** - Main version and root internal references
 2. **Nested Cargo manifests** - Every versioned `amari-*` path dependency
 3. **JavaScript package metadata** - Published packages, examples, and package-lock root
-4. **Internal WASM requirements** - Versioned `@justinelliottcobb/amari-wasm` example dependencies
+4. **Internal WASM requirements** - Versioned `@industrialalgebra/amari-wasm` example dependencies; legacy `@justinelliottcobb/amari-wasm` pins are not advanced
 5. **Discovery catalogs** - Semantic and probe `catalog_version` values
 
 Run `./scripts/test-version-sync.sh` after changing synchronization behavior.
@@ -113,7 +113,7 @@ amari-core = { path = "amari-core", version = "0.9.3" }
 
 ```json
 {
-  "name": "@justinelliottcobb/amari-wasm",
+  "name": "@industrialalgebra/amari-wasm",
   "version": "0.9.3",
   ...
 }
@@ -179,81 +179,22 @@ The order in which crates are published to crates.io is **critical** to avoid de
 
 ### Current Publishing Order
 
-The canonical publishing order is defined in `.github/workflows/publish.yml`:
-
-```bash
-CRATES=(
-  "amari-core"            # Foundation - geometric algebra core
-  "amari-tropical"        # Tropical algebra
-  "amari-dual"            # Automatic differentiation
-  "amari-network"         # Network analysis
-  "amari-info-geom"       # Information geometry
-  "amari-relativistic"    # Relativistic physics
-  "amari-fusion"          # Fusion systems
-  "amari-automata"        # Cellular automata
-  "amari-enumerative"     # Enumerative geometry
-  "amari-optimization"    # Optimization algorithms
-  "amari-flynn-macros"    # Flynn macros (compile-time)
-  "amari-flynn"           # Flynn probabilistic contracts
-  "amari-measure"         # Measure theory (NEW in v0.10.0)
-  "amari-wasm"            # WASM bindings (depends on all above)
-  "amari-gpu"             # GPU acceleration (depends on all above)
-  "amari"                 # Main crate (ALWAYS LAST)
-)
-```
+The canonical dependency-ordered schedule is the `TIERS` array in
+`.github/workflows/publish.yml`; this guide does not duplicate it. Verify the
+actual schedule with `python3 scripts/verify-publish-order.py` and
+`scripts/verify-workflow-crates.sh`. `amari-wasm` is an npm package and is not
+part of the crates.io schedule.
 
 ### Adding New Crates
 
-**CRITICAL RULE**: When adding a new crate to the Amari ecosystem, it must be added to the publishing order **before** these three crates:
+Add the crate to the workspace and to the dependency-ordered `TIERS` in
+`.github/workflows/publish.yml`. Do not copy a standalone `CRATES` example or
+add `amari-wasm` to the crates.io schedule: that package is published to npm,
+while the workflow verifies the Rust crate schedule separately.
 
-1. `amari-measure` - Last domain-specific crate
-2. `amari-wasm` - WASM bindings (depends on all domain crates)
-3. `amari-gpu` - GPU acceleration (depends on all domain crates)
-4. `amari` - Main umbrella crate (ALWAYS LAST)
-
-### Why This Order Matters
-
-**Historical Issue**: The `amari-flynn` crate was initially published **after** `amari-gpu`, which caused dependency resolution failures because:
-- `amari-gpu` was already published with version X
-- Adding `amari-flynn` at version X created circular dependency issues
-- Required manual intervention and version bumps to resolve
-
-**Solution**: By placing new crates **before** the integration crates (`amari-measure`, `amari-wasm`, `amari-gpu`), we ensure:
-1. All domain-specific crates are published first
-2. Integration crates can depend on all domain crates
-3. The main `amari` crate depends on everything
-4. No circular dependencies or version conflicts
-
-### Example: Adding a New Crate
-
-If you create a new crate `amari-quantum`, add it to the publishing order like this:
-
-```bash
-CRATES=(
-  "amari-core"
-  "amari-tropical"
-  "amari-dual"
-  "amari-network"
-  "amari-info-geom"
-  "amari-relativistic"
-  "amari-fusion"
-  "amari-automata"
-  "amari-enumerative"
-  "amari-optimization"
-  "amari-flynn-macros"
-  "amari-flynn"
-  "amari-quantum"         # NEW: Add here, before integration crates
-  "amari-measure"         # Integration boundary starts here
-  "amari-wasm"
-  "amari-gpu"
-  "amari"                 # ALWAYS LAST
-)
-```
-
-**Files to Update**:
-1. `.github/workflows/publish.yml` - Add to CRATES array
-2. `Cargo.toml` - Add to workspace.members and workspace.dependencies
-3. Update this file (VERSION_MANAGEMENT.md) with the new crate
+Run `python3 scripts/verify-publish-order.py` and
+`scripts/verify-workflow-crates.sh` after changing the schedule. The `amari`
+umbrella crate remains last among scheduled workspace crates.
 
 ## Best Practices
 
@@ -263,31 +204,16 @@ CRATES=(
 4. **Follow semantic versioning** guidelines
 5. **Document breaking changes** in release notes
 6. **Test after version updates** to ensure everything still works
-7. **Add new crates before integration crates** in publishing order (amari-measure, amari-wasm, amari-gpu, amari)
+7. **Use the verified workflow `TIERS`** when adding crates to the Rust publication schedule
 
 ## Integration with Release Automation
 
-The version sync script can be integrated into release automation:
+Version synchronization prepares a reviewed version-bump branch; it does not
+create or push release tags. Commit the changes on the feature branch, verify
+them, and open a PR to `develop`. The subsequent release branch, production
+merge, tag, and publication actions follow the Gate A/Gate B process in
+`docs/development/PUBLISHING.md`.
 
-```bash
-#!/bin/bash
-# Release automation script
-
-# Bump version
-./scripts/version-sync.sh bump minor
-
-# Get new version
-NEW_VERSION=$(grep -E "^version = " Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')
-
-# Commit version bump
-git add Cargo.toml amari-wasm/package.json
-git commit -m "Release v$NEW_VERSION"
-
-# Create tag
-git tag "v$NEW_VERSION"
-
-# Push changes
-git push origin main --tags
-```
-
-This ensures consistent, automated version management across the entire project.
+For Thue and later, only `@industrialalgebra/amari-wasm` requirements are
+advanced. The legacy package remains at its existing version and is not part
+of later-release synchronization.

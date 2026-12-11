@@ -65,13 +65,13 @@ cd amari-wasm
 
 # Build for different targets
 echo "  Building for web..."
-wasm-pack build --target web --out-dir pkg --scope amari
+wasm-pack build --target web --out-dir pkg --scope industrialalgebra
 
 echo "  Building for Node.js..."
-wasm-pack build --target nodejs --out-dir pkg-node --scope amari
+wasm-pack build --target nodejs --out-dir pkg-node --scope industrialalgebra
 
 echo "  Building for bundlers..."
-wasm-pack build --target bundler --out-dir pkg-bundler --scope amari
+wasm-pack build --target bundler --out-dir pkg-bundler --scope industrialalgebra
 
 echo -e "${GREEN}✅ WASM packages built successfully${NC}"
 
@@ -94,9 +94,5 @@ echo -e "${GREEN}✅ Build completed successfully!${NC}"
 echo -e "${GREEN}============================================${NC}"
 echo ""
 echo "Next steps:"
-echo "  1. Update version numbers in Cargo.toml and package.json"
-echo "  2. Commit changes: git add . && git commit -m 'chore: prepare release'"
-echo "  3. Create version tag: git tag v0.1.0"
-echo "  4. Push tag to trigger release: git push origin v0.1.0"
-echo ""
-echo "Or trigger manual release from GitHub Actions."
+echo "  Review the engineering artifacts and follow docs/development/PUBLISHING.md."
+echo "  Version bumps, release PRs, tags, and publication require their separate gates."

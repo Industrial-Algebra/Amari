@@ -53,7 +53,8 @@ write_package() {
   "name": "$name",
   "version": "0.23.0",
   "dependencies": {
-    "@justinelliottcobb/amari-wasm": "^0.23.0",
+    "@industrialalgebra/amari-wasm": "^0.23.0",
+    "@justinelliottcobb/amari-wasm": "^0.24.1",
     "unrelated": "^9.8.7"
   }
 }
@@ -74,7 +75,12 @@ cat > "$fixture/examples-suite/package-lock.json" <<'JSON'
   "packages": {
     "": {
       "name": "amari-examples-suite",
-      "version": "0.23.0"
+      "version": "0.23.0",
+      "dependencies": {
+        "@industrialalgebra/amari-wasm": "^0.23.0",
+        "@justinelliottcobb/amari-wasm": "^0.24.1",
+        "unrelated": "^9.8.7"
+      }
     },
     "node_modules/unrelated": {
       "version": "9.8.7"
@@ -113,12 +119,16 @@ for relative in (
 ):
     data = json.loads((root / relative).read_text())
     assert data["version"] == "0.24.0", (relative, data["version"])
-    assert data["dependencies"]["@justinelliottcobb/amari-wasm"] == "^0.24.0"
+    assert data["dependencies"]["@industrialalgebra/amari-wasm"] == "^0.24.0", (relative, "new scope", data["dependencies"]["@industrialalgebra/amari-wasm"])
+    assert data["dependencies"]["@justinelliottcobb/amari-wasm"] == "^0.24.1", (relative, "legacy scope", data["dependencies"]["@justinelliottcobb/amari-wasm"])
     assert data["dependencies"]["unrelated"] == "^9.8.7"
 
 lock = json.loads((root / "examples-suite/package-lock.json").read_text())
 assert lock["version"] == "0.24.0"
 assert lock["packages"][""]["version"] == "0.24.0"
+assert lock["packages"][""]["dependencies"]["@industrialalgebra/amari-wasm"] == "^0.24.0"
+assert lock["packages"][""]["dependencies"]["@justinelliottcobb/amari-wasm"] == "^0.24.1"
+assert lock["packages"][""]["dependencies"]["unrelated"] == "^9.8.7"
 assert lock["packages"]["node_modules/unrelated"]["version"] == "9.8.7"
 PY
 
@@ -126,6 +136,37 @@ PY
 (
   cd "$fixture"
   ./scripts/bump-version.sh 0.25.0 >/dev/null
+  ./scripts/version-sync.sh verify 0.25.0 >/dev/null
+)
+
+# A stale lock-root requirement must fail even when Cargo is valid.
+python3 - "$fixture" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1]) / "examples-suite/package-lock.json"
+data = json.loads(path.read_text())
+data["packages"][""]["dependencies"]["@industrialalgebra/amari-wasm"] = "^0.24.0"
+path.write_text(json.dumps(data, indent=2) + "\n")
+PY
+if (cd "$fixture" && ./scripts/version-sync.sh verify 0.25.0) >"$fixture/stale-lock.log" 2>&1; then
+  echo "version verification accepted a stale lock-root requirement" >&2
+  exit 1
+fi
+grep -q 'packages\[""\]\.dependencies.*\^0\.24\.0' "$fixture/stale-lock.log"
+python3 - "$fixture" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1]) / "examples-suite/package-lock.json"
+data = json.loads(path.read_text())
+data["packages"][""]["dependencies"]["@industrialalgebra/amari-wasm"] = "^0.25.0"
+path.write_text(json.dumps(data, indent=2) + "\n")
+PY
+(
+  cd "$fixture"
   ./scripts/version-sync.sh verify 0.25.0 >/dev/null
 )
 

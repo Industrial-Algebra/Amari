@@ -209,7 +209,7 @@ jobs:
           echo "🏗️ Building WASM package with wasm-pack..."
 
           # Try standard build first
-          if wasm-pack build --target web --out-dir pkg --scope amari --verbose; then
+          if wasm-pack build --target web --out-dir pkg --scope industrialalgebra --verbose; then
             echo "✅ Standard WASM build succeeded"
           else
             echo "⚠️ Standard build failed, trying alternative approaches..."
@@ -226,7 +226,7 @@ jobs:
             rustup target list --installed | grep wasm32-unknown-unknown
 
             # Try build again
-            if wasm-pack build --target web --out-dir pkg --scope amari --verbose; then
+            if wasm-pack build --target web --out-dir pkg --scope industrialalgebra --verbose; then
               echo "✅ WASM build succeeded after target reinstall"
             else
               echo "❌ WASM build failed even after target reinstall"
@@ -237,6 +237,18 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: Verify WASM package identity
+        run: |
+          cd amari-wasm
+          node - <<'JS'
+          const fs = require('fs');
+          const source = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
+          const pkg = JSON.parse(fs.readFileSync('./pkg/package.json', 'utf8'));
+          if (pkg.name !== '@industrialalgebra/amari-wasm' || pkg.version !== source.version) {
+            throw new Error(`Unexpected package identity: ${pkg.name}@${pkg.version}`);
+          }
+          JS
 
       - name: Test WASM package
         run: |
