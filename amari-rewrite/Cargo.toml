@@ -39,8 +39,8 @@ amari-rewrite-macros = { workspace = true, optional = true }
 #
 # borsalino-tensor 0.1.0 is registry-published and supplies the typed tensor
 # op-set plus CPU T1 reference used by the neural backend. Registry resolution
-# restores this dependency's package normalization; Katakuri remains a
-# separate publication blocker below.
+# removes Borsalino's Git source; Katakuri remains a separate publication
+# blocker below.
 #
 # The katakuri git dep is TEMPORARY BY DESIGN (Task 43, Cohort 8 precedent):
 # the ranker checkpoint consumes the optimizer-state convention (S6,
