@@ -128,16 +128,20 @@ for raw_path in sys.argv[2:]:
     root_package = data.get("packages", {}).get("")
     if isinstance(root_package, dict) and "version" in root_package:
         root_package["version"] = new_version
-    for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
-        dependencies = data.get(section)
-        if not isinstance(dependencies, dict):
-            continue
-        requirement = dependencies.get("@justinelliottcobb/amari-wasm")
-        if not isinstance(requirement, str) or requirement == "latest":
-            continue
-        match = re.fullmatch(r"([~^]?)[0-9]+\.[0-9]+\.[0-9]+", requirement)
-        if match:
-            dependencies["@justinelliottcobb/amari-wasm"] = f"{match.group(1)}{new_version}"
+    roots = [data]
+    if isinstance(root_package, dict):
+        roots.append(root_package)
+    for root in roots:
+        for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+            dependencies = root.get(section)
+            if not isinstance(dependencies, dict):
+                continue
+            requirement = dependencies.get("@industrialalgebra/amari-wasm")
+            if not isinstance(requirement, str) or requirement == "latest":
+                continue
+            match = re.fullmatch(r"([~^]?)[0-9]+\.[0-9]+\.[0-9]+", requirement)
+            if match:
+                dependencies["@industrialalgebra/amari-wasm"] = f"{match.group(1)}{new_version}"
     path.write_text(json.dumps(data, indent=2) + "\n")
 PY
     print_success "Updated JavaScript package metadata"
@@ -198,16 +202,20 @@ for raw_path in sys.argv[2:]:
     root_package = data.get("packages", {}).get("")
     if isinstance(root_package, dict) and "version" in root_package and root_package["version"] != expected:
         errors.append(f"{path}: root lock package version {root_package['version']}")
-    for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
-        dependencies = data.get(section)
-        if not isinstance(dependencies, dict):
-            continue
-        requirement = dependencies.get("@justinelliottcobb/amari-wasm")
-        if not isinstance(requirement, str) or requirement == "latest":
-            continue
-        match = re.fullmatch(r"[~^]?([0-9]+\.[0-9]+\.[0-9]+)", requirement)
-        if match and match.group(1) != expected:
-            errors.append(f"{path}: {section} amari-wasm requirement {requirement}")
+    roots = [("top-level", data)]
+    if isinstance(root_package, dict):
+        roots.append(('packages[""]', root_package))
+    for root_name, root in roots:
+        for section in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+            dependencies = root.get(section)
+            if not isinstance(dependencies, dict):
+                continue
+            requirement = dependencies.get("@industrialalgebra/amari-wasm")
+            if not isinstance(requirement, str) or requirement == "latest":
+                continue
+            match = re.fullmatch(r"[~^]?([0-9]+\.[0-9]+\.[0-9]+)", requirement)
+            if match and match.group(1) != expected:
+                errors.append(f"{path}: {root_name}.{section} amari-wasm requirement {requirement}")
 if errors:
     print("\n".join(errors), file=sys.stderr)
     raise SystemExit(1)

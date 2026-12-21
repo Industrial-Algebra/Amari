@@ -247,9 +247,23 @@ jobs:
       - name: Build WASM package
         run: |
           cd amari-wasm
-          wasm-pack build --target web --out-dir pkg --scope justinelliottcobb
-          wasm-pack build --target nodejs --out-dir pkg-node --scope justinelliottcobb
-          wasm-pack build --target bundler --out-dir pkg-bundler --scope justinelliottcobb
+          wasm-pack build --target web --out-dir pkg --scope industrialalgebra
+          wasm-pack build --target nodejs --out-dir pkg-node --scope industrialalgebra
+          wasm-pack build --target bundler --out-dir pkg-bundler --scope industrialalgebra
+
+      - name: Verify uploaded package identities
+        run: |
+          cd amari-wasm
+          node - <<'JS'
+          const fs = require('fs');
+          const source = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
+          for (const manifest of ['pkg/package.json', 'pkg-node/package.json', 'pkg-bundler/package.json']) {
+            const pkg = JSON.parse(fs.readFileSync(`./${manifest}`, 'utf8'));
+            if (pkg.name !== '@industrialalgebra/amari-wasm' || pkg.version !== source.version) {
+              throw new Error(`${manifest}: unexpected identity ${pkg.name}@${pkg.version}`);
+            }
+          }
+          JS
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v7
@@ -274,9 +288,8 @@ jobs:
     # linked on npmjs.com to this repository + workflow file (publish.yml).
     # Trusted publishing requires GitHub-hosted runners, Node >= 22.14.0, and
     # npm CLI >= 11.5.1 (bundled with Node 24). Provenance is generated
-    # automatically. Fallback if OIDC is not configured: a granular access
-    # token (read+write on the package, 2FA-bypass enabled, 90-day expiry)
-    # supplied via the NPM_TOKEN secret.
+    # automatically. The manual bootstrap and release gates are documented in
+    # docs/development/PUBLISHING.md; there is no token fallback.
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -303,19 +316,16 @@ jobs:
       - name: Build WASM package for npm
         run: |
           cd amari-wasm
-          wasm-pack build --target web --out-dir pkg --scope justinelliottcobb
-          echo "Generated package.json before fix:"
-          cat pkg/package.json
-          echo "Fixing package name..."
-          node -e "
-            const pkg = require('./pkg/package.json');
-            pkg.name = '@justinelliottcobb/amari-wasm';
-            require('fs').writeFileSync('./pkg/package.json', JSON.stringify(pkg, null, 2) + '\n');
-          "
-          echo "Fixed package.json:"
-          cat pkg/package.json
-          echo "Package name: $(node -p "require('./pkg/package.json').name")"
-          echo "Package version: $(node -p "require('./pkg/package.json').version")"
+          wasm-pack build --target web --out-dir pkg --scope industrialalgebra
+          node - <<'JS'
+          const fs = require('fs');
+          const source = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
+          const pkg = JSON.parse(fs.readFileSync('./pkg/package.json', 'utf8'));
+          if (pkg.name !== '@industrialalgebra/amari-wasm' || pkg.version !== source.version) {
+            throw new Error(`Unexpected package identity: ${pkg.name}@${pkg.version}`);
+          }
+          console.log(`Verified ${pkg.name}@${pkg.version}`);
+          JS
 
 # Note: wasm-pack automatically sets version from Cargo.toml workspace version
 
@@ -325,13 +335,7 @@ jobs:
           cd amari-wasm/pkg
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
           PACKAGE_NAME=$(node -p "require('./package.json').name")
-          if npm view $PACKAGE_NAME@$PACKAGE_VERSION version 2>/dev/null; then
-            echo "version-exists=true" >> $GITHUB_OUTPUT
-            echo "Version $PACKAGE_VERSION already exists on npm"
-          else
-            echo "version-exists=false" >> $GITHUB_OUTPUT
-            echo "Version $PACKAGE_VERSION does not exist, proceeding with publish"
-          fi
+          "$GITHUB_WORKSPACE/scripts/check-npm-version.sh" "$PACKAGE_NAME" "$PACKAGE_VERSION"
 
       - name: Publish to npm
         if: steps.npm-version-check.outputs.version-exists == 'false'
@@ -340,7 +344,7 @@ jobs:
         # generated automatically.
         run: |
           cd amari-wasm/pkg
-          npm publish --ignore-scripts --access public
+          npm publish --ignore-scripts --access public --registry=https://registry.npmjs.org --scope=@industrialalgebra
 
       - name: Skip npm publish (version exists)
         if: steps.npm-version-check.outputs.version-exists == 'true'

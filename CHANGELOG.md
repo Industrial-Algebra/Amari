@@ -21,6 +21,12 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 
 ### Added
 
+#### Amari 0.25.0 — Thue npm cutover
+
+- Future WebAssembly releases publish only as `@industrialalgebra/amari-wasm`; Thue targets `@industrialalgebra/amari-wasm@0.25.0`
+- The existing `@justinelliottcobb/amari-wasm@0.24.1` package remains unchanged and unsupported for later releases; later-release version synchronization does not advance legacy pins
+- Package builds, artifact identity checks, registry preflight, and publication documentation now use the new scope; no npm publication has occurred
+
 #### `amari-rewrite` analysis and completion (0.25.0 Cohort 6)
 
 - Metered critical-pair enumeration with typed evidence (`analysis::critical_pairs`): trivial-overlap accounting and non-left-linear rule reporting
