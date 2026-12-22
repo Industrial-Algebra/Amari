@@ -26,6 +26,15 @@ for excluded in $EXCLUDED_CRATES; do
     WORKSPACE_MEMBERS=$(echo "$WORKSPACE_MEMBERS" | grep -v "^$excluded$")
 done
 
+# Provider packages live outside the root workspace but must be scheduled.
+MISSING_PROVIDER_CRATES=""
+for provider in amari-z3-sys amari-z3; do
+    if ! echo "$PUBLISH_CRATES" | grep -q "^$provider$"; then
+        MISSING_PROVIDER_CRATES="$MISSING_PROVIDER_CRATES $provider"
+    fi
+    PUBLISH_CRATES=$(echo "$PUBLISH_CRATES" | grep -v "^$provider$")
+done
+
 echo "📦 Workspace members:"
 echo "$WORKSPACE_MEMBERS" | sort
 echo ""
@@ -51,12 +60,22 @@ for crate in $PUBLISH_CRATES; do
 done
 
 # Report results
-if [ -z "$MISSING_FROM_PUBLISH" ] && [ -z "$EXTRA_IN_PUBLISH" ]; then
+if [ -z "$MISSING_FROM_PUBLISH" ] && [ -z "$EXTRA_IN_PUBLISH" ] && [ -z "$MISSING_PROVIDER_CRATES" ]; then
     echo "✅ All workspace crates are properly configured in publish workflow!"
     exit 0
 else
     echo "❌ Workflow configuration issues found!"
     echo ""
+
+    if [ -n "$MISSING_PROVIDER_CRATES" ]; then
+        echo "⚠️  Provider crates missing from publish.yml:"
+        for crate in $MISSING_PROVIDER_CRATES; do
+            echo "   - $crate"
+        done
+        echo ""
+        echo "Add amari-z3-sys and amari-z3 before workspace tiers in .github/workflows/publish.yml"
+        echo ""
+    fi
 
     if [ -n "$MISSING_FROM_PUBLISH" ]; then
         echo "⚠️  Crates in workspace but NOT in publish.yml:"

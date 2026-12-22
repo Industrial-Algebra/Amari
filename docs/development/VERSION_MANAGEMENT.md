@@ -185,6 +185,14 @@ actual schedule with `python3 scripts/verify-publish-order.py` and
 `scripts/verify-workflow-crates.sh`. `amari-wasm` is an npm package and is not
 part of the crates.io schedule.
 
+The first two tiers are exactly `amari-z3-sys` then `amari-z3`, followed by the
+original nine tiers. Both providers remain outside the root workspace and keep
+independent versions; workspace version bumps do not rewrite them. Publication
+uses each crate's actual Cargo version and provider vendored checks with
+`Z3_SRC_SOURCE_DIR` unset. Before any registry write, run
+`python3 scripts/verify-publish-order.py --registry-preflight` and resolve any
+yanked version, lookup failure, or unapproved existing provider version.
+
 ### Adding New Crates
 
 Add the crate to the workspace and to the dependency-ordered `TIERS` in

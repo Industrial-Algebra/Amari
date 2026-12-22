@@ -32,6 +32,12 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 - `amari-rewrite` now resolves `borsalino-tensor 0.1.0` and optimizer-capable `katakuri 0.3.0` from crates.io instead of their former Git sources; both neural configurations pass 696 tests
 - Z3-provider publication blockers are unchanged. Full rewrite package verification now reaches the internal `amari-rewrite-macros` publish-order dependency; it no longer stops at an external neural Git dependency
 
+#### Amari 0.25.0 — Provider-first release schedule
+
+- The publication workflow now schedules **11 tiers / 30 crates**: exactly `amari-z3-sys`, then `amari-z3`, then the original nine tiers with `amari` last
+- Provider vendor paths and independent versions are preserved, vendored checks unset `Z3_SRC_SOURCE_DIR`, and a shared exact-record classifier gates preflight, skip, and polling decisions
+- Combined publication is gated through validation and npm-after-crates dependencies, with explicit npm-only dispatch and cancellation preserved. This schedules providers only; no provider or aggregate release has been published
+
 #### `amari-rewrite` analysis and completion (0.25.0 Cohort 6)
 
 - Metered critical-pair enumeration with typed evidence (`analysis::critical_pairs`): trivial-overlap accounting and non-left-linear rule reporting

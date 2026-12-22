@@ -100,9 +100,38 @@ if re.search(r"sleep\s+45", publish):
     raise AssertionError(
         "fixed indexing sleeps are forbidden; poll the sparse index instead"
     )
-for required in ("sparse_index_url", "wait_for_index", "index.crates.io"):
+for required in ("crates_index.py", "version_state", "wait_for_index", "--registry-preflight"):
     if required not in publish:
-        raise AssertionError(f"publish-crates must poll the sparse index ({required})")
+        raise AssertionError(f"publish-crates must share the exact registry classifier ({required})")
+for forbidden in ("version_published", "sparse_index_url", "curl -sf"):
+    if forbidden in publish:
+        raise AssertionError(f"retired fail-open registry classifier found: {forbidden}")
+
+required_publish_guards = [
+    '"amari-z3-sys"\n            "amari-z3"',
+    'TARGET_VERSION="$ACTUAL_VERSION"',
+    "scripts/publish-crate-dir.sh",
+    "env -u Z3_SRC_SOURCE_DIR cargo publish",
+    "--features vendored",
+    "PROVIDER_RECOVERY_APPROVED",
+]
+for required in required_publish_guards:
+    if required not in publish:
+        raise AssertionError(f"missing provider publication guard: {required}")
+
+crates_condition = "github.event.inputs.publish_crates == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+npm_condition = "github.event.inputs.publish_npm == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+if crates_condition not in publish or crates_condition not in validate:
+    raise AssertionError("crates publication/preflight must distinguish tag pushes from dispatch")
+if "run: python3 scripts/verify-publish-order.py --registry-preflight" not in validate:
+    raise AssertionError("validate preflight run command is missing or replaced")
+if npm_condition not in workflow:
+    raise AssertionError("npm publication must distinguish tag pushes from dispatch")
+
+if "STATE=$(version_state \"$crate\" \"$TARGET_VERSION\") || exit $?" not in publish:
+    raise AssertionError("skip classifier failure must be fatal")
+if "state=$(version_state \"$crate\" \"$version\") || return $?" not in publish:
+    raise AssertionError("polling classifier failure must be returned")
 
 active_lines = [
     line.split("#", 1)[0].strip()
@@ -120,6 +149,13 @@ if toolchain_uses != [release_toolchain] * 4:
     )
 
 workflow_preamble = workflow.split("\njobs:", 1)[0]
+if "provider_recovery_approved:" not in workflow_preamble:
+    raise AssertionError("workflow_dispatch provider recovery approval input is missing")
+if "github.event.inputs.provider_recovery_approved == 'true'" not in workflow_preamble:
+    raise AssertionError("hosted provider recovery approval is not wired")
+if "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true'" in workflow_preamble:
+    raise AssertionError("tag pushes must not imply provider recovery approval")
+
 preamble_lines = [
     line.split("#", 1)[0].strip()
     for line in workflow_preamble.splitlines()
@@ -149,6 +185,21 @@ if "id-token: write" not in publish_npm_active:
     raise AssertionError(
         "publish-npm must grant id-token: write for trusted publishing (OIDC)"
     )
+if "needs: [validate, publish-crates]" not in publish_npm:
+    raise AssertionError("publish-npm must depend on validate and publish-crates")
+npm_condition = "github.event.inputs.publish_npm == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+expected_npm_if = "if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped') && (" + npm_condition + ") }}"
+if expected_npm_if not in publish_npm:
+    raise AssertionError("publish-npm complete event/dependency expression drifted")
+for required in (
+    "!cancelled()",
+    "needs.validate.result == 'success'",
+    "needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped'",
+):
+    if required not in publish_npm_active:
+        raise AssertionError(f"publish-npm dependency/cancellation guard missing: {required}")
+if "always()" in publish_npm_active:
+    raise AssertionError("publish-npm must use !cancelled(), not always()")
 if "NODE_AUTH_TOKEN" in publish_npm_active or "secrets.NPM_TOKEN" in publish_npm_active:
     raise AssertionError(
         "publish-npm must not use the dead NPM_TOKEN secret; trusted "
