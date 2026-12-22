@@ -12,9 +12,9 @@ opt-in behind a non-default feature, and none of them ever creates a rewrite
 transition. In 0.25 the symbolic engine remains the only transition generator.
 
 > Release status: Tasks 50–56 are merged and feature-branch acceptance is
-> complete. The workspace version remains 0.24.1 under `[Unreleased]`; passing
-> source checks is not proof of package publication. The Amari Z3 providers
-> remain external registry blockers under the operator's release gates.
+> complete. The workspace version is 0.25.0 under `[0.25.0] — Unreleased
+> (Thue)`; passing source checks is not proof of package publication. The Amari
+> Z3 providers remain external registry blockers under the operator's release gates.
 > `katakuri 0.3.0` and `borsalino-tensor 0.1.0` are resolved from crates.io.
 
 ## Minimum supported Rust version
