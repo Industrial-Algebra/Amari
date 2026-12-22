@@ -1,6 +1,6 @@
 {
   "name": "amari-relativistic",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Relativistic physics using geometric algebra for charged particle simulations",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -72,7 +72,7 @@
       "alias": "amari-core",
       "package": "amari-core",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "../amari-core",
       "optional": false,
       "default_features": false,

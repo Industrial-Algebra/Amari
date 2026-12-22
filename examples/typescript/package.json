@@ -1,6 +1,6 @@
 {
   "name": "amari-typescript-example",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Example TypeScript project using the Amari mathematical computing library",
   "main": "dist/example.js",
   "scripts": {

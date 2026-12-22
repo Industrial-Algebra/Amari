@@ -1,6 +1,6 @@
 {
   "name": "amari-flynn-macros",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Procedural macros for amari-flynn probabilistic contracts",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",

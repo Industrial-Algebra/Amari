@@ -1,6 +1,6 @@
 {
   "name": "amari",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Advanced mathematical computing library with geometric algebra, tropical algebra, and automatic differentiation",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -127,7 +127,7 @@
       "alias": "amari-automata",
       "package": "amari-automata",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-automata",
       "optional": false,
       "default_features": true
@@ -136,7 +136,7 @@
       "alias": "amari-calculus",
       "package": "amari-calculus",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-calculus",
       "optional": true,
       "default_features": true
@@ -145,7 +145,7 @@
       "alias": "amari-cgt",
       "package": "amari-cgt",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-cgt",
       "optional": true,
       "default_features": true
@@ -154,7 +154,7 @@
       "alias": "amari-core",
       "package": "amari-core",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-core",
       "optional": false,
       "default_features": true,
@@ -168,7 +168,7 @@
       "alias": "amari-dual",
       "package": "amari-dual",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-dual",
       "optional": false,
       "default_features": true
@@ -177,7 +177,7 @@
       "alias": "amari-dynamics",
       "package": "amari-dynamics",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-dynamics",
       "optional": true,
       "default_features": true
@@ -186,7 +186,7 @@
       "alias": "amari-enumerative",
       "package": "amari-enumerative",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-enumerative",
       "optional": false,
       "default_features": true
@@ -195,7 +195,7 @@
       "alias": "amari-flynn",
       "package": "amari-flynn",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-flynn",
       "optional": true,
       "default_features": true
@@ -204,7 +204,7 @@
       "alias": "amari-functional",
       "package": "amari-functional",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-functional",
       "optional": true,
       "default_features": true
@@ -213,7 +213,7 @@
       "alias": "amari-fusion",
       "package": "amari-fusion",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-fusion",
       "optional": false,
       "default_features": true
@@ -222,7 +222,7 @@
       "alias": "amari-gpu",
       "package": "amari-gpu",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-gpu",
       "optional": true,
       "default_features": true
@@ -231,7 +231,7 @@
       "alias": "amari-holographic",
       "package": "amari-holographic",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-holographic",
       "optional": true,
       "default_features": true
@@ -240,7 +240,7 @@
       "alias": "amari-info-geom",
       "package": "amari-info-geom",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-info-geom",
       "optional": false,
       "default_features": true
@@ -249,7 +249,7 @@
       "alias": "amari-measure",
       "package": "amari-measure",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-measure",
       "optional": true,
       "default_features": true
@@ -258,7 +258,7 @@
       "alias": "amari-network",
       "package": "amari-network",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-network",
       "optional": false,
       "default_features": true
@@ -267,7 +267,7 @@
       "alias": "amari-optimization",
       "package": "amari-optimization",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-optimization",
       "optional": true,
       "default_features": true
@@ -276,7 +276,7 @@
       "alias": "amari-probabilistic",
       "package": "amari-probabilistic",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-probabilistic",
       "optional": true,
       "default_features": true
@@ -285,7 +285,7 @@
       "alias": "amari-relativistic",
       "package": "amari-relativistic",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-relativistic",
       "optional": false,
       "default_features": true
@@ -294,7 +294,7 @@
       "alias": "amari-rewrite",
       "package": "amari-rewrite",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-rewrite",
       "optional": true,
       "default_features": true
@@ -303,7 +303,7 @@
       "alias": "amari-surcomplex",
       "package": "amari-surcomplex",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-surcomplex",
       "optional": true,
       "default_features": true
@@ -312,7 +312,7 @@
       "alias": "amari-surreal",
       "package": "amari-surreal",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-surreal",
       "optional": true,
       "default_features": true
@@ -321,7 +321,7 @@
       "alias": "amari-topology",
       "package": "amari-topology",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-topology",
       "optional": true,
       "default_features": true
@@ -330,7 +330,7 @@
       "alias": "amari-tropical",
       "package": "amari-tropical",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-tropical",
       "optional": false,
       "default_features": true

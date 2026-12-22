@@ -1,6 +1,6 @@
 {
   "name": "amari-dynamics",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Dynamical systems analysis on geometric algebra spaces - stability, bifurcations, attractors, and Lyapunov exponents",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -151,7 +151,7 @@
       "alias": "amari-calculus",
       "package": "amari-calculus",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-calculus",
       "optional": false,
       "default_features": true
@@ -160,7 +160,7 @@
       "alias": "amari-core",
       "package": "amari-core",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-core",
       "optional": false,
       "default_features": true,
@@ -173,7 +173,7 @@
       "alias": "amari-functional",
       "package": "amari-functional",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-functional",
       "optional": false,
       "default_features": true
@@ -182,7 +182,7 @@
       "alias": "amari-probabilistic",
       "package": "amari-probabilistic",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-probabilistic",
       "optional": true,
       "default_features": true
@@ -191,7 +191,7 @@
       "alias": "amari-topology",
       "package": "amari-topology",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-topology",
       "optional": false,
       "default_features": true

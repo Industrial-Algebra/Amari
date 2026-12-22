@@ -1,6 +1,6 @@
 {
   "name": "amari-rewrite-macros",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Checked procedural macros for amari-rewrite: derive(Rewritable), term!/rule!/relation! constructors",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",

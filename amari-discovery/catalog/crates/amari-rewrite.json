@@ -1,6 +1,6 @@
 {
   "name": "amari-rewrite",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Abstract and term rewriting systems for the Amari library",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -71,7 +71,7 @@
       "alias": "amari-core",
       "package": "amari-core",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-core",
       "optional": true,
       "default_features": true
@@ -80,7 +80,7 @@
       "alias": "amari-holographic",
       "package": "amari-holographic",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-holographic",
       "optional": true,
       "default_features": true
@@ -89,7 +89,7 @@
       "alias": "amari-network",
       "package": "amari-network",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-network",
       "optional": true,
       "default_features": true
@@ -98,7 +98,7 @@
       "alias": "amari-rewrite-macros",
       "package": "amari-rewrite-macros",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-rewrite-macros",
       "optional": true,
       "default_features": true

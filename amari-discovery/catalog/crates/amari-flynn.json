@@ -1,6 +1,6 @@
 {
   "name": "amari-flynn",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Probabilistic contracts and verification - named after Kevin Flynn's acceptance of spontaneous perfection",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -33,7 +33,7 @@
       "alias": "amari-flynn-macros",
       "package": "amari-flynn-macros",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-flynn-macros",
       "optional": false,
       "default_features": true

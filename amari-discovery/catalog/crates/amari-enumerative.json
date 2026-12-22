@@ -1,6 +1,6 @@
 {
   "name": "amari-enumerative",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Enumerative geometry capabilities for the Amari library",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -69,7 +69,7 @@
       "alias": "amari-cgt",
       "package": "amari-cgt",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-cgt",
       "optional": true,
       "default_features": true
@@ -78,7 +78,7 @@
       "alias": "amari-core",
       "package": "amari-core",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-core",
       "optional": false,
       "default_features": true

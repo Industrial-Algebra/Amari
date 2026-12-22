@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
-  "version": "0.24.1",
-  "description": "Generated structural catalog for Amari 0.24.1: 28 crates, 108 dependency edges",
-  "content_hash": "a313edebb8c9530b04e0d3f90fe7ddaed11ab01c47062d701227eb845ef00bc1",
+  "version": "0.25.0",
+  "description": "Generated structural catalog for Amari 0.25.0: 28 crates, 108 dependency edges",
+  "content_hash": "5a47ac6369374301ed406e9b1367dbdc7e23e6cff223f16bce5c449a8ccfbadc",
   "probe_descriptors": [
     {
       "id": "amari-probe:core:geometric-product:v1",
