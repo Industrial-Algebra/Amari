@@ -190,10 +190,12 @@ manual bootstrap tarball. There is no `NPM_TOKEN` fallback.
 ## Rust registry order and external blockers
 
 Use Cargo metadata and `scripts/verify-publish-order.py` for the current crate
-schedule. Katakuri and Z3-provider publication blockers recorded in
+schedule. Z3-provider publication blockers recorded in
 `docs/releases/v0.25.0-rewrite-feature-gates.md` must be resolved independently
-before an aggregate crates.io release. `borsalino-tensor 0.1.0` is already a
-registry dependency. The npm cutover does not remove the remaining blockers.
+before an aggregate crates.io release. `katakuri 0.3.0` and
+`borsalino-tensor 0.1.0` are registry dependencies. Full rewrite package
+verification also requires internal crates such as `amari-rewrite-macros` in
+the verified dependency order. The npm cutover removes none of these steps.
 
 ## Consumer migration
 

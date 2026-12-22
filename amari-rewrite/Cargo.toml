@@ -32,30 +32,22 @@ amari-rewrite-macros = { workspace = true, optional = true }
 # `--all-features` CI resolution without a single line of code being involved.
 #
 # ADOPTED 2026-10-26 (Task 40, operator decision): the neural backend is
-# Katakuri 0.2.0 (model/weight layer: `MlpSpec`, canonical tensor order — it
-# never computes) over borsalino-tensor (typed tensor op-set + CPU T1
-# reference: matmul/add/…). Both are consumed for real below, which is what
-# the removed note demanded: no pre-declared, unconsumed dependency.
+# Katakuri (model/weight layer: `MlpSpec`, canonical tensor order — it never
+# computes) over borsalino-tensor (typed tensor op-set + CPU T1 reference:
+# matmul/add/…). Both are consumed for real below, which is what the removed
+# note demanded: no pre-declared, unconsumed dependency.
 #
-# borsalino-tensor 0.1.0 is registry-published and supplies the typed tensor
-# op-set plus CPU T1 reference used by the neural backend. Registry resolution
-# removes Borsalino's Git source; Katakuri remains a separate publication
-# blocker below.
-#
-# The katakuri git dep is TEMPORARY BY DESIGN (Task 43, Cohort 8 precedent):
-# the ranker checkpoint consumes the optimizer-state convention (S6,
-# `katakuri::optimizer`) merged as Katakuri #22. Registry katakuri 0.2.0
-# lacks `optimizer`, so no registry version requirement is declared here: it
-# would normalize to the incapable crate. Katakuri remains a publication
-# blocker until an optimizer-capable registry release exists; the working
-# tree pins the post-S6 merge commit so the convention cannot drift.
+# borsalino-tensor 0.1.0 and katakuri 0.3.0 are registry-published. Katakuri
+# 0.3.0 includes the S6/W4 optimizer-state convention (`katakuri::optimizer`)
+# required by the ranker checkpoint, so both neural dependencies now resolve
+# from crates.io.
 #
 # `std` + `digest` are required by `katakuri::checkpoint` and
 # `katakuri::optimizer`: the checkpoint module is file I/O plus canonical
 # sha256 identity verification, and neither is available in a dependency-free
 # build. The default and no-default Amari builds do not enable this optional
 # dep at all, so they remain dependency-free.
-katakuri = { git = "https://github.com/Industrial-Algebra/Katakuri.git", rev = "b24c31a11ce4863513262ed5f6bd7cdc28261071", default-features = false, features = ["std", "digest"], optional = true }
+katakuri = { version = "0.3.0", default-features = false, features = ["std", "digest"], optional = true }
 borsalino-tensor = { version = "0.1.0", optional = true }
 amari-z3 = { version = "=0.20.2", path = "../vendor/z3", default-features = false, optional = true }
 amari-z3-sys = { version = "=0.11.0", path = "../vendor/z3-sys", features = ["vendored"], optional = true }

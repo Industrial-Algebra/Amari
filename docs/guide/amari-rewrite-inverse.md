@@ -4,8 +4,8 @@ This guide describes the 0.25.0 Thue inverse-rewriting surface of
 `amari-rewrite`. Tasks 50–56 are merged and feature-branch acceptance is
 complete. The workspace version remains 0.24.1 under `[Unreleased]`; this
 document describes source-contract behavior, not a published release.
-`borsalino-tensor 0.1.0` is resolved from crates.io; Katakuri and Z3-provider
-registry blockers remain under the operator's release gates.
+`katakuri 0.3.0` and `borsalino-tensor 0.1.0` are resolved from crates.io;
+Z3-provider registry blockers remain under the operator's release gates.
 
 For a guided presentation of real Rust source, exact commands, and recorded
 traces, see the [Thue examples suite source](../../examples-suite/src/pages/Rewrite.tsx).
