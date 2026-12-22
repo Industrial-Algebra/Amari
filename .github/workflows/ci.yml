@@ -297,7 +297,11 @@ jobs:
 
       # Compile-only floor: nalgebra 0.35 / safe_arch 1.1 / wide 1.6.1 require
       # rustc 1.89, so the workspace rust-version is 1.89 (raised from the
-      # unenforced 1.75 declaration in the 0.25 rewrite baseline).
+      # unenforced 1.75 declaration in the 0.25 rewrite baseline). Fresh
+      # resolution otherwise selects wide 1.8.0, which requires rustc 1.90.
+      - name: Select MSRV-compatible wide
+        run: cargo update --package wide --precise 1.6.1
+
       - name: Check workspace at MSRV
         run: cargo check --workspace
 
