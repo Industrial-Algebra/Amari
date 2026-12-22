@@ -126,6 +126,11 @@ if crates_condition not in publish or crates_condition not in validate:
 if npm_condition not in workflow:
     raise AssertionError("npm publication must distinguish tag pushes from dispatch")
 
+if "STATE=$(version_state \"$crate\" \"$TARGET_VERSION\") || exit $?" not in publish:
+    raise AssertionError("skip classifier failure must be fatal")
+if "state=$(version_state \"$crate\" \"$version\") || return $?" not in publish:
+    raise AssertionError("polling classifier failure must be returned")
+
 active_lines = [
     line.split("#", 1)[0].strip()
     for line in workflow.splitlines()
@@ -142,6 +147,13 @@ if toolchain_uses != [release_toolchain] * 4:
     )
 
 workflow_preamble = workflow.split("\njobs:", 1)[0]
+if "provider_recovery_approved:" not in workflow_preamble:
+    raise AssertionError("workflow_dispatch provider recovery approval input is missing")
+if "github.event.inputs.provider_recovery_approved == 'true'" not in workflow_preamble:
+    raise AssertionError("hosted provider recovery approval is not wired")
+if "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true'" not in workflow_preamble:
+    raise AssertionError("tag-push provider recovery approval context is missing")
+
 preamble_lines = [
     line.split("#", 1)[0].strip()
     for line in workflow_preamble.splitlines()

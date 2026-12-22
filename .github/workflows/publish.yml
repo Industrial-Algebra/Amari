@@ -20,9 +20,15 @@ on:
         required: true
         type: boolean
         default: true
+      provider_recovery_approved:
+        description: 'Confirm existing provider versions match approved prior publication evidence'
+        required: false
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
+  PROVIDER_RECOVERY_APPROVED: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true') || (github.event.inputs.provider_recovery_approved == 'true' && 'true') || 'false' }}
   # rust-toolchain.toml selects nightly for Creusot development. Publication
   # must override that directory selection with the verified release toolchain.
   RUSTUP_TOOLCHAIN: 1.97.1

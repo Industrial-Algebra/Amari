@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -33,8 +34,10 @@ spec.loader.exec_module(verify_publish_order)
 
 
 class FakeResponse:
-    def __init__(self, payload):
+    def __init__(self, payload, status=200, url="https://index.crates.io/am/ar/amari-z3-sys"):
         self.payload = payload
+        self.status = status
+        self.url = url
 
     def __enter__(self):
         return self
@@ -45,9 +48,15 @@ class FakeResponse:
     def read(self):
         return self.payload
 
+    def getcode(self):
+        return self.status
 
-def response_for(records):
-    return FakeResponse("\n".join(json.dumps(record) for record in records).encode())
+    def geturl(self):
+        return self.url
+
+
+def response_for(records, status=200, url="https://index.crates.io/am/ar/amari-z3-sys"):
+    return FakeResponse("\n".join(json.dumps(record) for record in records).encode(), status=status, url=url)
 
 
 def record(name="amari-z3-sys", version="0.11.0", yanked=False):
@@ -76,6 +85,10 @@ def raise_404(_url, timeout):
 
 
 require(crates_index.classify("amari-z3-sys", "0.11.0", opener=raise_404) == "missing", "404 must be missing")
+def raise_redirected_404(_url, timeout):
+    raise HTTPError("https://mirror.invalid/amari-z3-sys", 404, "not found", {}, None)
+
+expect_error("amari-z3-sys", "0.11.0", raise_redirected_404, "redirected 404")
 require(
     crates_index.classify(
         "amari-z3-sys",
@@ -116,6 +129,49 @@ expect_error(
     "0.11.0",
     opener_with(FakeResponse(b"not-json")),
     "malformed JSON",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(FakeResponse(b"")),
+    "empty HTTP 200 response",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(FakeResponse(b"   ")),
+    "blank HTTP 200 response",
+)
+for status in (201, 204, 206):
+    expect_error(
+        "amari-z3-sys",
+        "0.11.0",
+        opener_with(response_for([record()], status=status)),
+        f"HTTP {status}",
+    )
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(response_for([record()], url="https://mirror.invalid/amari-z3-sys")),
+    "redirected response",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(response_for([record(), record(yanked=True)])),
+    "non-yanked match followed by yanked match",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(response_for([record(), record(name="other")])),
+    "non-yanked match followed by invalid record",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(response_for([record(), record()])),
+    "duplicate non-yanked matches",
 )
 expect_error(
     "amari-z3-sys",
@@ -210,19 +266,64 @@ require("amari-wasm" not in summary["scheduled_packages"], "npm-only amari-wasm 
 
 # Workflow event, result, cancellation, and environment guards.
 workflow = (ROOT / ".github/workflows/publish.yml").read_text()
+
+
+def job_body(name):
+    match = re.search(
+        rf"(?ms)^  {re.escape(name)}:\n(?P<body>.*?)(?=^  [a-zA-Z0-9_-]+:\n|\Z)",
+        workflow,
+    )
+    require(match is not None, f"missing workflow job: {name}")
+    return match.group("body")
+
+
+validate = job_body("validate")
+publish_crates = job_body("publish-crates")
+build_wasm = job_body("build-wasm")
+publish_npm = job_body("publish-npm")
 crates_condition = "github.event.inputs.publish_crates == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
 npm_condition = "github.event.inputs.publish_npm == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
-require(workflow.count(crates_condition) >= 2, "crates/tag-push conditions are missing")
-require(npm_condition in workflow, "npm/tag-push condition is missing")
-require("needs: [validate, publish-crates]" in workflow, "npm must need validate and crates")
-require("!cancelled()" in workflow, "npm must stop on cancellation")
-require("needs.validate.result == 'success'" in workflow, "npm must require validate success")
-require("needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped'" in workflow, "npm must allow success or npm-only skip")
-require("always()" not in workflow, "always() makes publication cancellation-resistant")
-require('TARGET_VERSION="$ACTUAL_VERSION"' in workflow, "independent versions are overridden")
-require("env -u Z3_SRC_SOURCE_DIR cargo publish" in workflow, "provider publish must unset Z3_SRC_SOURCE_DIR")
-require("--features vendored" in workflow, "provider vendored feature is missing")
+require(f"if: ${{{{ {crates_condition} }}}}" in publish_crates, "publish-crates event guard missing")
+require(f"if: ${{{{ {crates_condition} }}}}" in validate, "validate preflight event guard missing")
+require(f"if: ${{{{ {npm_condition} }}}}" in build_wasm, "build-wasm event guard missing")
+require(validate.index("Verify publish order and tiers") < validate.index("Verify registry preflight") < validate.index("Verify publish workflow policy"), "validate preflight is not ordered after static verification")
+require(publish_crates.index("Bump version if specified") < publish_crates.index("python3 scripts/verify-publish-order.py --registry-preflight") < publish_crates.index("for tier"), "second preflight is not before the publish loop")
+require("state=$(version_state \"$crate\" \"$version\") || return $?" in publish_crates, "polling classifier failure is not returned")
+require("STATE=$(version_state \"$crate\" \"$TARGET_VERSION\") || exit $?" in publish_crates, "skip classifier failure is not fatal")
+require("needs: [validate, publish-crates]" in publish_npm, "npm must need validate and crates")
+require("!cancelled()" in publish_npm, "npm must stop on cancellation")
+require("needs.validate.result == 'success'" in publish_npm, "npm must require validate success")
+require("needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped'" in publish_npm, "npm must allow success or npm-only skip")
+require("always()" not in publish_npm, "always() makes publication cancellation-resistant")
+require('TARGET_VERSION="$ACTUAL_VERSION"' in publish_crates, "independent versions are overridden")
+require("env -u Z3_SRC_SOURCE_DIR cargo publish" in publish_crates, "provider publish must unset Z3_SRC_SOURCE_DIR")
+require("--features vendored" in publish_crates, "provider vendored feature is missing")
 require("version_published" not in workflow, "old curl/grep classifier remains")
-require("version_state" in workflow, "shared classifier is not used by the publish loop")
-require("--registry-preflight" in workflow, "registry preflight is missing")
+require("version_state" in publish_crates, "shared classifier is not used by the publish loop")
+
+preamble = workflow.split("\njobs:", 1)[0]
+require("provider_recovery_approved:" in preamble, "hosted recovery-approval input is missing")
+require("github.event.inputs.provider_recovery_approved == 'true'" in preamble, "hosted recovery input is not wired")
+require("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true'" in preamble, "tag-push recovery approval context is missing")
+
+
+def publication_model(event_name, ref, crates_input, npm_input, validate_result, crates_result, cancelled):
+    tag_push = event_name == "push" and ref.startswith("refs/tags/v")
+    preflight = crates_input or tag_push
+    npm_runs = (
+        not cancelled
+        and validate_result == "success"
+        and crates_result in ("success", "skipped")
+        and (npm_input or tag_push)
+    )
+    return preflight, npm_runs
+
+
+require(publication_model("push", "refs/tags/v0.25.0", False, False, "success", "success", False) == (True, True), "actual tag push must publish after crates success")
+require(publication_model("workflow_dispatch", "refs/tags/v0.25.0", False, False, "success", "skipped", False) == (False, False), "manual tag ref with both inputs false must not publish")
+require(publication_model("workflow_dispatch", "refs/tags/v0.25.0", False, True, "success", "skipped", False) == (False, True), "npm-only tag-ref dispatch must run")
+require(publication_model("workflow_dispatch", "refs/heads/develop", False, False, "success", "skipped", False) == (False, False), "manual branch with both inputs false must not publish")
+require(publication_model("push", "refs/tags/v0.25.0", False, False, "failure", "skipped", False)[1] is False, "initial preflight failure must block npm")
+require(publication_model("push", "refs/tags/v0.25.0", False, False, "success", "failure", False)[1] is False, "second preflight failure must block npm")
+require(publication_model("workflow_dispatch", "refs/tags/v0.25.0", False, True, "success", "skipped", True)[1] is False, "cancellation must stop npm")
 print("provider publication schedule and registry fixtures passed")

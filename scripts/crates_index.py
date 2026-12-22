@@ -28,19 +28,30 @@ def classify(name, version, opener=None):
     url = index_url(name)
     try:
         with opener(url, timeout=10) as response:
+            if response.getcode() != 200:
+                raise RegistryStateError(
+                    f"{name}@{version}: unexpected registry HTTP {response.getcode()}"
+                )
+            if response.geturl() != url:
+                raise RegistryStateError(f"{name}@{version}: redirected registry response")
             payload = response.read()
     except HTTPError as error:
-        if error.code == 404:
+        if error.code == 404 and error.geturl() == url:
             return "missing"
         raise RegistryStateError(f"{name}@{version}: registry HTTP {error.code}") from error
     except URLError as error:
         raise RegistryStateError(f"{name}@{version}: registry lookup failed: {error}") from error
 
+    if not payload.strip():
+        raise RegistryStateError(f"{name}@{version}: empty sparse-index response")
     try:
         records = [json.loads(line) for line in payload.decode().splitlines() if line.strip()]
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RegistryStateError(f"{name}@{version}: malformed sparse-index JSONL") from error
+    if not records:
+        raise RegistryStateError(f"{name}@{version}: no sparse-index records")
 
+    exact_matches = []
     for record in records:
         if not isinstance(record, dict):
             raise RegistryStateError(f"{name}@{version}: sparse-index record is not an object")
@@ -49,10 +60,15 @@ def classify(name, version, opener=None):
         if not isinstance(record.get("yanked"), bool):
             raise RegistryStateError(f"{name}@{version}: sparse-index yanked is not boolean")
         if record["vers"] == version:
-            if record["yanked"]:
-                raise RegistryStateError(f"{name}@{version}: version is yanked")
-            return "published"
-    return "missing"
+            exact_matches.append(record["yanked"])
+
+    if not exact_matches:
+        return "missing"
+    if any(exact_matches):
+        raise RegistryStateError(f"{name}@{version}: version is yanked")
+    if len(exact_matches) != 1:
+        raise RegistryStateError(f"{name}@{version}: duplicate non-yanked records")
+    return "published"
 
 
 def main(argv=None):
