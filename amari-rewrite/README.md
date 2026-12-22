@@ -13,9 +13,9 @@ transition. In 0.25 the symbolic engine remains the only transition generator.
 
 > Release status: Tasks 50–56 are merged and feature-branch acceptance is
 > complete. The workspace version remains 0.24.1 under `[Unreleased]`; passing
-> source checks is not proof of package publication. Katakuri, Borsalino-tensor,
-> and the Amari Z3 providers remain external registry blockers under the
-> operator's release gates.
+> source checks is not proof of package publication. Katakuri and the Amari Z3
+> providers remain external registry blockers under the operator's release
+> gates. `borsalino-tensor 0.1.0` is resolved from crates.io.
 
 ## Minimum supported Rust version
 
@@ -51,7 +51,7 @@ off. Examples and integration tests use `std` and are separate crates.
 | `serialize` | no | Serde for stable DTOs and evidence types | `serde` (no-std, alloc) | small |
 | `completion` | no | Bounded Knuth–Bendix completion and completion-assisted inverse search | none | compile-time only |
 | `macros` | no | `term!`, `rule!`, `relation!`, `derive(Rewritable)` | `amari-rewrite-macros` | small proc-macro build |
-| `neural` | no | Frozen feature schema, MLP candidate ranker, neural guidance | `katakuri` (git), `borsalino-tensor` (git) | moderate; Git-sourced CPU backend |
+| `neural` | no | Frozen feature schema, MLP candidate ranker, neural guidance | `katakuri` (git), `borsalino-tensor` (registry `0.1.0`) | moderate; registry CPU backend plus Git Katakuri |
 | `network` | no | Geometric guidance over engine-validated transitions | `amari-network`, `amari-core`; implies `neural` | moderate |
 | `holographic-guidance` | no | Replay-validated holographic trace recall | `amari-holographic` | moderate |
 | `smt` | no | Vendored-Z3 equivalence, residual, completion, and synthesis evidence | `amari-z3`, `amari-z3-sys` (vendored) | large cold build: CMake + C++20 toolchain |
@@ -61,10 +61,11 @@ combination surface compiles whenever at least one of `neural` or
 `holographic-guidance` is enabled, and each missing lane is reported as typed
 `Missing` evidence rather than a silent zero.
 
-The CPU neural backend is **Katakuri + borsalino-tensor**, currently
-Git-sourced (see the dependency comments in `Cargo.toml`). The Git pins are
-temporary by design and must become version dependencies before any 0.25.0
-package publication; Git dependencies block `cargo publish`.
+The CPU neural backend is **Katakuri + borsalino-tensor**. Borsalino resolves
+from crates.io at `0.1.0`; Katakuri remains on the optimizer-capable Git pin
+(see the dependency comments in `Cargo.toml`). Only the Katakuri Git pin must
+become a version dependency before any 0.25.0 package publication; Git
+dependencies block `cargo publish`.
 
 ### Native Z3 provider
 

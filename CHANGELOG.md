@@ -27,6 +27,11 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 - The existing `@justinelliottcobb/amari-wasm@0.24.1` package remains unchanged and unsupported for later releases; later-release version synchronization does not advance legacy pins
 - Package builds, artifact identity checks, registry preflight, and publication documentation now use the new scope; no npm publication has occurred
 
+#### Amari 0.25.0 — Thue dependency restoration
+
+- `amari-rewrite` now resolves `borsalino-tensor 0.1.0` from crates.io instead of the Borsalino Git branch; both neural configurations pass 696 tests
+- Katakuri remains pinned to the optimizer-capable Git revision until a compatible registry release exists, and package normalization still stops there; Z3-provider publication blockers are unchanged
+
 #### `amari-rewrite` analysis and completion (0.25.0 Cohort 6)
 
 - Metered critical-pair enumeration with typed evidence (`analysis::critical_pairs`): trivial-overlap accounting and non-left-linear rule reporting

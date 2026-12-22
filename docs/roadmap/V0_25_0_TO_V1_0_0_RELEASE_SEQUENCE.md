@@ -40,9 +40,10 @@ not a shipped-release claim.
 
 > **Correction 2026-12-03 (0.25.0 Task 54).** Earlier wording in this
 > document named "Candle" as the neural backend. That wording is superseded:
-> the adopted CPU backend is **Katakuri + borsalino-tensor**, currently
-> Git-sourced (both pins must become version dependencies before any 0.25.0
-> package publication). The vendored-Z3 route remains `amari-z3` /
+> the adopted CPU backend is **Katakuri + borsalino-tensor**.
+> `borsalino-tensor 0.1.0` is resolved from crates.io; Katakuri remains on the
+> optimizer-capable Git pin, which must become a version dependency before any
+> 0.25.0 package publication. The vendored-Z3 route remains `amari-z3` /
 > `amari-z3-sys` with no host fallback on rewrite's selected route, and the
 > holographic guidance surface is unchanged in scope.
 
