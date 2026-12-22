@@ -46,7 +46,7 @@ release-status caveats. The workspace and catalogs are synchronized to 0.24.0;
 source metadata alone is not proof of crates.io/npm publication, registry
 installation, or the `v0.24.0` tag.
 
-## Amari 0.25.0 — Thue (feature-branch complete, `[Unreleased]`)
+## Amari 0.25.0 — Thue (2026-12-22 release candidate)
 
 Named for **Axel Thue**, whose Thue systems form a direct historical foundation
 of rewriting, the 0.25.0 cycle expands `amari-rewrite` into a first-class
