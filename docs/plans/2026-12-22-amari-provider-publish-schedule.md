@@ -33,6 +33,8 @@ Classifier fixtures must cover:
 - HTTP 404 and valid HTTP 200 JSONL without the version → `missing`;
 - exact record with boolean `yanked: false` → `published`;
 - exact record with `yanked: true` → error;
+- existing provider without `PROVIDER_RECOVERY_APPROVED=true` → error;
+- the same existing provider with explicit recovery approval → `published`;
 - HTTP 403/429/500, `URLError`, malformed JSON, wrong crate name, missing
   `yanked`, and non-boolean `yanked` → error.
 
@@ -162,7 +164,9 @@ post-bump checks.
 
 Require operator confirmation of any unexpected existing provider version
 against approved prior publication evidence before allowing a recovery skip;
-presence alone is not provenance. Preserve historical Task 55 failures,
+presence alone is not provenance. Both preflight and the publish loop require
+`PROVIDER_RECOVERY_APPROVED=true` for an already-present provider version.
+Preserve historical Task 55 failures,
 internal `amari-rewrite-macros` ordering, and Gates A/B. Scheduling is not
 publication.
 

@@ -63,7 +63,10 @@ an error. The old `curl -sf | grep` classifier is removed.
 Existing non-yanked presence proves only registry presence. At Gate B, any
 unexpected existing provider version requires operator confirmation against
 approved prior publication evidence before it can be treated as a recovery
-skip; presence alone is not provenance or compatibility evidence.
+skip. Both preflight and the publish loop enforce this with
+`PROVIDER_RECOVERY_APPROVED=true`; without that explicit approval, an existing
+provider version fails closed rather than being skipped. Presence alone is not
+provenance or compatibility evidence.
 
 ## Gate every applicable registry write
 

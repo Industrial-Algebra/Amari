@@ -100,9 +100,31 @@ if re.search(r"sleep\s+45", publish):
     raise AssertionError(
         "fixed indexing sleeps are forbidden; poll the sparse index instead"
     )
-for required in ("sparse_index_url", "wait_for_index", "index.crates.io"):
+for required in ("crates_index.py", "version_state", "wait_for_index", "--registry-preflight"):
     if required not in publish:
-        raise AssertionError(f"publish-crates must poll the sparse index ({required})")
+        raise AssertionError(f"publish-crates must share the exact registry classifier ({required})")
+for forbidden in ("version_published", "sparse_index_url", "curl -sf"):
+    if forbidden in publish:
+        raise AssertionError(f"retired fail-open registry classifier found: {forbidden}")
+
+required_publish_guards = [
+    '"amari-z3-sys"\n            "amari-z3"',
+    'TARGET_VERSION="$ACTUAL_VERSION"',
+    "scripts/publish-crate-dir.sh",
+    "env -u Z3_SRC_SOURCE_DIR cargo publish",
+    "--features vendored",
+    "PROVIDER_RECOVERY_APPROVED",
+]
+for required in required_publish_guards:
+    if required not in publish:
+        raise AssertionError(f"missing provider publication guard: {required}")
+
+crates_condition = "github.event.inputs.publish_crates == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+npm_condition = "github.event.inputs.publish_npm == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+if crates_condition not in publish or crates_condition not in validate:
+    raise AssertionError("crates publication/preflight must distinguish tag pushes from dispatch")
+if npm_condition not in workflow:
+    raise AssertionError("npm publication must distinguish tag pushes from dispatch")
 
 active_lines = [
     line.split("#", 1)[0].strip()
@@ -149,6 +171,17 @@ if "id-token: write" not in publish_npm_active:
     raise AssertionError(
         "publish-npm must grant id-token: write for trusted publishing (OIDC)"
     )
+if "needs: [validate, publish-crates]" not in publish_npm:
+    raise AssertionError("publish-npm must depend on validate and publish-crates")
+for required in (
+    "!cancelled()",
+    "needs.validate.result == 'success'",
+    "needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped'",
+):
+    if required not in publish_npm_active:
+        raise AssertionError(f"publish-npm dependency/cancellation guard missing: {required}")
+if "always()" in publish_npm_active:
+    raise AssertionError("publish-npm must use !cancelled(), not always()")
 if "NODE_AUTH_TOKEN" in publish_npm_active or "secrets.NPM_TOKEN" in publish_npm_active:
     raise AssertionError(
         "publish-npm must not use the dead NPM_TOKEN secret; trusted "
