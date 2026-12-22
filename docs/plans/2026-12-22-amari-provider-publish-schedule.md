@@ -91,23 +91,41 @@ After any workspace bump and before the first dry-run/write, run
 
 **Step 3: Gate combined publication and preserve npm-only dispatch**
 
-In `validate`, run the same preflight immediately after static tier validation
-with this exact condition:
+Use actual tag pushes, not tag-shaped manual refs, in publication conditions:
 
 ```yaml
-if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
+# publish-crates
+if: ${{ github.event.inputs.publish_crates == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+
+# validate registry preflight
+if: ${{ github.event.inputs.publish_crates == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+
+# build-wasm
+if: ${{ github.event.inputs.publish_npm == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
 ```
 
-Both publish jobs already depend on `validate`, so combined runs cannot write
-npm or crates after a failed preflight. Explicit npm-only dispatch with
-`publish_crates == 'false'` skips the crates preflight.
+In `validate`, run the preflight immediately after static tier validation.
+`publish-crates` depends on `validate` and retains its second preflight.
+
+Change `publish-npm` to `needs: [validate, publish-crates]`. Under `always()`,
+require all of:
+
+- `needs.validate.result == 'success'`;
+- `needs.publish-crates.result` is `success` or `skipped`;
+- `github.event.inputs.publish_npm == 'true'` or an actual tag push.
+
+This sequences combined npm after successful crates publication, prevents npm
+when the second preflight fails, and preserves npm-only dispatch when the
+crates job is skipped. Include a truth table for branch/tag manual dispatches,
+actual tag pushes, both inputs false, initial preflight failure, and initial
+success followed by second-preflight failure.
 
 **Step 4: Make policy and CI controls provider-aware**
 
 Update `verify-workflow-crates.sh` for expected vendor extras. Extend
 `verify-publish-test-scope.py` to require exact provider-first schedule,
-actual-version handling, vendored/environment guards, shared classifier, and
-conditional validate preflight. Add `python3 scripts/test-publish-order.py` to
+actual-version handling, vendored/environment guards, shared classifier,
+event-aware publication conditions, and validate/needs result gating. Add `python3 scripts/test-publish-order.py` to
 PR CI beside the existing shell coverage check.
 
 **Step 5: Observe GREEN**
@@ -138,7 +156,8 @@ git commit --no-verify -m "feat: schedule Z3 providers before workspace crates"
 Document exact 11-tier / 30-crate order, independent versions, vendor paths,
 vendored/environment checks, and shared classifier. Make a successful
 read-only `--registry-preflight` on the exact `master` checkout mandatory
-before approving the manual Thue npm bootstrap. Preserve npm-only dispatch and
+before approving the manual Thue npm bootstrap. Preserve npm-only dispatch,
+event-aware tag-push conditions, combined npm-after-crates sequencing, and
 post-bump checks.
 
 Require operator confirmation of any unexpected existing provider version

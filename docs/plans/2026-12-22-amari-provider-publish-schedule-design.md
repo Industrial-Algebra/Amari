@@ -67,13 +67,27 @@ skip; presence alone is not provenance or compatibility evidence.
 
 ## Gate every applicable registry write
 
-- The existing `validate` job runs `--registry-preflight` when
-  `publish_crates == 'true'` **or** the ref is a `v*` tag. Both publication jobs
-  already depend on `validate`, so combined runs cannot publish crates or npm
-  after a failed preflight.
-- An explicitly npm-only dispatch (`publish_crates == 'false'`) skips this
-  crates.io preflight, preserving npm-only behavior. `publish-crates` retains a
-  second preflight after any workspace bump and before its first dry-run/write.
+- Distinguish actual tag pushes from manual dispatches that happen to select a
+  tag ref. `publish-crates` uses:
+
+  ```yaml
+  if: ${{ github.event.inputs.publish_crates == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+  ```
+
+  `build-wasm` uses the equivalent npm condition. Manual tag-ref dispatch with
+  both inputs false cannot enable either publisher.
+- The existing `validate` job runs `--registry-preflight` only when
+  `publish_crates == 'true'` **or** the event is an actual tag push
+  (`github.event_name == 'push' && startsWith(...)`). An explicitly npm-only
+  dispatch, including one targeting a tag ref, skips the crates preflight.
+- `publish-crates` depends on `validate` and retains a second preflight after
+  any workspace bump and before its first dry-run/write.
+- `publish-npm` depends on both `validate` and `publish-crates`. Under
+  `always()`, it requires `validate` success and a `publish-crates` result of
+  either `success` or `skipped`, plus the npm input or actual tag-push
+  condition. Thus combined npm publication waits for successful crates
+  publication, while npm-only dispatch runs when the crates job is skipped.
+  A second-preflight failure prevents both writers.
 - Gate B for the **manual Thue npm bootstrap** must include a successful
   read-only `--registry-preflight` on the exact approved `master` checkout
   before approving the npm write. It is mandatory, not optional.
@@ -88,6 +102,8 @@ skip; presence alone is not provenance or compatibility evidence.
 - GREEN: static checks report **11 tiers / 30 crates**, exact tier suffix and
   manifest paths valid. Offline CI fixtures prove HTTP 404 vs 403/429/500,
   transport errors, malformed/wrong records, yanks, and post-preflight changes.
+  A dispatch truth table covers branch/tag manual refs versus actual tag pushes,
+  and initial-success/second-preflight-failure blocks both writers.
 - `amari-z3-sys` vendored dry-run must succeed with `Z3_SRC_SOURCE_DIR` unset.
   `amari-z3` is expected to stop only at missing-sys registry resolution; any
   other failure is a stop. No `--no-verify` bypass is allowed.
