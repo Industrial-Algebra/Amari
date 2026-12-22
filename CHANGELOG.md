@@ -29,8 +29,8 @@ Rebuild stored attention traces from the original ordered key/value pairs in a n
 
 #### Amari 0.25.0 — Thue dependency restoration
 
-- `amari-rewrite` now resolves `borsalino-tensor 0.1.0` from crates.io instead of the Borsalino Git branch; both neural configurations pass 696 tests
-- Katakuri remains pinned to the optimizer-capable Git revision until a compatible registry release exists, and package normalization still stops there; Z3-provider publication blockers are unchanged
+- `amari-rewrite` now resolves `borsalino-tensor 0.1.0` and optimizer-capable `katakuri 0.3.0` from crates.io instead of their former Git sources; both neural configurations pass 696 tests
+- Z3-provider publication blockers are unchanged. Full rewrite package verification now reaches the internal `amari-rewrite-macros` publish-order dependency; it no longer stops at an external neural Git dependency
 
 #### `amari-rewrite` analysis and completion (0.25.0 Cohort 6)
 

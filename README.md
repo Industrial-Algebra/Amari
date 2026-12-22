@@ -53,9 +53,9 @@ of rewriting, the 0.25.0 cycle expands `amari-rewrite` into a first-class
 inverse-rewriting surface. Tasks 50–56 and their independent review/acceptance
 gates are complete. The workspace version is still 0.24.1 and every change is
 recorded under `[Unreleased]`; **this is not a shipped release**. Registry
-publication remains blocked pending an optimizer-capable Katakuri release and
-publication of the two Amari Z3 providers under the operator's release gates.
-`borsalino-tensor 0.1.0` is now resolved from crates.io.
+publication remains blocked pending publication of the two Amari Z3 providers
+and the internal crates.io dependency order under the operator's release gates.
+`katakuri 0.3.0` and `borsalino-tensor 0.1.0` are now resolved from crates.io.
 
 Highlights of the source contract:
 
