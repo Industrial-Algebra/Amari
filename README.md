@@ -51,8 +51,8 @@ installation, or the `v0.24.0` tag.
 Named for **Axel Thue**, whose Thue systems form a direct historical foundation
 of rewriting, the 0.25.0 cycle expands `amari-rewrite` into a first-class
 inverse-rewriting surface. Tasks 50–56 and their independent review/acceptance
-gates are complete. The workspace version is 0.25.0 under
-`[0.25.0] — Unreleased (Thue)`; **this is not a shipped release**. Registry
+gates are complete. The workspace version is 0.25.0 with a dated **2026-12-22
+Thue release candidate**; **this is not a shipped release**. Registry
 publication remains blocked pending publication of the two Amari Z3 providers
 and the internal crates.io dependency order under the operator's release gates.
 `katakuri 0.3.0` and `borsalino-tensor 0.1.0` are now resolved from crates.io.
