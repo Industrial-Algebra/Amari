@@ -136,6 +136,7 @@
       "alias": "katakuri",
       "package": "katakuri",
       "kind": "normal",
+      "version": "0.3.0",
       "optional": true,
       "default_features": false,
       "features": [
