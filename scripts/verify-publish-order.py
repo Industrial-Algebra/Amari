@@ -104,7 +104,12 @@ def verify_schedule():
 
     if errors:
         raise AssertionError("invalid publish tiers:\n- " + "\n- ".join(errors))
-    return {"tiers": tiers, "published": published, "packages": packages}
+    return {
+        "tiers": tiers,
+        "published": published,
+        "packages": packages,
+        "scheduled_packages": {name: packages[name] for name in published},
+    }
 
 
 def registry_preflight(packages, opener=None):
@@ -139,7 +144,7 @@ def main(argv=None, opener=None):
         f"{len(summary['published'])} crates)"
     )
     if argv == ["--registry-preflight"]:
-        registry_preflight(summary["packages"], opener=opener)
+        registry_preflight(summary["scheduled_packages"], opener=opener)
     return summary
 
 

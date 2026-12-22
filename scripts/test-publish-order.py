@@ -205,6 +205,8 @@ for crate, expected in (
 
 summary = verify_publish_order.verify_schedule()
 require(len(summary["published"]) == 30, "schedule must contain 30 crates")
+require(len(summary["scheduled_packages"]) == 30, "preflight must contain 30 crates")
+require("amari-wasm" not in summary["scheduled_packages"], "npm-only amari-wasm leaked into crates preflight")
 
 # Workflow event, result, cancellation, and environment guards.
 workflow = (ROOT / ".github/workflows/publish.yml").read_text()
