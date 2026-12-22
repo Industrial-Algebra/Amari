@@ -1,6 +1,6 @@
 {
   "name": "amari-cgt",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Computational combinatorial game theory for the Amari library",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",

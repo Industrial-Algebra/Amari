@@ -1,6 +1,6 @@
 {
   "name": "amari-functional",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Functional analysis on multivector spaces - Hilbert spaces, linear operators, and spectral theory",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -30,7 +30,7 @@
       "alias": "amari-calculus",
       "package": "amari-calculus",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-calculus",
       "optional": false,
       "default_features": true
@@ -39,7 +39,7 @@
       "alias": "amari-core",
       "package": "amari-core",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-core",
       "optional": false,
       "default_features": true,
@@ -52,7 +52,7 @@
       "alias": "amari-measure",
       "package": "amari-measure",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-measure",
       "optional": false,
       "default_features": true

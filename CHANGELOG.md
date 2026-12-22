@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] — Unreleased (Thue)
+
 ### Holographic binding domains and numerical policy (breaking)
 
 Rust retrieval keys now distinguish certified keys, general inversion and correlation. Norms and cosines return typed errors; signed Clifford metric pairing is a separate operation. Empty specializations and invalid permutations are rejected. FHRR rotations reindex bins, not time. Recompute cached attention bundles from the original ordered operands: whole-list weighting is not a binary fold, and hard ties follow the first input. Replace `logsumexp` with the checked `log_sum_exp` or `log_mean_exp`; only the latter has a finite arithmetic-mean limit at zero. See `amari-holographic/README.md` for migration examples. No release inclusion is implied.

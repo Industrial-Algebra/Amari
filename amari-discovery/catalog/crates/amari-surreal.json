@@ -1,6 +1,6 @@
 {
   "name": "amari-surreal",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Computable surreal numbers for the Amari library",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -33,7 +33,7 @@
       "alias": "amari-cgt",
       "package": "amari-cgt",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-cgt",
       "optional": false,
       "default_features": true

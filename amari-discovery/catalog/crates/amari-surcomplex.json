@@ -1,6 +1,6 @@
 {
   "name": "amari-surcomplex",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Exact rational surcomplex numbers for the Amari library",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -14,7 +14,7 @@
       "alias": "amari-surreal",
       "package": "amari-surreal",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-surreal",
       "optional": false,
       "default_features": true

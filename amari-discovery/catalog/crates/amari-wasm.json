@@ -1,6 +1,6 @@
 {
   "name": "amari-wasm",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "WebAssembly bindings for Amari mathematical computing library - geometric algebra, tropical algebra, automatic differentiation, measure theory, fusion systems, and information geometry",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",

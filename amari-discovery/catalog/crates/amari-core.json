@@ -1,6 +1,6 @@
 {
   "name": "amari-core",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Core geometric algebra and mathematical structures",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",

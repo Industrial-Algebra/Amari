@@ -1,6 +1,6 @@
 {
   "name": "amari-info-geom",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Information geometry and statistical manifolds",
   "license": "MIT OR Apache-2.0",
   "edition": "2021",
@@ -74,7 +74,7 @@
       "alias": "amari-core",
       "package": "amari-core",
       "kind": "normal",
-      "version": "0.24.1",
+      "version": "0.25.0",
       "path": "amari-core",
       "optional": false,
       "default_features": true
