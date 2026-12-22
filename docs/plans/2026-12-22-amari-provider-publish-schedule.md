@@ -107,8 +107,8 @@ if: ${{ github.event.inputs.publish_npm == 'true' || (github.event_name == 'push
 In `validate`, run the preflight immediately after static tier validation.
 `publish-crates` depends on `validate` and retains its second preflight.
 
-Change `publish-npm` to `needs: [validate, publish-crates]`. Under `always()`,
-require all of:
+Change `publish-npm` to `needs: [validate, publish-crates]`. Under
+`!cancelled()`, require all of:
 
 - `needs.validate.result == 'success'`;
 - `needs.publish-crates.result` is `success` or `skipped`;
@@ -117,8 +117,8 @@ require all of:
 This sequences combined npm after successful crates publication, prevents npm
 when the second preflight fails, and preserves npm-only dispatch when the
 crates job is skipped. Include a truth table for branch/tag manual dispatches,
-actual tag pushes, both inputs false, initial preflight failure, and initial
-success followed by second-preflight failure.
+actual tag pushes, both inputs false, initial preflight failure, initial
+success followed by second-preflight failure, and operator cancellation.
 
 **Step 4: Make policy and CI controls provider-aware**
 

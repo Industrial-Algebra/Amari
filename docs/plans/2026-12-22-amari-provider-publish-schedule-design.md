@@ -83,7 +83,7 @@ skip; presence alone is not provenance or compatibility evidence.
 - `publish-crates` depends on `validate` and retains a second preflight after
   any workspace bump and before its first dry-run/write.
 - `publish-npm` depends on both `validate` and `publish-crates`. Under
-  `always()`, it requires `validate` success and a `publish-crates` result of
+  `!cancelled()`, it requires `validate` success and a `publish-crates` result of
   either `success` or `skipped`, plus the npm input or actual tag-push
   condition. Thus combined npm publication waits for successful crates
   publication, while npm-only dispatch runs when the crates job is skipped.
@@ -103,7 +103,8 @@ skip; presence alone is not provenance or compatibility evidence.
   manifest paths valid. Offline CI fixtures prove HTTP 404 vs 403/429/500,
   transport errors, malformed/wrong records, yanks, and post-preflight changes.
   A dispatch truth table covers branch/tag manual refs versus actual tag pushes,
-  and initial-success/second-preflight-failure blocks both writers.
+  initial-success/second-preflight-failure blocks both writers, and operator
+  cancellation stops npm publication.
 - `amari-z3-sys` vendored dry-run must succeed with `Z3_SRC_SOURCE_DIR` unset.
   `amari-z3` is expected to stop only at missing-sys registry resolution; any
   other failure is a stop. No `--no-verify` bypass is allowed.
