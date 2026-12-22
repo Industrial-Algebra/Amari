@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 from urllib.error import HTTPError, URLError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -176,6 +177,48 @@ expect_error(
 expect_error(
     "amari-z3-sys",
     "0.11.0",
+    opener_with(FakeResponse(b'{"name":"amari-z3-sys","vers":"0.11.0","yanked":false,"yanked":true}')),
+    "duplicate JSON keys",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(FakeResponse(b'{"name":"amari-z3-sys","vers":"0.11.0","yanked":false,"extra":NaN}')),
+    "non-JSON NaN constant",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(FakeResponse(b'{"name":"amari-z3-sys","vers":"0.11.0","yanked":false,"extra":Infinity}')),
+    "non-JSON Infinity constant",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
+    opener_with(response_for([record(version="")])),
+    "empty version in sparse record",
+)
+expect_error(
+    "amari-z3-sys",
+    "",
+    opener_with(response_for([record()])),
+    "empty requested version",
+)
+require(
+    crates_index.NoRedirectHandler().redirect_request(
+        None, None, 302, "Found", {}, "https://index.crates.io/am/ar/amari-z3-sys"
+    )
+    is None,
+    "redirect handler must reject every redirect, including a chain returning to the original URL",
+)
+require(
+    "opener = opener or build_opener(NoRedirectHandler).open"
+    in (SCRIPTS / "crates_index.py").read_text(),
+    "default classifier opener must disable redirects",
+)
+expect_error(
+    "amari-z3-sys",
+    "0.11.0",
     opener_with(response_for([record(name="other")])),
     "wrong package name",
 )
@@ -265,7 +308,8 @@ require(len(summary["scheduled_packages"]) == 30, "preflight must contain 30 cra
 require("amari-wasm" not in summary["scheduled_packages"], "npm-only amari-wasm leaked into crates preflight")
 
 # Workflow event, result, cancellation, and environment guards.
-workflow = (ROOT / ".github/workflows/publish.yml").read_text()
+workflow_path = Path(os.environ.get("PUBLISH_WORKFLOW_OVERRIDE", ROOT / ".github/workflows/publish.yml"))
+workflow = workflow_path.read_text()
 
 
 def job_body(name):
@@ -287,10 +331,13 @@ require(f"if: ${{{{ {crates_condition} }}}}" in publish_crates, "publish-crates 
 require(f"if: ${{{{ {crates_condition} }}}}" in validate, "validate preflight event guard missing")
 require(f"if: ${{{{ {npm_condition} }}}}" in build_wasm, "build-wasm event guard missing")
 require(validate.index("Verify publish order and tiers") < validate.index("Verify registry preflight") < validate.index("Verify publish workflow policy"), "validate preflight is not ordered after static verification")
+require("run: python3 scripts/verify-publish-order.py --registry-preflight" in validate, "validate preflight run command is missing or replaced")
 require(publish_crates.index("Bump version if specified") < publish_crates.index("python3 scripts/verify-publish-order.py --registry-preflight") < publish_crates.index("for tier"), "second preflight is not before the publish loop")
 require("state=$(version_state \"$crate\" \"$version\") || return $?" in publish_crates, "polling classifier failure is not returned")
 require("STATE=$(version_state \"$crate\" \"$TARGET_VERSION\") || exit $?" in publish_crates, "skip classifier failure is not fatal")
 require("needs: [validate, publish-crates]" in publish_npm, "npm must need validate and crates")
+expected_npm_if = "if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped') && (" + npm_condition + ") }}"
+require(expected_npm_if in publish_npm, "publish-npm complete event/dependency expression drifted")
 require("!cancelled()" in publish_npm, "npm must stop on cancellation")
 require("needs.validate.result == 'success'" in publish_npm, "npm must require validate success")
 require("needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped'" in publish_npm, "npm must allow success or npm-only skip")
@@ -304,7 +351,7 @@ require("version_state" in publish_crates, "shared classifier is not used by the
 preamble = workflow.split("\njobs:", 1)[0]
 require("provider_recovery_approved:" in preamble, "hosted recovery-approval input is missing")
 require("github.event.inputs.provider_recovery_approved == 'true'" in preamble, "hosted recovery input is not wired")
-require("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true'" in preamble, "tag-push recovery approval context is missing")
+require("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true'" not in preamble, "tag pushes must not imply provider recovery approval")
 
 
 def publication_model(event_name, ref, crates_input, npm_input, validate_result, crates_result, cancelled):
@@ -326,4 +373,32 @@ require(publication_model("workflow_dispatch", "refs/heads/develop", False, Fals
 require(publication_model("push", "refs/tags/v0.25.0", False, False, "failure", "skipped", False)[1] is False, "initial preflight failure must block npm")
 require(publication_model("push", "refs/tags/v0.25.0", False, False, "success", "failure", False)[1] is False, "second preflight failure must block npm")
 require(publication_model("workflow_dispatch", "refs/tags/v0.25.0", False, True, "success", "skipped", True)[1] is False, "cancellation must stop npm")
+
+# The exact reviewer mutations must fail closed, not merely match prose checks.
+if "PUBLISH_WORKFLOW_OVERRIDE" not in os.environ:
+    mutation_cases = []
+    base, npm_job = workflow.split("\n  publish-npm:\n", 1)
+    mutation_cases.append(
+        base + "\n  publish-npm:\n" + npm_job.replace("github.event_name == 'push' && ", "")
+    )
+    mutation_cases.append(
+        workflow.replace(
+            "run: python3 scripts/verify-publish-order.py --registry-preflight",
+            "run: true",
+        )
+    )
+    for index, mutation in enumerate(mutation_cases, 1):
+        with tempfile.TemporaryDirectory() as temporary:
+            mutant = Path(temporary) / "publish.yml"
+            mutant.write_text(mutation)
+            env = os.environ.copy()
+            env["PUBLISH_WORKFLOW_OVERRIDE"] = str(mutant)
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve())],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            require(result.returncode != 0, f"workflow mutation {index} was accepted")
 print("provider publication schedule and registry fixtures passed")

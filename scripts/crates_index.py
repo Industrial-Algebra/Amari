@@ -5,7 +5,12 @@
 import json
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, build_opener
+
+
+class NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 class RegistryStateError(ValueError):
@@ -23,8 +28,23 @@ def index_url(name):
     return f"https://index.crates.io/{name[:2]}/{name[2:4]}/{name}"
 
 
+def reject_constant(value):
+    raise RegistryStateError(f"invalid JSON constant: {value}")
+
+
+def reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise RegistryStateError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
 def classify(name, version, opener=None):
-    opener = opener or urlopen
+    if not name or not version.strip():
+        raise RegistryStateError("crate name and version must be non-empty")
+    opener = opener or build_opener(NoRedirectHandler).open
     url = index_url(name)
     try:
         with opener(url, timeout=10) as response:
@@ -45,7 +65,15 @@ def classify(name, version, opener=None):
     if not payload.strip():
         raise RegistryStateError(f"{name}@{version}: empty sparse-index response")
     try:
-        records = [json.loads(line) for line in payload.decode().splitlines() if line.strip()]
+        records = [
+            json.loads(
+                line,
+                parse_constant=reject_constant,
+                object_pairs_hook=reject_duplicate_keys,
+            )
+            for line in payload.decode().splitlines()
+            if line.strip()
+        ]
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise RegistryStateError(f"{name}@{version}: malformed sparse-index JSONL") from error
     if not records:
@@ -57,6 +85,8 @@ def classify(name, version, opener=None):
             raise RegistryStateError(f"{name}@{version}: sparse-index record is not an object")
         if record.get("name") != name or not isinstance(record.get("vers"), str):
             raise RegistryStateError(f"{name}@{version}: sparse-index record identity mismatch")
+        if not record["vers"].strip():
+            raise RegistryStateError(f"{name}@{version}: sparse-index version is empty")
         if not isinstance(record.get("yanked"), bool):
             raise RegistryStateError(f"{name}@{version}: sparse-index yanked is not boolean")
         if record["vers"] == version:

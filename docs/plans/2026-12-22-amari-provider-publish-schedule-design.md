@@ -65,10 +65,11 @@ unexpected existing provider version requires operator confirmation against
 approved prior publication evidence before it can be treated as a recovery
 skip. Both preflight and the publish loop enforce this with
 `PROVIDER_RECOVERY_APPROVED=true`; without that explicit approval, an existing
-provider version fails closed rather than being skipped. The hosted
-`provider_recovery_approved` dispatch input and actual tag-push Gate B context
-set that variable for both preflights and the loop. Presence alone is not
-provenance or compatibility evidence.
+provider version fails closed rather than being skipped. Only the hosted
+`provider_recovery_approved` dispatch input sets that variable for both
+preflights and the loop; an actual tag push never implies approval, including
+versions that appear after Gate B. Presence alone is not provenance or
+compatibility evidence.
 
 ## Gate every applicable registry write
 

@@ -166,9 +166,10 @@ Require operator confirmation of any unexpected existing provider version
 against approved prior publication evidence before allowing a recovery skip;
 presence alone is not provenance. Both preflight and the publish loop require
 `PROVIDER_RECOVERY_APPROVED=true` for an already-present provider version.
-Expose the hosted `provider_recovery_approved` dispatch input and actual
-tag-push approval context through the workflow environment for both preflights
-and the loop. Preserve historical Task 55 failures,
+Expose the hosted `provider_recovery_approved` dispatch input through the
+workflow environment for both preflights and the loop. An actual tag push never
+implies approval, including provider versions appearing after Gate B. Preserve
+historical Task 55 failures,
 internal `amari-rewrite-macros` ordering, and Gates A/B. Scheduling is not
 publication.
 

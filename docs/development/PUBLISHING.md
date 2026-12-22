@@ -206,9 +206,10 @@ and polling decisions, treats 404/valid absence as missing, and fails on
 yanked versions or lookup errors. An already-present provider version also
 requires explicit operator confirmation against approved prior publication
 evidence; only then may `PROVIDER_RECOVERY_APPROVED=true` permit a recovery
-skip. Hosted recovery uses the `provider_recovery_approved` dispatch input or
-the actual tag-push Gate B context, which supplies the same variable to both
-preflights and the loop. Presence alone is not provenance.
+skip. Hosted recovery uses only the explicit `provider_recovery_approved`
+dispatch input, which supplies the variable to both preflights and the loop.
+An actual tag push never implies approval, including provider versions that
+appear after Gate B. Presence alone is not provenance.
 
 On combined workflow runs, `validate` performs the crates preflight and npm
 waits for successful crates publication. Actual tag pushes are distinguished

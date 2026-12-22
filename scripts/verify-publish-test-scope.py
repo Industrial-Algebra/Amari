@@ -123,6 +123,8 @@ crates_condition = "github.event.inputs.publish_crates == 'true' || (github.even
 npm_condition = "github.event.inputs.publish_npm == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
 if crates_condition not in publish or crates_condition not in validate:
     raise AssertionError("crates publication/preflight must distinguish tag pushes from dispatch")
+if "run: python3 scripts/verify-publish-order.py --registry-preflight" not in validate:
+    raise AssertionError("validate preflight run command is missing or replaced")
 if npm_condition not in workflow:
     raise AssertionError("npm publication must distinguish tag pushes from dispatch")
 
@@ -151,8 +153,8 @@ if "provider_recovery_approved:" not in workflow_preamble:
     raise AssertionError("workflow_dispatch provider recovery approval input is missing")
 if "github.event.inputs.provider_recovery_approved == 'true'" not in workflow_preamble:
     raise AssertionError("hosted provider recovery approval is not wired")
-if "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true'" not in workflow_preamble:
-    raise AssertionError("tag-push provider recovery approval context is missing")
+if "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'true'" in workflow_preamble:
+    raise AssertionError("tag pushes must not imply provider recovery approval")
 
 preamble_lines = [
     line.split("#", 1)[0].strip()
@@ -185,6 +187,10 @@ if "id-token: write" not in publish_npm_active:
     )
 if "needs: [validate, publish-crates]" not in publish_npm:
     raise AssertionError("publish-npm must depend on validate and publish-crates")
+npm_condition = "github.event.inputs.publish_npm == 'true' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))"
+expected_npm_if = "if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.publish-crates.result == 'success' || needs.publish-crates.result == 'skipped') && (" + npm_condition + ") }}"
+if expected_npm_if not in publish_npm:
+    raise AssertionError("publish-npm complete event/dependency expression drifted")
 for required in (
     "!cancelled()",
     "needs.validate.result == 'success'",
