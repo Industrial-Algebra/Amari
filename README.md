@@ -2,14 +2,14 @@
 
 **Comprehensive Mathematical Computing Platform with Geometric Algebra, Differential Calculus, Measure Theory, Probability Theory, Functional Analysis, Algebraic Topology, Dynamical Systems, and Vector Symbolic Architectures**
 
-A unified mathematical computing library featuring geometric algebra, differential calculus, measure theory, probability theory on geometric spaces, functional analysis (Hilbert spaces, operators, spectral theory), algebraic topology (homology, persistent homology, Morse theory), dynamical systems analysis (ODE solvers, stability, bifurcations, chaos, Lyapunov exponents), relativistic physics, tropical algebra, automatic differentiation, holographic associative memory (Vector Symbolic Architectures), optical field operations for holographic displays, term rewriting (ARS/TRS), and information geometry. The library provides multi-GPU infrastructure with intelligent workload distribution and complete WebAssembly support for browser deployment. The 0.24.0 cycle adds the agent-first `amari-discovery` runtime and canonical additive holographic `superpose`/`scale` operations while preserving the 0.23 exact rational, surcomplex, arbitrary-signature WASM, and rewrite foundations.
+A unified mathematical computing library featuring geometric algebra, differential calculus, measure theory, probability theory on geometric spaces, functional analysis (Hilbert spaces, operators, spectral theory), algebraic topology (homology, persistent homology, Morse theory), dynamical systems analysis (ODE solvers, stability, bifurcations, chaos, Lyapunov exponents), relativistic physics, tropical algebra, automatic differentiation, holographic associative memory (Vector Symbolic Architectures), optical field operations for holographic displays, first-class forward and inverse term rewriting, and information geometry. The library provides multi-GPU infrastructure with intelligent workload distribution and WebAssembly support for the currently exposed browser surface. **Amari 0.25.0 — Thue** completes the comprehensive rewrite/inverse feature branch: relational predecessors, replay certificates, residual round trips, tree automata and preimages, bounded completion and synthesis, and optional neural/geometric/holographic/Z3 evidence and guidance. Feature-branch acceptance is complete; registry publication remains blocked by the external dependencies documented below.
 
-[![Rust](https://img.shields.io/badge/Rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.89+-orange.svg)](https://www.rust-lang.org/)
 [![WebAssembly](https://img.shields.io/badge/WebAssembly-Ready-blue.svg)](https://webassembly.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 [![License](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-green.svg)](LICENSE)
 
-**[Live Examples Suite](https://amari-math.netlify.app)** | **[API Documentation](https://docs.rs/amari)** | **[MCP Server](https://github.com/justinelliottcobb/Amari-mcp)**
+**[Live Examples Suite](https://amari-math.netlify.app)** | **[Thue Rewrite Examples](examples-suite/src/pages/Rewrite.tsx)** | **[API Documentation](https://docs.rs/amari)** | **[MCP Server](https://github.com/justinelliottcobb/Amari-mcp)**
 
 
 ## v0.23.0 Highlights
@@ -46,6 +46,49 @@ release-status caveats. The workspace and catalogs are synchronized to 0.24.0;
 source metadata alone is not proof of crates.io/npm publication, registry
 installation, or the `v0.24.0` tag.
 
+## Amari 0.25.0 — Thue (2026-12-22 release candidate)
+
+Named for **Axel Thue**, whose Thue systems form a direct historical foundation
+of rewriting, the 0.25.0 cycle expands `amari-rewrite` into a first-class
+inverse-rewriting surface. Tasks 50–56 and their independent review/acceptance
+gates are complete. The workspace version is 0.25.0 with a dated **2026-12-22
+Thue release candidate**; **this is not a shipped release**. Registry
+publication remains blocked pending publication of the two Amari Z3 providers
+and the internal crates.io dependency order under the operator's release gates.
+`katakuri 0.3.0` and `borsalino-tensor 0.1.0` are now resolved from crates.io.
+
+Highlights of the source contract:
+
+- Predecessor generation is relational, never a functional inverse. Symbolic
+  predecessors carry provenance, constraints, and scoped existential holes for
+  variables the forward rule erases.
+- Typed residuals record rule identity, position, erased bindings, and
+  source/target hashes; replay reconstructs the source described by a
+  consistent residual. This is a consistency check, not source authentication.
+- Backward outcomes distinguish `Witness`, certified `Exhausted`, honest
+  `Partial`, `Approximate`, and `Unsupported`. Bidirectional outcomes have
+  `Witness`, `Exhausted`, `Partial`, and `Unsupported`, but no `Approximate`.
+- Validated tree automata and regular tree grammars back the ADR 0001 preimage
+  taxonomy: exact one-step, reflexive finite horizon, and saturation cells are
+  separated from approximation-only cells, and membership is three-valued.
+- Bounded Knuth–Bendix completion (`completion`) and completion-assisted inverse
+  search keep original-system replay as the only witness authority.
+- Bounded inverse synthesis promotes only on forward replay, negative
+  rejection, and residual round-trip evidence.
+- Optional neural (`neural`), geometric (`network`), holographic recall
+  (`holographic-guidance`), and hybrid guidance order engine-built candidates
+  without ever creating a transition.
+- Vendored-Z3 evidence (`smt`) distinguishes `Proved`, `Refuted`, and
+  `Unknown`; solver evidence never becomes authority.
+
+Start with the [crate README](amari-rewrite/README.md) for the feature/example
+matrix and [the inverse guide](docs/guide/amari-rewrite-inverse.md) for the
+contract details. Explore the [Thue examples suite source](examples-suite/src/pages/Rewrite.tsx)
+for real Rust source, exact commands, recorded outputs, and step-through
+backward-search and residual-replay traces. The source link is used until the
+updated suite is deployed and verified. The suite does not claim live
+WebAssembly rewrite bindings.
+
 ## v0.22.0 Highlights
 
 - **`amari-cgt`** is now a first-class short combinatorial game theory crate with arena-backed games, canonicalization, outcome/comparison helpers, nimbers, bounded/exact layer generation, and growth-reporting utilities.
@@ -74,7 +117,7 @@ installation, or the `v0.24.0` tag.
 - **Algebraic Topology**: Simplicial complexes, homology computation, persistent homology (TDA), Morse theory, and fiber bundles
 - **Dynamical Systems**: ODE solvers (RK4, RKF45, Dormand-Prince), stability analysis, bifurcation diagrams, Lyapunov exponents, phase portraits, and attractor characterization
 - **Vector Symbolic Architectures**: Holographic Reduced Representations (HRR), binding algebras, and associative memory
-- **Optical Field Operations**: GA-native Lee hologram encoding for DMD displays, rotor field algebra, and VSA on optical wavefronts
+- **Optical Field Operations**: GA-native Lee hologram encoding for DMD displays, rotor field algebra, VSA on optical wavefronts, and phase selectors with exact nearest-codeword queries
 - **Relativistic Physics**: Complete spacetime algebra (Cl(1,3)) with Minkowski signature for relativistic calculations
 - **Tropical Algebra** *(v0.21.0 extension focus)*: Max-plus semiring operations plus ordinal-weighted optimization carriers below `ε₀`, semiring folds, and ordinal-weight best/compose helpers
 - **Automatic Differentiation** *(v0.21.0 extension focus)*: Forward-mode AD with dual numbers, branch-policy min/max semantics, heap-backed multi-dual seeding, and fixed-size static gradients
@@ -90,7 +133,7 @@ installation, or the `v0.24.0` tag.
 - **Short Surreal Numbers** *(v0.22.0 extension focus)*: Exact dyadic arithmetic, numeric-game validation, simplest-number construction, and game/value round trips via `amari-surreal`
 - **GPU Backend Stabilization** *(v0.20.0 baseline)*: Hardware-validated WebGPU acceleration with public API tests, CPU-baseline correctness checks, benchmark/crossover documentation, and explicit GPU-backed vs GPU-recommended guidance
 - **Arbitrary-Signature GA** *(v0.23.0)*: Runtime Clifford algebra signature selection via `WasmGenericMultivector(p, q, r)` — all 84 DIM ≤ 6 signatures dispatched through a compile-time match table, with a Cayley-table fallback for larger signatures. 8 fast-path aliases cover the most common signatures (Euclidean, Minkowski, CGA, quaternion, etc.)
-- **Term Rewriting** *(v0.23.0)*: Foundational ARS/TRS term-rewriting crate with `Rewritable` traits, path replacement/traversal, substitution/matching, bounded inverse rewriting, anti-unification, and rule inference scaffolding via `amari-rewrite`
+- **Term Rewriting and Inverse Rewriting** *(0.25.0 Thue)*: Relational symbolic predecessors, backward/bidirectional witnesses, residual replay, tree automata and regular preimages, bounded Knuth–Bendix completion and synthesis, and optional neural/geometric/holographic/Z3 evidence and guidance via `amari-rewrite`
 
 ### GPU Acceleration & Multi-GPU Infrastructure
 
@@ -404,62 +447,85 @@ let cleaned = resonator.cleanup(&noisy, 10); // 10 iterations
 
 ### Rust: Optical Field Operations (Lee Hologram Encoding)
 
+Optical fields are checked `f32` rotor fields: a unit direction plus a separate nonnegative envelope. Every shape-bearing constructor and operation returns `Result`, so geometry is validated before indexing.
+
 ```rust
 use amari_holographic::optical::{
-    OpticalRotorField, GeometricLeeEncoder, LeeEncoderConfig,
-    OpticalFieldAlgebra, OpticalCodebook, TropicalOpticalAlgebra,
+    OpticalRotorField, GeometricLeeEncoder, OpticalFieldAlgebra,
+    OpticalCodebook, CodebookConfig, SymbolId, PhaseSelector,
 };
 
-// Create optical rotor fields (phase + amplitude on a 2D grid)
-let field_a = OpticalRotorField::random((256, 256), 42);
-let field_b = OpticalRotorField::random((256, 256), 123);
-let uniform = OpticalRotorField::uniform(0.0, 0.5, (256, 256));
+// Create optical rotor fields (checked shape, phase + nonnegative amplitude).
+let field_a = OpticalRotorField::random((256, 256), 42)?;
+let field_b = OpticalRotorField::random((256, 256), 123)?;
+let uniform = OpticalRotorField::uniform(0.0, 0.5, (256, 256))?;
 
 println!("Field dimensions: {:?}", field_a.dimensions());
 println!("Total energy: {:.4}", field_a.total_energy());
 
-// Lee hologram encoding for DMD display
-let config = LeeEncoderConfig::new((256, 256), 0.25); // carrier frequency = 0.25
-let encoder = GeometricLeeEncoder::new(config);
-let hologram = encoder.encode(&uniform);
+// Lee hologram encoding: normalized amplitude in [0, 1] -> duty asin(A)/π.
+let encoder = GeometricLeeEncoder::with_frequency((256, 256), 0.25)?;
+let hologram = encoder.encode_amplitude(&uniform)?;
 
 println!("Hologram fill factor: {:.4}", hologram.fill_factor());
 
-// Get binary data for hardware interface (bit-packed)
+// One signed order, relative to incident intensity; not a measured bin power.
+println!("Ideal order power: {:.6}",
+    encoder.ideal_order_power_amplitude(&uniform)?);
+
+// Independent duty widths use a separate, versioned mask namespace.
+let widths = vec![0.5_f32; 256 * 256];
+let duty_mask = encoder.encode_duty(&uniform, &widths)?;
+
+// Bit-packed bytes for a hardware interface; padding bits are validated.
 let binary_data = hologram.as_bytes();
 println!("Packed binary size: {} bytes", binary_data.len());
 
-// VSA operations on optical fields
-let algebra = OpticalFieldAlgebra::new((256, 256));
+// VSA operations on optical fields (receiver shape is checked).
+let algebra = OpticalFieldAlgebra::new((256, 256))?;
 
-// Bind two fields (rotor multiplication = phase addition)
-let bound = algebra.bind(&field_a, &field_b);
+// Bind two fields (rotor multiplication = phase addition).
+let bound = algebra.bind(&field_a, &field_b)?;
 
-// Compute similarity between fields
-let similarity = algebra.similarity(&field_a, &field_a); // Self-similarity ≈ 1.0
+// Similarity: exactly 1 for identical nonzero fields, finite in [-1, 1].
+let similarity = algebra.similarity(&field_a, &field_a)?;
 println!("Self-similarity: {:.4}", similarity);
 
-// Unbind to retrieve original field
-let retrieved = algebra.unbind(&field_a, &bound);
-let retrieval_sim = algebra.similarity(&retrieved, &field_b);
+// Recovery uses the certified reciprocal, not mere conjugation.
+let retrieved = algebra.unbind(&field_a, &bound)?;
+let retrieval_sim = algebra.similarity(&retrieved, &field_b)?;
 println!("Retrieval similarity: {:.4}", retrieval_sim);
 
-// Seed-based symbol codebook for reproducible VSA
-let mut codebook = OpticalCodebook::new((64, 64), 42);
-codebook.register("AGENT");
-codebook.register("ACTION");
-codebook.register("TARGET");
+// Seed-based symbol codebook for reproducible VSA. A new book derives
+// portable FNV-1a-64 v1 seeds; register is fallible (SeedProtocolRequired
+// on a restored explicit-only legacy book).
+let mut codebook = OpticalCodebook::new(CodebookConfig::new((64, 64), 42)?)?;
+codebook.register(SymbolId::new("AGENT"))?;
+codebook.register(SymbolId::new("ACTION"))?;
+codebook.register(SymbolId::new("TARGET"))?;
 
-let agent_field = codebook.get("AGENT");
-let action_field = codebook.get("ACTION");
-println!("Registered symbols: {:?}", codebook.symbols());
+let agent_field = codebook.get(&SymbolId::new("AGENT"));
+println!("Registered symbols: {:?}", codebook.symbols().collect::<Vec<_>>());
 
-// Tropical operations for attractor dynamics
-let tropical = TropicalOpticalAlgebra::new((64, 64));
-let tropical_sum = tropical.tropical_add(&field_a, &field_b); // Pointwise min phase
-let phase_distance = tropical.phase_distance(&field_a, &field_b);
-println!("Phase distance: {:.4}", phase_distance);
+// Phase selectors: pixelwise winners by distance to identity, plus an exact
+// nearest-codeword scan relative to the query.
+let selector = PhaseSelector::new((256, 256))?;
+let nearest = selector.min_abs_phase(&[field_a.clone(), field_b.clone()])?;
+let mean_distance = selector.mean_phase_distance(&field_a, &field_b)?;
+println!("Mean phase distance: {:.4} rad/pixel", mean_distance);
+
+let query = OpticalRotorField::random((256, 256), 7)?;
+let book = [field_a, field_b, nearest];
+let phase_match = selector.nearest_codeword(&query, &book)?;
+println!(
+    "Nearest codeword: index {} at {:.4} rad/pixel",
+    phase_match.index, phase_match.mean_distance
+);
 ```
+
+A binary mask is not a complex field. Amplitude mode encodes the narrow arc `D = asin(A)/π`; duty mode takes independent widths (0 all off, 1 all on). The positive order of one period is `A·exp(iφ)/π`, so the reported ideal power `sin²(πD)/π²` (or `A²/π²`) is a pixel mean under unit incident intensity, not a measured Fourier-bin power or a promise of recoverability. Sampling can still mix orders: for baseband half-width `W` avoid DC/Nyquist only with `W < min(f, 0.5 - f)`. Use `conjugate` for an adjoint and `checked_inverse`/`unbind` for recovery with zero or unrepresentable keys handled. Name new masks `lee-amplitude-v1`/`lee-duty-v1`, replay original phase, envelope or width, shape and carrier, and quarantine anything whose operands are unavailable instead of reinterpreting it.
+
+Selectors are phase heuristics, not a min-plus semiring: selection does not distribute over `bind`, and there is no shortest-path cost algebra. `min_abs_phase`/`max_abs_phase` copy pixelwise winners (first index on equal scores); `soft_min_pair` coherently mixes two complex fields (β = +∞ is a hard minimum, negative or NaN β is `InvalidBeta`); `nearest_codeword` scans a book relative to the query and returns an index plus mean radians per pixel — never a pixelwise mosaic, convergence flag or denoising claim. Migrate `tropical_add`/`tropical_sum` to `min_abs_phase`, `tropical_mul` to `bind`, and `attractor_converge` to `nearest_codeword` plus the selected book entry. Seeds are portable FNV-1a-64 over little-endian base-seed bytes, exact UTF-8 and a `0xff` octet: export the actual explicit seeds, dimensions and generator provenance of a legacy book before upgrading, restore them without re-derivation, and only extend the book after `enable_v1_registration`. `default-features = false` removes optional dependencies; it is not a `no_std` build. See the `amari-holographic` README for the full checked surface and migration notes.
 
 ### Rust: Functional Analysis (Hilbert Spaces & Spectral Theory)
 
@@ -983,7 +1049,7 @@ The `holographic` feature includes GPU-accelerated optical field operations:
 
 ### Prerequisites
 
-- Rust 1.75+ with `cargo`
+- Rust 1.89+ with `cargo`
 - Node.js 16+ (for TypeScript bindings)
 - `wasm-pack` (for WASM builds)
 

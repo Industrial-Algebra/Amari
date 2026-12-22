@@ -4,6 +4,9 @@
 - Revised: 2026-07-24
 - Current baseline: 0.23.0 shipped; 0.24.0 is the next release
 
+> For 0.27.0 and later, see
+> [`V0_25_0_TO_V1_0_0_RELEASE_SEQUENCE.md`](V0_25_0_TO_V1_0_0_RELEASE_SEQUENCE.md).
+
 ## Release posture
 
 Each minor release has one coherent center of gravity. Patch releases remain
@@ -16,6 +19,7 @@ The sequence is now:
 2. 0.25.0 — comprehensive rewrite research, including first-class inverse
    rewriting;
 3. 0.26.0 — GPU/current-`wgpu`/Borsalino modernization.
+   (See also [`INSUM_INDIRECT_EINSUM_FUTURE_RESEARCH.md`](INSUM_INDIRECT_EINSUM_FUTURE_RESEARCH.md) — a parked research thread on indirect-Einsum sparse GPU kernels, to be evaluated as part of the v0.26.0 GPU strategy.)
 
 Explicitly sequenced later minor milestones move one version later unless a
 future decision record says otherwise.

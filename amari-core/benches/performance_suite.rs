@@ -86,7 +86,13 @@ fn bench_batch_operations(c: &mut Criterion) {
             },
         );
 
-        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        // M-REP-D uniform-predicate rule: the SIMD surface is gated on
+        // all(avx2, fma) everywhere — kernel, tests, and callers alike.
+        #[cfg(all(
+            target_arch = "x86_64",
+            target_feature = "avx2",
+            target_feature = "fma"
+        ))]
         {
             group.bench_with_input(
                 BenchmarkId::new("simd_batch_avx2", size),
@@ -113,9 +119,9 @@ fn bench_batch_operations(c: &mut Criterion) {
 fn bench_rotor_operations(c: &mut Criterion) {
     let mut group = c.benchmark_group("rotor_operations");
 
-    let e1 = Vector::<3, 0, 0>::e1();
-    let e2 = Vector::<3, 0, 0>::e2();
-    let e3 = Vector::<3, 0, 0>::e3();
+    let e1 = Vector::<3, 0, 0>::e1().expect("Cl(3,0,0) has basis vector e1");
+    let e2 = Vector::<3, 0, 0>::e2().expect("Cl(3,0,0) has basis vector e2");
+    let e3 = Vector::<3, 0, 0>::e3().expect("Cl(3,0,0) has basis vector e3");
 
     let bivector = Bivector::from_components(1.0, 0.5, 0.3);
     let angle = std::f64::consts::PI / 4.0;
@@ -124,17 +130,25 @@ fn bench_rotor_operations(c: &mut Criterion) {
         b.iter(|| black_box(Rotor::from_bivector(black_box(&bivector), black_box(angle))))
     });
 
-    let rotor = Rotor::from_bivector(&bivector, angle);
+    let rotor =
+        Rotor::from_bivector(&bivector, angle).expect("bounded Euclidean bivector exponential");
     let vector = e1
-        .add(&Vector::from_multivector(&(e2.mv.clone() * 0.5)))
-        .add(&Vector::from_multivector(&(e3.mv.clone() * 0.3)));
+        .add(&Vector::try_from(e2.as_multivector().clone() * 0.5).expect("pure vector"))
+        .add(&Vector::try_from(e3.as_multivector().clone() * 0.3).expect("pure vector"));
 
     group.bench_function("rotor_application", |b| {
-        b.iter(|| black_box(rotor.apply(black_box(&vector.mv))))
+        b.iter(|| {
+            black_box(
+                rotor
+                    .apply(black_box(vector.as_multivector()))
+                    .expect("certified rotor acts"),
+            )
+        })
     });
 
     group.bench_function("rotor_composition", |b| {
-        let rotor2 = Rotor::from_bivector(&Bivector::from_components(0.5, 1.0, 0.2), angle * 0.5);
+        let rotor2 = Rotor::from_bivector(&Bivector::from_components(0.5, 1.0, 0.2), angle * 0.5)
+            .expect("bounded Euclidean bivector exponential");
         b.iter(|| black_box(rotor.compose(black_box(&rotor2))))
     });
 
@@ -251,7 +265,7 @@ fn bench_grade_operations(c: &mut Criterion) {
     });
 
     group.bench_function("magnitude_calculation", |b| {
-        b.iter(|| black_box(complex_mv.magnitude()))
+        b.iter(|| black_box(complex_mv.coefficient_norm()))
     });
 
     group.finish();

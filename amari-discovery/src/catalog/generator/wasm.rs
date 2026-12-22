@@ -1369,7 +1369,7 @@ impl WasmSurfaceParser {
             && (remaining[keyword.len()..]
                 .chars()
                 .next()
-                .map_or(true, |c| !c.is_ascii_alphanumeric() && c != '_'))
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_'))
     }
 
     fn read_method_from_name(&mut self, _name: &str, _is_static: bool) -> Option<String> {
@@ -2266,7 +2266,7 @@ export class EmptyDoc {
         assert_eq!(cls.name, "EmptyDoc");
         // Empty JSDoc should yield None (no content) or Some("")
         assert!(
-            cls.doc.as_deref().map_or(true, |d| d.is_empty()),
+            cls.doc.as_deref().is_none_or(|d| d.is_empty()),
             "empty JSDoc must produce empty/None doc, got {:?}",
             cls.doc
         );
@@ -2283,7 +2283,7 @@ export class TripleDoc {
         let cls = &surface.classes[0];
         assert_eq!(cls.name, "TripleDoc");
         assert!(
-            cls.doc.as_deref().map_or(true, |d| d.is_empty()),
+            cls.doc.as_deref().is_none_or(|d| d.is_empty()),
             "empty triple-star JSDoc must produce empty/None doc, got {:?}",
             cls.doc
         );

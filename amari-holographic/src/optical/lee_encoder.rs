@@ -11,53 +11,110 @@
 //!            = cos(2π·f_c·x) + sin(2π·f_c·x)·e₁₂
 //! ```
 
+use super::field_area;
 use super::hologram::BinaryHologram;
 use super::rotor_field::OpticalRotorField;
+use super::OpticalError;
 
 #[cfg(feature = "serialize")]
 use serde::{Deserialize, Serialize};
 
 /// Configuration for Lee hologram encoding.
+///
+/// The grid shape is admitted by the checked constructors; the fields are
+/// private so an invalid shape cannot be installed afterwards.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serialize", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serialize", serde(try_from = "LeeConfigWire"))]
 pub struct LeeEncoderConfig {
     /// Carrier spatial frequency (cycles per pixel).
     ///
     /// Higher frequency increases phase resolution but requires
     /// finer spatial resolution. Typical values: 0.1 to 0.5.
-    pub carrier_frequency: f32,
+    carrier_frequency: f32,
 
     /// Carrier direction angle (radians, 0 = horizontal).
     ///
     /// The carrier wave propagates in this direction.
     /// 0 = horizontal (x direction), π/2 = vertical (y direction).
-    pub carrier_angle: f32,
+    carrier_angle: f32,
 
     /// Grid dimensions (width, height).
-    pub dimensions: (usize, usize),
+    dimensions: (usize, usize),
+}
+
+#[cfg(feature = "serialize")]
+#[derive(Deserialize)]
+struct LeeConfigWire {
+    carrier_frequency: f32,
+    carrier_angle: f32,
+    dimensions: (usize, usize),
+}
+#[cfg(feature = "serialize")]
+impl TryFrom<LeeConfigWire> for LeeEncoderConfig {
+    type Error = OpticalError;
+    fn try_from(w: LeeConfigWire) -> Result<Self, Self::Error> {
+        Self::with_angle(w.dimensions, w.carrier_frequency, w.carrier_angle)
+    }
 }
 
 impl LeeEncoderConfig {
     /// Create a new configuration with default carrier angle (horizontal).
-    pub fn new(dimensions: (usize, usize), carrier_frequency: f32) -> Self {
-        Self {
-            carrier_frequency,
-            carrier_angle: 0.0,
-            dimensions,
-        }
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpticalError::EmptyDimension`] if either axis is zero and
+    /// [`OpticalError::SizeOverflow`] if the grid area is not representable.
+    pub fn new(dimensions: (usize, usize), carrier_frequency: f32) -> Result<Self, OpticalError> {
+        Self::checked(dimensions, carrier_frequency, 0.0)
     }
 
     /// Create configuration with angled carrier.
+    ///
+    /// # Errors
+    ///
+    /// As [`LeeEncoderConfig::new`].
     pub fn with_angle(
         dimensions: (usize, usize),
         carrier_frequency: f32,
         carrier_angle: f32,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, OpticalError> {
+        Self::checked(dimensions, carrier_frequency, carrier_angle)
+    }
+
+    /// Validate the grid shape before any size-dependent work.
+    fn checked(
+        dimensions: (usize, usize),
+        carrier_frequency: f32,
+        carrier_angle: f32,
+    ) -> Result<Self, OpticalError> {
+        field_area(dimensions)?;
+        if !carrier_frequency.is_finite() || !carrier_angle.is_finite() {
+            return Err(OpticalError::NonFinite);
+        }
+        if !(0.0..=0.5).contains(&carrier_frequency) {
+            return Err(OpticalError::InvalidCarrier);
+        }
+        Ok(Self {
             carrier_frequency,
             carrier_angle,
             dimensions,
-        }
+        })
+    }
+
+    /// Carrier spatial frequency (cycles per pixel).
+    pub fn carrier_frequency(&self) -> f32 {
+        self.carrier_frequency
+    }
+
+    /// Carrier direction angle (radians, 0 = horizontal).
+    pub fn carrier_angle(&self) -> f32 {
+        self.carrier_angle
+    }
+
+    /// Grid dimensions (width, height).
+    pub fn dimensions(&self) -> (usize, usize) {
+        self.dimensions
     }
 }
 
@@ -67,37 +124,16 @@ impl LeeEncoderConfig {
 /// display on DMD (digital micromirror device) or similar binary
 /// spatial light modulators.
 ///
-/// # Theory
+/// The positive carrier order of an ideal 0/1 amplitude mask is
+/// `exp(iφ) sin(πD)/π`. Amplitude mode selects the narrow duty arc
+/// `D=asin(A)/π`; duty mode takes that width directly. One order's ideal
+/// power is relative to unit incident intensity, not transmitted power.
 ///
-/// The Lee method works by:
-/// 1. Multiplying the signal rotor field by a carrier rotor field
-/// 2. Thresholding the scalar part of the result
-///
-/// The carrier is a rotor varying linearly in space:
-/// ```text
-/// Carrier(x,y) = exp(2π·f_c·(x·cos(θ) + y·sin(θ)) · e₁₂)
-/// ```
-///
-/// The binary threshold condition is:
-/// ```text
-/// B(x,y) = 1  if  ⟨Carrier · Signal⟩₀ > cos(π·A)
-///          0  otherwise
-/// ```
-///
-/// where ⟨R⟩₀ denotes the scalar (grade-0) part of rotor R.
-///
-/// # Example
-///
-/// ```ignore
-/// use amari_holographic::optical::{GeometricLeeEncoder, OpticalRotorField};
-///
-/// let encoder = GeometricLeeEncoder::with_frequency((256, 256), 0.25);
-/// let field = OpticalRotorField::random((256, 256), 42);
-/// let hologram = encoder.encode(&field);
-///
-/// // Check fill factor is reasonable
-/// assert!(hologram.fill_factor() > 0.2 && hologram.fill_factor() < 0.8);
-/// ```
+/// This is an encoder, not a decoder. For a positive horizontal carrier `f`
+/// and baseband half-width `W`, even avoiding DC and Nyquist requires
+/// `W < min(f, 0.5-f)`. Finite apertures, binary harmonics, DC modulation,
+/// off-bin or oblique carriers and aliasing can still mix the orders.
+#[derive(Debug)]
 pub struct GeometricLeeEncoder {
     config: LeeEncoderConfig,
     /// Pre-computed carrier rotor field
@@ -106,9 +142,14 @@ pub struct GeometricLeeEncoder {
 
 impl GeometricLeeEncoder {
     /// Create encoder with specified configuration.
-    pub fn new(config: LeeEncoderConfig) -> Self {
-        let carrier = Self::compute_carrier(&config);
-        Self { config, carrier }
+    ///
+    /// # Errors
+    ///
+    /// Propagates shape admission from the config and any rejection of the
+    /// computed carrier field (for example a non-finite carrier phase).
+    pub fn new(config: LeeEncoderConfig) -> Result<Self, OpticalError> {
+        let carrier = Self::compute_carrier(&config)?;
+        Ok(Self { config, carrier })
     }
 
     /// Simple constructor with horizontal carrier.
@@ -117,14 +158,22 @@ impl GeometricLeeEncoder {
     ///
     /// * `dimensions` - Grid dimensions (width, height)
     /// * `carrier_frequency` - Carrier frequency in cycles per pixel
-    pub fn with_frequency(dimensions: (usize, usize), carrier_frequency: f32) -> Self {
-        Self::new(LeeEncoderConfig::new(dimensions, carrier_frequency))
+    ///
+    /// # Errors
+    ///
+    /// As [`LeeEncoderConfig::new`] and [`GeometricLeeEncoder::new`].
+    pub fn with_frequency(
+        dimensions: (usize, usize),
+        carrier_frequency: f32,
+    ) -> Result<Self, OpticalError> {
+        Self::new(LeeEncoderConfig::new(dimensions, carrier_frequency)?)
     }
 
     /// Compute the carrier rotor field for the given configuration.
-    fn compute_carrier(config: &LeeEncoderConfig) -> OpticalRotorField {
+    fn compute_carrier(config: &LeeEncoderConfig) -> Result<OpticalRotorField, OpticalError> {
         let (w, h) = config.dimensions;
-        let mut phase = Vec::with_capacity(w * h);
+        let n = field_area(config.dimensions)?;
+        let mut phase = Vec::with_capacity(n);
 
         let cos_angle = config.carrier_angle.cos();
         let sin_angle = config.carrier_angle.sin();
@@ -140,106 +189,100 @@ impl GeometricLeeEncoder {
         OpticalRotorField::from_phase(phase, config.dimensions)
     }
 
-    /// Encode optical field as binary Lee hologram.
-    ///
-    /// The encoding process:
-    /// 1. Multiply signal by carrier (rotor product = phase addition)
-    /// 2. Threshold based on scalar part and amplitude
-    ///
-    /// # Arguments
-    ///
-    /// * `field` - Input optical rotor field to encode
-    ///
-    /// # Panics
-    ///
-    /// Panics if field dimensions don't match encoder dimensions.
-    pub fn encode(&self, field: &OpticalRotorField) -> BinaryHologram {
-        assert_eq!(
-            field.dimensions(),
-            self.config.dimensions,
-            "Field dimensions {:?} don't match encoder dimensions {:?}",
-            field.dimensions(),
-            self.config.dimensions
-        );
-
-        let n = field.len();
-        let mut pattern = Vec::with_capacity(n);
-
-        // Rotor multiplication: (c_s + c_b·e₁₂)(f_s + f_b·e₁₂)
-        // = (c_s·f_s - c_b·f_b) + (c_s·f_b + c_b·f_s)·e₁₂
-        // Scalar part of product = c_s·f_s - c_b·f_b = cos(φ_c + φ_f)
-
-        let c_s = self.carrier.scalars();
-        let c_b = self.carrier.bivectors();
-        let f_s = field.scalars();
-        let f_b = field.bivectors();
-        let amp = field.amplitudes();
-
-        for i in 0..n {
-            let modulated_scalar = c_s[i] * f_s[i] - c_b[i] * f_b[i];
-            let threshold = (std::f32::consts::PI * amp[i]).cos();
-            pattern.push(modulated_scalar > threshold);
+    /// Require the exact encoder shape before flattening or indexing.
+    fn check_dimensions(&self, field: &OpticalRotorField) -> Result<(), OpticalError> {
+        if field.dimensions() != self.config.dimensions {
+            return Err(OpticalError::ShapeMismatch);
         }
-
-        BinaryHologram::from_bools(&pattern, self.config.dimensions)
+        Ok(())
     }
 
-    /// Encode with custom threshold function.
-    ///
-    /// Allows specifying a custom threshold instead of the standard
-    /// Lee threshold based on amplitude.
-    ///
-    /// # Arguments
-    ///
-    /// * `field` - Input optical rotor field
-    /// * `threshold_fn` - Function returning threshold for each pixel index
-    pub fn encode_with_threshold<F>(
+    fn validate(values: &[f32], range_error: OpticalError) -> Result<(), OpticalError> {
+        if values.iter().any(|x| !x.is_finite()) {
+            return Err(OpticalError::NonFinite);
+        }
+        if values.iter().any(|x| !(0.0..=1.0).contains(x)) {
+            return Err(range_error);
+        }
+        Ok(())
+    }
+
+    fn mask(
         &self,
         field: &OpticalRotorField,
-        threshold_fn: F,
-    ) -> BinaryHologram
-    where
-        F: Fn(usize) -> f32,
-    {
-        assert_eq!(field.dimensions(), self.config.dimensions);
-
-        let n = field.len();
-        let mut pattern = Vec::with_capacity(n);
-
-        let c_s = self.carrier.scalars();
-        let c_b = self.carrier.bivectors();
-        let f_s = field.scalars();
-        let f_b = field.bivectors();
-
-        for i in 0..n {
-            let modulated_scalar = c_s[i] * f_s[i] - c_b[i] * f_b[i];
-            pattern.push(modulated_scalar > threshold_fn(i));
+        widths: impl Iterator<Item = f64>,
+    ) -> Result<BinaryHologram, OpticalError> {
+        let (w, h) = self.dimensions();
+        let mut mask = BinaryHologram::zeros((w, h))?;
+        let (sin, cos) = f64::from(self.config.carrier_angle).sin_cos();
+        let omega = std::f64::consts::TAU * f64::from(self.config.carrier_frequency);
+        for (i, d) in widths.enumerate() {
+            let (x, y) = (i % w, i / w);
+            let t = omega * (x as f64 * cos + y as f64 * sin);
+            let phi = f64::from(field.bivectors()[i]).atan2(f64::from(field.scalars()[i]));
+            if d == 1. || (d != 0. && (t + phi).cos() > (std::f64::consts::PI * d).cos()) {
+                mask.set(x, y, true)?;
+            }
         }
-
-        BinaryHologram::from_bools(&pattern, self.config.dimensions)
+        Ok(mask)
     }
 
-    /// Theoretical diffraction efficiency.
-    ///
-    /// The first-order diffraction efficiency is:
-    /// ```text
-    /// η = (2/π)² · ⟨sin²(π·A)⟩
-    /// ```
-    ///
-    /// For uniform A=0.5: η ≈ 40.5%
-    ///
-    /// # Arguments
-    ///
-    /// * `field` - Input optical rotor field
-    pub fn theoretical_efficiency(&self, field: &OpticalRotorField) -> f32 {
-        let scale = (2.0 / std::f32::consts::PI).powi(2);
-        let mean_sin_sq: f32 = field
-            .amplitudes()
+    /// Encode normalized field amplitude, with positive-order field gain 1/π.
+    pub fn encode_amplitude(
+        &self,
+        field: &OpticalRotorField,
+    ) -> Result<BinaryHologram, OpticalError> {
+        self.check_dimensions(field)?;
+        Self::validate(field.amplitudes(), OpticalError::AmplitudeOutOfRange)?;
+        self.mask(
+            field,
+            field
+                .amplitudes()
+                .iter()
+                .map(|&a| f64::from(a).asin() / std::f64::consts::PI),
+        )
+    }
+    fn check_duty(&self, duty: &[f32]) -> Result<(), OpticalError> {
+        if duty.len() != self.carrier.len() {
+            return Err(OpticalError::LengthMismatch);
+        }
+        Self::validate(duty, OpticalError::DutyOutOfRange)
+    }
+    /// Encode independent pulse widths; the phase field's envelope is ignored.
+    pub fn encode_duty(
+        &self,
+        phase: &OpticalRotorField,
+        duty: &[f32],
+    ) -> Result<BinaryHologram, OpticalError> {
+        self.check_dimensions(phase)?;
+        self.check_duty(duty)?;
+        self.mask(phase, duty.iter().copied().map(f64::from))
+    }
+    /// Pixel mean of local ideal one-order power relative to incident intensity.
+    pub fn ideal_order_power_amplitude(
+        &self,
+        field: &OpticalRotorField,
+    ) -> Result<f64, OpticalError> {
+        self.check_dimensions(field)?;
+        Self::validate(field.amplitudes(), OpticalError::AmplitudeOutOfRange)?;
+        Ok(field.total_energy() / field.len() as f64 / std::f64::consts::PI.powi(2))
+    }
+    /// Local ideal one-order power averaged across widths, not measured bin power.
+    pub fn ideal_order_power_duty(&self, duty: &[f32]) -> Result<f64, OpticalError> {
+        self.check_duty(duty)?;
+        let pi = std::f64::consts::PI;
+        Ok(duty
             .iter()
-            .map(|&a| (std::f32::consts::PI * a).sin().powi(2))
-            .sum::<f32>()
-            / field.len() as f32;
-        scale * mean_sin_sq
+            .map(|&d| {
+                if d == 0. || d == 1. {
+                    0.
+                } else {
+                    (pi * f64::from(d)).sin().powi(2)
+                }
+            })
+            .sum::<f64>()
+            / duty.len() as f64
+            / pi.powi(2))
     }
 
     /// Get encoder configuration.
@@ -264,12 +307,16 @@ impl GeometricLeeEncoder {
     /// # Arguments
     ///
     /// * `field` - Input optical rotor field
-    pub fn modulate(&self, field: &OpticalRotorField) -> OpticalRotorField {
-        assert_eq!(field.dimensions(), self.config.dimensions);
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpticalError::ShapeMismatch`] if the field shape differs
+    /// from the encoder grid.
+    pub fn modulate(&self, field: &OpticalRotorField) -> Result<OpticalRotorField, OpticalError> {
+        self.check_dimensions(field)?;
 
-        let n = field.len();
-        let mut scalar = Vec::with_capacity(n);
-        let mut bivector = Vec::with_capacity(n);
+        let n = field_area(self.config.dimensions)?;
+        let mut phase = Vec::with_capacity(n);
 
         let c_s = self.carrier.scalars();
         let c_b = self.carrier.bivectors();
@@ -278,16 +325,12 @@ impl GeometricLeeEncoder {
 
         for i in 0..n {
             // Rotor product
-            scalar.push(c_s[i] * f_s[i] - c_b[i] * f_b[i]);
-            bivector.push(c_s[i] * f_b[i] + c_b[i] * f_s[i]);
+            let scalar = c_s[i] * f_s[i] - c_b[i] * f_b[i];
+            let bivector = c_s[i] * f_b[i] + c_b[i] * f_s[i];
+            phase.push(bivector.atan2(scalar));
         }
 
-        OpticalRotorField {
-            scalar,
-            bivector,
-            amplitude: field.amplitudes().to_vec(),
-            dimensions: self.config.dimensions,
-        }
+        OpticalRotorField::new(phase, field.amplitudes().to_vec(), self.config.dimensions)
     }
 }
 
@@ -298,30 +341,52 @@ mod tests {
 
     #[test]
     fn test_encoder_creation() {
-        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25);
+        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25).unwrap();
         assert_eq!(encoder.dimensions(), (64, 64));
-        assert!((encoder.config().carrier_frequency - 0.25).abs() < 1e-6);
+        assert!((encoder.config().carrier_frequency() - 0.25).abs() < 1e-6);
+        assert_eq!(encoder.config().carrier_angle(), 0.0);
+        assert_eq!(encoder.config().dimensions(), (64, 64));
+    }
+
+    #[test]
+    fn test_config_rejects_invalid_shapes() {
+        assert_eq!(
+            LeeEncoderConfig::new((0, 4), 0.25).unwrap_err(),
+            OpticalError::EmptyDimension
+        );
+        assert_eq!(
+            LeeEncoderConfig::with_angle((4, 0), 0.25, 0.0).unwrap_err(),
+            OpticalError::EmptyDimension
+        );
+        assert_eq!(
+            LeeEncoderConfig::new((usize::MAX / 2 + 1, 2), 0.25).unwrap_err(),
+            OpticalError::SizeOverflow
+        );
+        assert_eq!(
+            GeometricLeeEncoder::with_frequency((0, 1), 0.25).unwrap_err(),
+            OpticalError::EmptyDimension
+        );
     }
 
     #[test]
     fn test_carrier_computation() {
-        let encoder = GeometricLeeEncoder::with_frequency((4, 1), 0.25);
+        let encoder = GeometricLeeEncoder::with_frequency((4, 1), 0.25).unwrap();
         let carrier = encoder.carrier();
 
         // At x=0, phase should be 0
-        assert!(carrier.phase_at(0, 0).abs() < 1e-6);
+        assert!(carrier.phase_at(0, 0).unwrap().abs() < 1e-6);
 
         // At x=1, phase should be 2π * 0.25 = π/2
         let expected = std::f32::consts::FRAC_PI_2;
         assert!(
-            (carrier.phase_at(1, 0) - expected).abs() < 1e-5,
+            (carrier.phase_at(1, 0).unwrap() - expected).abs() < 1e-5,
             "Phase at x=1: {} vs expected {}",
-            carrier.phase_at(1, 0),
+            carrier.phase_at(1, 0).unwrap(),
             expected
         );
 
         // At x=2, phase should be π (but atan2 may return -π)
-        let phase_2 = carrier.phase_at(2, 0);
+        let phase_2 = carrier.phase_at(2, 0).unwrap();
         assert!(
             (phase_2.abs() - PI).abs() < 1e-5,
             "Phase at x=2: {} vs expected ±{}",
@@ -332,9 +397,8 @@ mod tests {
 
     #[test]
     fn test_encode_produces_binary() {
-        let encoder = GeometricLeeEncoder::with_frequency((128, 128), 0.25);
+        let encoder = GeometricLeeEncoder::with_frequency((128, 128), 0.25).unwrap();
         // Use amplitude 0.5 for reasonable fill factor
-        // (amplitude 1.0 gives threshold cos(π) = -1, so everything passes)
         let phase: Vec<f32> = (0..128 * 128)
             .map(|i| {
                 use rand::RngExt;
@@ -344,44 +408,48 @@ mod tests {
             })
             .collect();
         let amplitude = vec![0.5; 128 * 128];
-        let field = OpticalRotorField::new(phase, amplitude, (128, 128));
+        let field = OpticalRotorField::new(phase, amplitude, (128, 128)).unwrap();
 
-        let hologram = encoder.encode(&field);
+        let hologram = encoder.encode_amplitude(&field).unwrap();
 
         assert_eq!(hologram.dimensions(), (128, 128));
 
         // Fill factor should be reasonable (not all 0s or all 1s)
         let fill = hologram.fill_factor();
-        assert!(fill > 0.2 && fill < 0.8, "Unexpected fill factor: {}", fill);
+        assert!(
+            (fill - 1. / 6.).abs() < 0.02,
+            "Unexpected fill factor: {}",
+            fill
+        );
     }
 
     #[test]
     fn test_uniform_field_encoding() {
-        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25);
+        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25).unwrap();
 
         // Uniform phase = 0 field
-        let field = OpticalRotorField::uniform(0.0, 0.5, (64, 64));
-        let hologram = encoder.encode(&field);
+        let field = OpticalRotorField::uniform(0.0, 0.5, (64, 64)).unwrap();
+        let hologram = encoder.encode_amplitude(&field).unwrap();
 
         // Should produce a regular pattern (carrier-dominated)
-        // The fill factor should be around 0.5 for this case
+        // One sample out of four lies inside the narrow arc.
         let fill = hologram.fill_factor();
         assert!(
-            fill > 0.3 && fill < 0.7,
+            fill == 0.25,
             "Unexpected fill factor for uniform field: {}",
             fill
         );
     }
 
     #[test]
-    fn test_theoretical_efficiency() {
-        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25);
+    fn test_ideal_order_power() {
+        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25).unwrap();
 
-        // For uniform amplitude = 0.5, efficiency should be ≈ 40.5%
-        let field = OpticalRotorField::uniform(0.0, 0.5, (64, 64));
-        let efficiency = encoder.theoretical_efficiency(&field);
+        // For uniform amplitude = 0.5, one order receives 0.25/π².
+        let field = OpticalRotorField::uniform(0.0, 0.5, (64, 64)).unwrap();
+        let efficiency = encoder.ideal_order_power_amplitude(&field).unwrap();
 
-        let expected = (2.0 / PI).powi(2) * (PI * 0.5_f32).sin().powi(2);
+        let expected = 0.25 / std::f64::consts::PI.powi(2);
         assert!(
             (efficiency - expected).abs() < 1e-5,
             "Efficiency {} vs expected {}",
@@ -392,10 +460,10 @@ mod tests {
 
     #[test]
     fn test_modulate() {
-        let encoder = GeometricLeeEncoder::with_frequency((32, 32), 0.25);
-        let field = OpticalRotorField::uniform(0.0, 1.0, (32, 32));
+        let encoder = GeometricLeeEncoder::with_frequency((32, 32), 0.25).unwrap();
+        let field = OpticalRotorField::uniform(0.0, 1.0, (32, 32)).unwrap();
 
-        let modulated = encoder.modulate(&field);
+        let modulated = encoder.modulate(&field).unwrap();
 
         // Modulated should have same dimensions
         assert_eq!(modulated.dimensions(), field.dimensions());
@@ -406,8 +474,8 @@ mod tests {
         // Phase should be carrier phase (since signal phase is 0)
         for y in 0..32 {
             for x in 0..32 {
-                let carrier_phase = encoder.carrier().phase_at(x, y);
-                let mod_phase = modulated.phase_at(x, y);
+                let carrier_phase = encoder.carrier().phase_at(x, y).unwrap();
+                let mod_phase = modulated.phase_at(x, y).unwrap();
                 let diff = (carrier_phase - mod_phase).abs();
                 // Handle wrap-around
                 let wrapped_diff = diff.min(std::f32::consts::TAU - diff);
@@ -427,23 +495,47 @@ mod tests {
     fn test_angled_carrier() {
         use std::f32::consts::FRAC_PI_4;
 
-        let config = LeeEncoderConfig::with_angle((32, 32), 0.25, FRAC_PI_4);
-        let encoder = GeometricLeeEncoder::new(config);
+        let config = LeeEncoderConfig::with_angle((32, 32), 0.25, FRAC_PI_4).unwrap();
+        let encoder = GeometricLeeEncoder::new(config).unwrap();
 
         // For 45 degree angle, phase should increase along both x and y
         let carrier = encoder.carrier();
 
         // Phase at (1, 1) should be greater than at (1, 0)
-        let phase_11 = carrier.phase_at(1, 1);
-        let phase_10 = carrier.phase_at(1, 0);
+        let phase_11 = carrier.phase_at(1, 1).unwrap();
+        let phase_10 = carrier.phase_at(1, 0).unwrap();
         assert!(phase_11 > phase_10);
     }
 
     #[test]
-    #[should_panic]
     fn test_dimension_mismatch() {
-        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25);
-        let field = OpticalRotorField::random((32, 32), 42);
-        encoder.encode(&field); // Should panic
+        let encoder = GeometricLeeEncoder::with_frequency((64, 64), 0.25).unwrap();
+        let field = OpticalRotorField::random((32, 32), 42).unwrap();
+        assert_eq!(
+            encoder.encode_amplitude(&field).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+        assert_eq!(
+            encoder.encode_duty(&field, &[]).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+        assert_eq!(
+            encoder.modulate(&field).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+        assert_eq!(
+            encoder.ideal_order_power_amplitude(&field).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
+    }
+
+    #[test]
+    fn test_equal_area_is_not_equal_shape() {
+        let encoder = GeometricLeeEncoder::with_frequency((1, 4), 0.25).unwrap();
+        let field = OpticalRotorField::uniform(0.0, 0.5, (2, 2)).unwrap();
+        assert_eq!(
+            encoder.encode_amplitude(&field).unwrap_err(),
+            OpticalError::ShapeMismatch
+        );
     }
 }

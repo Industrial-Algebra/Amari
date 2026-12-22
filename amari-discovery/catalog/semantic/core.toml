@@ -1,4 +1,4 @@
-catalog_version = "0.24.1"
+catalog_version = "0.25.0"
 
 [[capabilities]]
 id = "amari:amari-core:product:geometric-product"
@@ -108,7 +108,7 @@ crate_refs = ["amari-holographic"]
 feature_refs = ["amari-holographic:std"]
 symbol_refs = ["amari_holographic::HolographicMemory::retrieve"]
 example_refs = []
-probe_refs = ["amari-probe:holographic:recall:v1"]
+probe_refs = ["amari-probe:holographic:recall:v2"]
 stability = "stable"
 cost = "moderate"
 
@@ -183,6 +183,34 @@ stability = "stable"
 cost = "moderate"
 
 [[capabilities]]
+id = "amari:amari-rewrite:macros:term-rule-constructors"
+name = "Checked rewrite term and rule syntax"
+description = "Build TRS terms and rules with term!/rule! macros that expand to checked constructors."
+aliases = ["term macro", "rule macro", "rewrite syntax"]
+concepts = ["term rewriting system", "procedural macros", "syntax"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:macros"]
+symbol_refs = ["amari_rewrite_macros::term", "amari_rewrite_macros::rule"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "low"
+
+[[capabilities]]
+id = "amari:amari-rewrite:macros:derive-rewritable"
+name = "Derive Rewritable for expression trees"
+description = "Derive child traversal and checked replacement for structs and enums with explicit child fields."
+aliases = ["rewritable derive", "rewritable macro"]
+concepts = ["term rewriting system", "procedural macros", "abstract syntax tree"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:macros"]
+symbol_refs = ["amari_rewrite_macros::derive_rewritable"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "low"
+
+[[capabilities]]
 id = "amari:amari-rewrite:inverse:predecessors"
 name = "Bounded predecessor search"
 description = "Enumerate deterministic inverse-rewrite predecessors under explicit depth, frontier, node, and byte limits."
@@ -209,6 +237,16 @@ example_refs = ["amari-rewrite:infer_rule_from_examples"]
 probe_refs = ["amari-probe:rewrite:infer-rule:v1"]
 stability = "experimental"
 cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:inverse:predecessors"
+to = "amari:amari-rewrite:inverse:backward-search"
+kind = "superseded_by"
+
+[[relations]]
+from = "amari:amari-rewrite:inverse:predecessors"
+to = "amari:amari-rewrite:inverse:bidirectional-search"
+kind = "superseded_by"
 
 [[relations]]
 from = "amari:amari-core:product:geometric-product"
@@ -239,3 +277,691 @@ kind = "supports"
 from = "amari:amari-rewrite:synthesis:infer-rule"
 to = "amari:amari-rewrite:trs:normalization"
 kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:macros:term-rule-constructors"
+to = "amari:amari-rewrite:trs:normalization"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:macros:derive-rewritable"
+to = "amari:amari-rewrite:macros:term-rule-constructors"
+kind = "composes_with"
+
+[[capabilities]]
+id = "amari:amari-rewrite:inverse:backward-search"
+name = "Bounded symbolic backward search"
+description = "Bounded BFS/cost-ordered backward exploration over alpha-canonical symbolic states with replay-verified witnesses, certified frontier-closure exhaustion, and transparent guidance."
+aliases = ["backward explorer", "inverse search"]
+concepts = ["term rewriting system", "inverse rewriting", "symbolic search"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::inverse::BackwardExplorer"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:backward-search:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:inverse:bidirectional-search"
+name = "Bounded bidirectional rewrite search"
+description = "Forward/backward frontiers meeting on unification with full-path replay through the original system before witness acceptance."
+aliases = ["bidirectional explorer", "frontier meeting"]
+concepts = ["term rewriting system", "bidirectional search", "unification"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::inverse::BidirectionalExplorer"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:bidirectional-search:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:inverse:symbolic-predecessors"
+name = "Symbolic predecessor relation"
+description = "One-step symbolic backward clauses with freshened existentials and digest provenance."
+aliases = ["symbolic predecessors", "backward clauses"]
+concepts = ["term rewriting system", "inverse rewriting", "logic variables"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::inverse::symbolic_predecessors"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:symbolic-predecessors:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:inverse:analysis"
+name = "Inverse rewrite analysis"
+description = "Structural reversibility reports: erased variables, RHS overlap classes, and conservative classifiers."
+aliases = ["reversibility analysis", "inverse classification"]
+concepts = ["term rewriting system", "reversibility", "information loss"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::analysis::InverseAnalyzer"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:inverse-analysis:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:reversible:residual-replay"
+name = "Residual-backed exact replay"
+description = "Forward steps with typed residual authority and validating exact backward replay."
+aliases = ["typed residuals", "reversible rewriting"]
+concepts = ["term rewriting system", "reversible computation", "provenance"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::reversible::RewriteResidual"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:residual-replay:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:language:automata"
+name = "Checked finite tree automata"
+description = "Checked bottom-up tree automata with bounded determinization, minimization, completion, complement, union/intersection, emptiness, and witness extraction."
+aliases = ["tree automaton", "regular tree language", "NFTA"]
+concepts = ["tree automata", "regular languages", "recognizability"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::language::TreeAutomaton"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:languages:v1"]
+stability = "stable"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:language:grammars"
+name = "Regular tree grammars"
+description = "Checked regular tree grammars with a fixed canonical text syntax and lossless conversion to tree automata for language operations."
+aliases = ["tree grammar", "regular tree grammar"]
+concepts = ["tree automata", "formal grammars", "regular languages"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::language::RegularTreeGrammar"]
+example_refs = []
+probe_refs = []
+stability = "stable"
+cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:language:automata"
+to = "amari:amari-rewrite:language:preimages"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:language:grammars"
+to = "amari:amari-rewrite:language:preimages"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:inverse:predecessors"
+to = "amari:amari-rewrite:language:preimages"
+kind = "composes_with"
+
+[[capabilities]]
+id = "amari:amari-rewrite:language:preimages"
+name = "Certified regular language preimages"
+description = "Classifies rewrite systems under the ADR 0001 closure taxonomy and computes exact one-step, finite-horizon, and saturation preimages, witnessed lower bounds, and three-valued membership verdicts with evidence certificates."
+aliases = ["language preimage", "predecessor language", "certified preimage"]
+concepts = ["term rewriting system", "regular languages", "inverse rewriting", "verification"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::language::classify_and_query"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:preimages:v1"]
+stability = "stable"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:analysis:critical-pairs"
+name = "Deterministic critical pairs"
+description = "Enumerate every critical pair of a first-order rewrite system in a deterministic rule-and-path order, with renamed-apart unification and typed non-left-linear evidence."
+aliases = ["critical pairs", "overlap analysis"]
+concepts = ["term rewriting system", "critical pairs", "confluence"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::analysis::critical_pairs", "amari_rewrite::analysis::CriticalPair", "amari_rewrite::analysis::CriticalPairReport"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:analysis:local-confluence"
+name = "Bounded local-confluence analysis"
+description = "Bounded bidirectional joinability witnesses over critical pairs and honest local-confluence certification that is blocked by non-left-linear rules."
+aliases = ["local confluence", "joinability analysis"]
+concepts = ["term rewriting system", "confluence", "joinability"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::analysis::local_confluence", "amari_rewrite::analysis::ConfluenceReport", "amari_rewrite::analysis::PairJoinability", "amari_rewrite::analysis::JoinabilityWitness"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:analysis:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:analysis:termination"
+name = "LPO termination certificates"
+description = "Caller-supplied strict total precedences, memoized lexicographic path-order comparisons, and whole-system termination certificates that prove only strict decrease."
+aliases = ["termination proof", "lexicographic path ordering"]
+concepts = ["term rewriting system", "termination", "orderings"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::analysis::prove_terminating", "amari_rewrite::analysis::Precedence", "amari_rewrite::analysis::TerminationProof", "amari_rewrite::analysis::lpo_greater"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:completion:knuth-bendix"
+name = "Bounded Knuth-Bendix completion"
+description = "Bounded completion to a convergent system with LPO, left-linearity, and local-confluence postchecks, plus completion-guided inverse search that replays every candidate against the original directed system."
+aliases = ["Knuth-Bendix", "completion", "completed-system guidance"]
+concepts = ["term rewriting system", "completion", "equational theories", "inverse rewriting"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:completion"]
+symbol_refs = ["amari_rewrite::completion::complete", "amari_rewrite::completion::CompletionOutcome", "amari_rewrite::completion::CompletionConfig", "amari_rewrite::completion::CompletionTrace", "amari_rewrite::completion::guided_predecessors", "amari_rewrite::completion::prepare_guidance", "amari_rewrite::completion::GuidedSearchOutcome"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:completion:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:analysis:critical-pairs"
+to = "amari:amari-rewrite:analysis:local-confluence"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:analysis:termination"
+to = "amari:amari-rewrite:analysis:local-confluence"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:analysis:critical-pairs"
+to = "amari:amari-rewrite:completion:knuth-bendix"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:analysis:termination"
+to = "amari:amari-rewrite:completion:knuth-bendix"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:analysis:local-confluence"
+to = "amari:amari-rewrite:completion:knuth-bendix"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:analysis:local-confluence"
+to = "amari:amari-rewrite:trs:normalization"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:completion:knuth-bendix"
+to = "amari:amari-rewrite:inverse:predecessors"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:completion:knuth-bendix"
+to = "amari:amari-rewrite:language:preimages"
+kind = "composes_with"
+
+[[capabilities]]
+id = "amari:amari-rewrite:macros:relational-syntax"
+name = "Checked relational rewrite syntax"
+description = "Build forward/inverse rewrite clauses, existential markers, and constraint sets with a relation! macro that expands only to checked declarative constructors."
+aliases = ["relation macro", "bidirectional syntax", "existential rule syntax"]
+concepts = ["term rewriting system", "inverse rewriting", "procedural macros", "syntax"]
+crate_refs = ["amari-rewrite-macros", "amari-rewrite"]
+feature_refs = ["amari-rewrite:macros"]
+symbol_refs = ["amari_rewrite_macros::relation"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "low"
+
+[[capabilities]]
+id = "amari:amari-rewrite:synthesis:specialize"
+name = "Negative-example rule specialization"
+description = "Specialize rewrite rules from positive and negative examples by splitting at discriminating positions, so every returned rule covers a positive and no supplied negative."
+aliases = ["negative-example specialization", "refinement", "discriminating-path split"]
+concepts = ["program synthesis", "term rewriting", "negative examples"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::synthesis::specialize_rules", "amari_rewrite::synthesis::SpecializationConfig", "amari_rewrite::synthesis::SpecializationOutcome", "amari_rewrite::synthesis::CoverageReport"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:specialize:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:synthesis:inverse"
+name = "Inverse clause synthesis"
+description = "Infer checked forward rules from observed steps and derive one inverse clause per rule, with residual schemas for erasing rules and typed candidate, refutation, and unknown evidence."
+aliases = ["inverse synthesis", "bidirectional rule inference", "residual schema synthesis"]
+concepts = ["program synthesis", "term rewriting", "inverse rewriting", "bidirectional transformation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:std"]
+symbol_refs = ["amari_rewrite::synthesis::synthesize_inverse", "amari_rewrite::synthesis::InverseSynthesisConfig", "amari_rewrite::synthesis::InverseSynthesisOutcome", "amari_rewrite::synthesis::InverseClause", "amari_rewrite::synthesis::ResidualSchema"]
+example_refs = []
+probe_refs = ["amari-probe:rewrite:synthesize-inverse:v1"]
+stability = "experimental"
+cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:synthesis:infer-rule"
+to = "amari:amari-rewrite:synthesis:specialize"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:synthesis:specialize"
+to = "amari:amari-rewrite:trs:normalization"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:synthesis:specialize"
+to = "amari:amari-rewrite:synthesis:inverse"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:macros:relational-syntax"
+to = "amari:amari-rewrite:synthesis:inverse"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:synthesis:inverse"
+to = "amari:amari-rewrite:reversible:residual-replay"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:synthesis:inverse"
+to = "amari:amari-rewrite:inverse:predecessors"
+kind = "composes_with"
+
+# ---------------------------------------------------------------------------
+# Neural inverse guidance (0.25 Cohort 8, Task 45) — experimental metadata.
+#
+# These five capabilities describe the opt-in `amari-rewrite` `neural`
+# backend: the frozen candidate feature schema, the MLP ranker that orders
+# already-valid candidates, its deterministic pairwise-hinge training, the
+# validated ranker checkpoint, and the inverse-search strategy that binds
+# them together. Discovery curates the metadata only: no probe is declared
+# and `amari-discovery` never enables the `neural` feature, so no Katakuri or
+# borsalino-tensor dependency enters this crate's graph. Ordering guidance
+# never creates a transition; the symbolic inverse engine keeps that
+# authority.
+# ---------------------------------------------------------------------------
+
+[[capabilities]]
+id = "amari:amari-rewrite:neural:candidate-encoding"
+name = "Neural candidate feature encoding"
+description = "Encode already-generated inverse-search candidates into a frozen, versioned feature schema with exact IEEE-754 arithmetic, so a learned ranker only ever orders transitions the symbolic engine produced."
+aliases = ["candidate encoding", "feature encoder", "candidate features"]
+concepts = ["neural guidance", "inverse rewriting", "feature encoding"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:neural"]
+symbol_refs = ["amari_rewrite::neural::FeatureEncoder", "amari_rewrite::neural::FeatureEncoder::encode", "amari_rewrite::neural::CandidateInput", "amari_rewrite::neural::FeatureSchemaV1", "amari_rewrite::neural::CANDIDATE_FEATURE_WIDTH"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "low"
+
+[[capabilities]]
+id = "amari:amari-rewrite:neural:ranker"
+name = "MLP candidate ranker"
+description = "Score encoded candidates with a bounded Katakuri-specified, borsalino-computed MLP and return candidates sorted by score and content key, without pruning, synthesizing, or certifying anything."
+aliases = ["neural ranker", "candidate ranker", "MLP ranker"]
+concepts = ["neural guidance", "candidate ranking", "inverse rewriting"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:neural"]
+symbol_refs = ["amari_rewrite::neural::MlpRanker", "amari_rewrite::neural::MlpRanker::rank", "amari_rewrite::neural::RankerWeights", "amari_rewrite::neural::RankedCandidate", "amari_rewrite::neural::RankerConfig"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:neural:training"
+name = "Pairwise-hinge ranker training"
+description = "Descend ranker parameters over labelled candidate pairs with a pairwise hinge and AdamW under a fixed example order and step budget, so training is seeded, bounded, and free of wall-clock dependence."
+aliases = ["ranker training", "pairwise hinge", "AdamW training"]
+concepts = ["neural guidance", "candidate ranking", "training"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:neural"]
+symbol_refs = ["amari_rewrite::neural::train", "amari_rewrite::neural::train_from_seed", "amari_rewrite::neural::train_with_state", "amari_rewrite::neural::TrainConfig", "amari_rewrite::neural::TrainingOutcome", "amari_rewrite::neural::Dataset"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "high"
+
+[[capabilities]]
+id = "amari:amari-rewrite:neural:checkpoint"
+name = "Validated ranker checkpoints"
+description = "Save and load weights and AdamW optimizer state as byte-stable artifacts validated before any model is built, so a resumed training run reproduces the uninterrupted run and rejections stay typed and sanitized."
+aliases = ["ranker checkpoint", "optimizer state checkpoint", "safe tensor checkpoint"]
+concepts = ["neural guidance", "checkpointing", "reproducibility"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:neural"]
+symbol_refs = ["amari_rewrite::neural::RankerCheckpoint", "amari_rewrite::neural::RankerCheckpoint::save", "amari_rewrite::neural::RankerCheckpoint::load", "amari_rewrite::neural::checkpoint_policy", "amari_rewrite::neural::CheckpointError", "amari_rewrite::neural::CHECKPOINT_SCHEMA_VERSION"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:neural:strategy"
+name = "Neural inverse-search guidance"
+description = "Bind the frozen encoder, trained ranker, and replay hash into a strategy that orders bounded inverse-search candidates, leaving every transition to the symbolic engine and every rejected candidate visible to the caller."
+aliases = ["neural guidance", "neural inverse search", "learned candidate ordering"]
+concepts = ["neural guidance", "inverse rewriting", "term rewriting system"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:neural"]
+symbol_refs = ["amari_rewrite::neural::NeuralStrategy", "amari_rewrite::neural::NeuralStrategy::from_ranker", "amari_rewrite::neural::NeuralStrategy::replay_hash", "amari_rewrite::neural::NeuralStrategyConfig", "amari_rewrite::neural::StrategyError"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:neural:candidate-encoding"
+to = "amari:amari-rewrite:neural:ranker"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:neural:training"
+to = "amari:amari-rewrite:neural:ranker"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:neural:checkpoint"
+to = "amari:amari-rewrite:neural:training"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:neural:ranker"
+to = "amari:amari-rewrite:neural:strategy"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:neural:strategy"
+to = "amari:amari-rewrite:inverse:predecessors"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:neural:strategy"
+to = "amari:amari-rewrite:inverse:backward-search"
+kind = "composes_with"
+
+# ---------------------------------------------------------------------------
+# Geometric, holographic, and hybrid inverse guidance (0.25 Cohort 9, Task 49)
+# — experimental metadata.
+#
+# These six capabilities describe the opt-in `amari-rewrite` geometric
+# (`network`), holographic (`holographic-guidance`), and hybrid (`any(neural,
+# holographic-guidance)`) guidance backends: the exact state embedding, the
+# inverse search graph, the geometric strategy, trace encoding, trace recall,
+# and the hybrid strategy that combines the lanes. Discovery curates metadata
+# only. No probe is declared here, and `amari-discovery` enables none of these
+# features, so no Katakuri, borsalino-tensor, or `amari-network`/`amari-
+# holographic` binding enters this crate's graph beyond what it already links.
+# The catalog consequently never stores model weights, optimizer state, replay
+# certificates, recall vectors, or raw traces: those are caller-owned runtime
+# data. Ordering guidance never creates a transition; the symbolic inverse
+# engine keeps that authority.
+# ---------------------------------------------------------------------------
+
+[[capabilities]]
+id = "amari:amari-rewrite:geometric:state-embedding"
+name = "Geometric inverse state embedding"
+description = "Embed alpha-canonical inverse-search states into a fixed geometric vector space with a versioned, deterministic encoding, so distances between states are reproducible run to run."
+aliases = ["state embedding", "geometric state embedding", "inverse state embedding"]
+concepts = ["inverse rewriting", "geometric guidance", "state embedding"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:network"]
+symbol_refs = ["amari_rewrite::network::InverseStateEmbeddingV1"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "low"
+
+[[capabilities]]
+id = "amari:amari-rewrite:geometric:search-graph"
+name = "Geometric inverse search graph"
+description = "Build a bounded inverse-search graph over embedded states and expose its configuration, so neighbourhood structure over already-generated states can inform which expansion to try next."
+aliases = ["inverse search graph", "geometric search graph", "state graph"]
+concepts = ["inverse rewriting", "geometric guidance", "search graph"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:network"]
+symbol_refs = ["amari_rewrite::network::InverseSearchGraph", "amari_rewrite::network::InverseGraphConfig"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:geometric:strategy"
+name = "Geometric inverse-search guidance"
+description = "Order the bounded candidates of one inverse-search round by a transparent geometric score, leaving every transition, validation, and pruning decision to the symbolic engine."
+aliases = ["geometric guidance", "geometric strategy", "geometric inverse search"]
+concepts = ["inverse rewriting", "geometric guidance", "candidate ranking"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:network"]
+symbol_refs = ["amari_rewrite::network::GeometricStrategy", "amari_rewrite::network::GeometricStrategyConfig"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:holographic:trace-encoding"
+name = "Holographic recall trace encoding"
+description = "Encode bounded, replay-validated inverse-search traces deterministically for a fixed seed, dimension, and schema. The encoder digest binds seed, dimension, schema, and limits; limits act as admission ceilings, not as vector content. Trace identity is independent of seed and dimension."
+aliases = ["trace encoding", "holographic encoding", "recall trace encoding"]
+concepts = ["holographic guidance", "inverse rewriting", "trace encoding"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:holographic-guidance"]
+symbol_refs = ["amari_rewrite::holographic::HolographicEncoder", "amari_rewrite::holographic::RecallTrace"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "low"
+
+[[capabilities]]
+id = "amari:amari-rewrite:holographic:trace-recall"
+name = "Holographic trace recall"
+description = "Return bounded ranked trace references with decomposed similarity scores from a replay-validated corpus. Candidate projection is a separate concern of `inverse::hybrid::RecallLane`, by canonical term identity."
+aliases = ["trace recall", "holographic recall", "trace corpus"]
+concepts = ["holographic guidance", "inverse rewriting", "similarity recall"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:holographic-guidance"]
+symbol_refs = ["amari_rewrite::holographic::TraceCorpus", "amari_rewrite::holographic::TraceRecall", "amari_rewrite::holographic::RecallConfig"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:hybrid:strategy"
+name = "Hybrid inverse-search guidance"
+description = "Combine available, supplied lanes (symbolic, neural, geometric, and holographic recall) into one transparent ordinal-fraction order over one round's candidates. Either feature `neural` or `holographic-guidance` exposes the module (`network` implies `neural`), but each optional lane retains its own feature gate and unsupplied or uncompiled lanes are `Missing`. These alternatives are descriptive metadata only, not unconditional Cargo feature actions. The symbolic engine still owns every transition."
+aliases = ["hybrid guidance", "hybrid inverse search", "combined guidance", "multi-lane ranking"]
+concepts = ["inverse rewriting", "hybrid guidance", "candidate ranking", "holographic guidance"]
+crate_refs = ["amari-rewrite"]
+feature_refs = []
+symbol_refs = ["amari_rewrite::inverse::hybrid::HybridStrategy", "amari_rewrite::inverse::hybrid::HybridEvaluation", "amari_rewrite::inverse::hybrid::HybridWeights", "amari_rewrite::inverse::hybrid::HybridConfig", "amari_rewrite::inverse::hybrid::RecallProjection"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:geometric:state-embedding"
+to = "amari:amari-rewrite:geometric:search-graph"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:geometric:search-graph"
+to = "amari:amari-rewrite:geometric:strategy"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:geometric:strategy"
+to = "amari:amari-rewrite:inverse:backward-search"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:holographic:trace-encoding"
+to = "amari:amari-rewrite:holographic:trace-recall"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:holographic:trace-recall"
+to = "amari:amari-rewrite:hybrid:strategy"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:neural:strategy"
+to = "amari:amari-rewrite:hybrid:strategy"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:geometric:strategy"
+to = "amari:amari-rewrite:hybrid:strategy"
+kind = "composes_with"
+
+[[relations]]
+from = "amari:amari-rewrite:hybrid:strategy"
+to = "amari:amari-rewrite:inverse:backward-search"
+kind = "composes_with"
+
+# ---------------------------------------------------------------------------
+# Solver-backed rewrite validation (0.25 Cohort 10, Task 53) — catalog-only
+# experimental metadata.
+#
+# These five capabilities describe the opt-in `amari-rewrite` `smt` surface:
+# term equivalence certificates, residual constraint verdicts, residual
+# round-trip obligations, completion evidence, and synthesis evidence. The
+# completion evidence capability additionally requires the `completion`
+# feature; the synthesis capability does not. Discovery curates metadata only:
+# no probe is declared, no solver adapter exists here, and `amari-discovery`
+# does not enable or forward `amari-rewrite`'s `smt` feature. The solver is
+# reached only through `amari-rewrite`'s own API; no probe DTO or CLI path can
+# invoke it.
+# Certificates expose counts, tags, and framed digests, never model text,
+# diagnostics, paths, or native build details.
+# ---------------------------------------------------------------------------
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:equivalence"
+name = "Solver-backed term equivalence"
+description = "Prove or refute equivalence of two terms under checked rewrite axioms and a frozen solver profile, returning a proved, refuted, or unknown certificate. Proved requires an unsatisfiable negated query; refuted and unknown never count as proof."
+aliases = ["solver-backed equivalence", "term equivalence validation", "equivalence certificate"]
+concepts = ["term rewriting system", "equivalence checking", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::Z3RewriteSolver", "amari_rewrite::smt::Z3RewriteSolver::check_equivalence", "amari_rewrite::smt::EquivalenceCertificate", "amari_rewrite::smt::EquivalenceEvidence", "amari_rewrite::smt::Signature", "amari_rewrite::smt::SmtConfig", "amari_rewrite::smt::SolverProfile"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "high"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:constraints"
+name = "Solver-checked residual constraints"
+description = "Check normalized residual equality and disequality constraint sets, returning solver-satisfiable, refuted, or unknown evidence. Core-only unsatisfiable and unsupported-theory verdicts remain distinct; constraint satisfiability is not equivalence evidence."
+aliases = ["residual constraints", "constraint satisfiability", "solver constraint validation"]
+concepts = ["term rewriting system", "residual constraints", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::Z3RelationValidator", "amari_rewrite::smt::Z3RelationValidator::check_constraints", "amari_rewrite::smt::ConstraintCertificate", "amari_rewrite::smt::ConstraintVerdict", "amari_rewrite::smt::ConstraintEvidence", "amari_rewrite::smt::ConstraintClass"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:round-trip"
+name = "Solver-checked residual round trips"
+description = "Replay a typed residual exactly through the original system, then decide the additional theory-equality obligation for the reconstructed source. Exact replay precedes solver work; only Proved establishes that additional obligation, while refuted and unknown evidence do not."
+aliases = ["residual round trip", "round-trip law", "solver round-trip validation"]
+concepts = ["term rewriting system", "reversible computation", "round-trip validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::Z3RelationValidator", "amari_rewrite::smt::Z3RelationValidator::check_round_trip", "amari_rewrite::smt::RoundTripCertificate", "amari_rewrite::smt::RoundTripEvidence", "amari_rewrite::smt::RoundTripObservation"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:completion-integration"
+name = "Solver evidence for completion candidates"
+description = "Attach proved, refuted, or unknown solver support to completion-guided candidates and check both directions of equational preservation between the original and completed systems. The original directed system stays the only witness authority."
+aliases = ["completion solver evidence", "preservation checking", "completion validation"]
+concepts = ["term rewriting system", "completion", "equational theories", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:completion", "amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::integrate_completion_candidates", "amari_rewrite::smt::check_completion_preservation", "amari_rewrite::smt::CompletionCandidateVerdict", "amari_rewrite::smt::CompletionIntegration", "amari_rewrite::smt::CompletionPreservation", "amari_rewrite::smt::SolverSupport"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "high"
+
+[[capabilities]]
+id = "amari:amari-rewrite:smt:synthesis-integration"
+name = "Solver evidence for inverse synthesis"
+description = "Attach proved, refuted, or unknown solver evidence to a provenance-checked inverse synthesis outcome from synthesize_inverse_with_provenance. Base candidates are rejected for attachment, while base Refuted and Unknown outcomes pass through without solver work. Solver evidence never promotes a candidate that core replay did not already accept."
+aliases = ["synthesis solver evidence", "candidate refutation", "synthesis validation"]
+concepts = ["program synthesis", "term rewriting", "solver validation"]
+crate_refs = ["amari-rewrite"]
+feature_refs = ["amari-rewrite:smt"]
+symbol_refs = ["amari_rewrite::smt::attach_synthesis_evidence", "amari_rewrite::smt::SynthesisIntegration", "amari_rewrite::smt::SynthesisEvidence", "amari_rewrite::smt::SolverSupport", "amari_rewrite::synthesis::synthesize_inverse_with_provenance"]
+example_refs = []
+probe_refs = []
+stability = "experimental"
+cost = "moderate"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:constraints"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:round-trip"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:completion-integration"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:smt:equivalence"
+to = "amari:amari-rewrite:smt:synthesis-integration"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:inverse:symbolic-predecessors"
+to = "amari:amari-rewrite:smt:constraints"
+kind = "supports"
+
+[[relations]]
+from = "amari:amari-rewrite:reversible:residual-replay"
+to = "amari:amari-rewrite:smt:round-trip"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:completion:knuth-bendix"
+to = "amari:amari-rewrite:smt:completion-integration"
+kind = "produces_input_for"
+
+[[relations]]
+from = "amari:amari-rewrite:synthesis:inverse"
+to = "amari:amari-rewrite:smt:synthesis-integration"
+kind = "supports"

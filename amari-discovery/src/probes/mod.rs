@@ -27,16 +27,32 @@ pub use cgt::{CgtNimSumOutput, CgtNimSumRequest};
 pub use core::{Cl3ProductOutput, Cl3ProductRequest};
 pub use dual::{PolynomialDerivativeOutput, PolynomialDerivativeRequest};
 pub use holographic::{
-    HolographicAttribution, HolographicCapacity, HolographicEntry, HolographicRecallOutput,
+    HolographicCapacity, HolographicEntry, HolographicMembership, HolographicRecallOutput,
     HolographicRecallRequest, HolographicSuperpositionOutput, HolographicSuperpositionRequest,
 };
 pub use network::{NetworkPath, NetworkShortestPathOutput, NetworkShortestPathRequest};
 pub use optimization::{ObjectiveDirection, ParetoFrontOutput, ParetoFrontRequest, ParetoPoint};
 use registry::{AdapterRegistration, EffectiveProbeLimits, ProbeRegistry};
 pub use rewrite::{
-    RewriteExample, RewriteInferRuleOutput, RewriteInferRuleRequest, RewriteNormalizeOutput,
-    RewriteNormalizeRequest, RewritePredecessorsOutput, RewritePredecessorsRequest, RewriteRule,
-    RewriteTerm,
+    RewriteAnalysisOutput, RewriteAnalysisPair, RewriteAnalysisRequest, RewriteAutomaton,
+    RewriteAutomatonTransition, RewriteBackwardSearchOutput, RewriteBackwardSearchRequest,
+    RewriteBidirectionalSearchOutput, RewriteBidirectionalSearchRequest, RewriteBranchingEstimate,
+    RewriteCompletionOutput, RewriteCompletionRequest, RewriteCompletionTraceStep,
+    RewriteErasedBinding, RewriteExample, RewriteForwardStep, RewriteGuidance,
+    RewriteInferRuleOutput, RewriteInferRuleRequest, RewriteInverseAnalysisOutput,
+    RewriteInverseAnalysisRequest, RewriteInverseRuleReport, RewriteLanguagesOutput,
+    RewriteLanguagesRequest, RewriteNormalizeOutput, RewriteNormalizeRequest,
+    RewritePrecedenceSymbol, RewritePredecessorsOutput, RewritePredecessorsRequest,
+    RewritePreimagesOutput, RewritePreimagesRequest, RewriteRankedSymbol, RewriteResidualAuthority,
+    RewriteResidualReplayOutput, RewriteResidualReplayRequest, RewriteRule, RewriteSearchMode,
+    RewriteSymbolicPredecessor, RewriteSymbolicPredecessorsOutput,
+    RewriteSymbolicPredecessorsRequest, RewriteSymbolicProvenance, RewriteSynthesisExample,
+    RewriteTerm, RewriteTermConstraint, RewriteTerminationSummary,
+};
+pub use rewrite::{
+    RewriteCoverageEntry, RewriteInverseClause, RewriteInverseEvidence, RewriteInverseRefutation,
+    RewriteInverseSynthesisOutput, RewriteInverseSynthesisRequest, RewriteInverseUnknown,
+    RewriteResidualSchemaBinding, RewriteSpecializeOutput, RewriteSpecializeRequest,
 };
 pub use surreal::{
     DecimalRational, DecimalSurcomplex, RationalSurcomplexDivisionOutput,
@@ -51,6 +67,46 @@ use crate::{
     Catalog, DiscoveryError, DiscoveryResult, ProbeBackend, ProbeId, ProbeSchemaBinding,
     ProbeSchemaRegistration, ProbeWireSchemaRegistry, ResourceObservations,
 };
+
+/// Maximum request JSON nesting depth accepted by the probe engine.
+/// Generous over the deepest legitimate probe DTO (term depth 64,
+/// ~4 JSON levels per term level, plus wrappers).
+const MAX_JSON_DEPTH: u64 = 256;
+
+/// Maximum request JSON nodes (bounded by the input byte ceiling).
+const MAX_JSON_NODES: u64 = 65_536;
+
+/// Iteratively bound a borrowed request Value before any recursive
+/// walk (serialization, cloning, deserialization). Returns the node
+/// count so callers can meter the validation work.
+fn validate_json_bounds(input: &serde_json::Value) -> DiscoveryResult<u64> {
+    use serde_json::Value;
+    let mut nodes = 0_u64;
+    let mut stack: Vec<(&Value, u64)> = vec![(input, 1)];
+    while let Some((value, depth)) = stack.pop() {
+        if depth > MAX_JSON_DEPTH {
+            return Err(DiscoveryError::InvalidInput(format!(
+                "request JSON is nested deeper than {MAX_JSON_DEPTH} levels"
+            )));
+        }
+        nodes += 1;
+        if nodes > MAX_JSON_NODES {
+            return Err(DiscoveryError::InvalidInput(format!(
+                "request JSON has more than {MAX_JSON_NODES} nodes"
+            )));
+        }
+        match value {
+            Value::Array(items) => {
+                stack.extend(items.iter().map(|item| (item, depth + 1)));
+            }
+            Value::Object(map) => {
+                stack.extend(map.values().map(|item| (item, depth + 1)));
+            }
+            _ => {}
+        }
+    }
+    Ok(nodes)
+}
 
 /// Caller-selected ceilings for cooperative in-process probe execution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -226,6 +282,11 @@ impl ProbeEngine {
             max_nodes: descriptor_work_limit.min(self.limits.max_nodes),
             max_iterations: descriptor_work_limit.min(self.limits.max_iterations),
         };
+        // Bound the borrowed request JSON iteratively BEFORE any
+        // recursive serialization or deserialization: a caller-built
+        // Value can be arbitrarily deep, and recursive walks of it
+        // exhaust the native stack (PR #316 round 1 P1).
+        validate_json_bounds(input)?;
         let input_bytes = u64::try_from(serde_json::to_vec(input)?.len()).map_err(|_| {
             DiscoveryError::LimitExceeded("probe input byte count overflow".to_owned())
         })?;
@@ -352,10 +413,10 @@ fn schema_document(schema_id: &str) -> DiscoveryResult<ProbeSchemaDocument> {
         "amari.discovery/probe/dual-polynomial-derivative/output/v1" => {
             ProbeSchemaDocument::from_contract::<PolynomialDerivativeOutput>()
         }
-        "amari.discovery/probe/holographic-recall/input/v1" => {
+        "amari.discovery/probe/holographic-recall/input/v2" => {
             ProbeSchemaDocument::from_contract::<HolographicRecallRequest>()
         }
-        "amari.discovery/probe/holographic-recall/output/v1" => {
+        "amari.discovery/probe/holographic-recall/output/v2" => {
             ProbeSchemaDocument::from_contract::<HolographicRecallOutput>()
         }
         "amari.discovery/probe/holographic-superposition/input/v1" => {
@@ -393,6 +454,72 @@ fn schema_document(schema_id: &str) -> DiscoveryResult<ProbeSchemaDocument> {
         }
         "amari.discovery/probe/rewrite-predecessors/output/v1" => {
             ProbeSchemaDocument::from_contract::<RewritePredecessorsOutput>()
+        }
+        "amari.discovery/probe/rewrite-backward-search/input/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteBackwardSearchRequest>()
+        }
+        "amari.discovery/probe/rewrite-backward-search/output/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteBackwardSearchOutput>()
+        }
+        "amari.discovery/probe/rewrite-bidirectional-search/input/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteBidirectionalSearchRequest>()
+        }
+        "amari.discovery/probe/rewrite-bidirectional-search/output/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteBidirectionalSearchOutput>()
+        }
+        "amari.discovery/probe/rewrite-languages/input/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteLanguagesRequest>()
+        }
+        "amari.discovery/probe/rewrite-languages/output/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteLanguagesOutput>()
+        }
+        "amari.discovery/probe/rewrite-preimages/input/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewritePreimagesRequest>()
+        }
+        "amari.discovery/probe/rewrite-preimages/output/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewritePreimagesOutput>()
+        }
+        "amari.discovery/probe/rewrite-analysis/input/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteAnalysisRequest>()
+        }
+        "amari.discovery/probe/rewrite-analysis/output/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteAnalysisOutput>()
+        }
+        "amari.discovery/probe/rewrite-completion/input/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteCompletionRequest>()
+        }
+        "amari.discovery/probe/rewrite-completion/output/v1" => {
+            ProbeSchemaDocument::from_contract::<rewrite::RewriteCompletionOutput>()
+        }
+        "amari.discovery/probe/rewrite-symbolic-predecessors/input/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteSymbolicPredecessorsRequest>()
+        }
+        "amari.discovery/probe/rewrite-symbolic-predecessors/output/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteSymbolicPredecessorsOutput>()
+        }
+        "amari.discovery/probe/rewrite-inverse-analysis/input/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteInverseAnalysisRequest>()
+        }
+        "amari.discovery/probe/rewrite-inverse-analysis/output/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteInverseAnalysisOutput>()
+        }
+        "amari.discovery/probe/rewrite-residual-replay/input/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteResidualReplayRequest>()
+        }
+        "amari.discovery/probe/rewrite-residual-replay/output/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteResidualReplayOutput>()
+        }
+        "amari.discovery/probe/rewrite-specialize/input/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteSpecializeRequest>()
+        }
+        "amari.discovery/probe/rewrite-specialize/output/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteSpecializeOutput>()
+        }
+        "amari.discovery/probe/rewrite-synthesize-inverse/input/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteInverseSynthesisRequest>()
+        }
+        "amari.discovery/probe/rewrite-synthesize-inverse/output/v1" => {
+            ProbeSchemaDocument::from_contract::<RewriteInverseSynthesisOutput>()
         }
         "amari.discovery/probe/surreal-rational-arithmetic/input/v1" => {
             ProbeSchemaDocument::from_contract::<RationalSurrealArithmeticRequest>()
@@ -460,9 +587,20 @@ fn compiled_registrations() -> DiscoveryResult<Vec<AdapterRegistration>> {
         holographic::superposition_registration()?,
         network::registration()?,
         optimization::registration()?,
+        rewrite::analysis_registration()?,
+        rewrite::backward_search_registration()?,
+        rewrite::bidirectional_search_registration()?,
+        rewrite::completion_registration()?,
+        rewrite::languages_registration()?,
         rewrite::infer_rule_registration()?,
+        rewrite::inverse_analysis_registration()?,
         rewrite::normalize_registration()?,
         rewrite::predecessors_registration()?,
+        rewrite::preimages_registration()?,
+        rewrite::residual_replay_registration()?,
+        rewrite::specialize_registration()?,
+        rewrite::symbolic_predecessors_registration()?,
+        rewrite::synthesize_inverse_registration()?,
         surreal::surcomplex_division_registration()?,
         surreal::rational_arithmetic_registration()?,
         tropical::registration()?,

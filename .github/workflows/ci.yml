@@ -30,19 +30,19 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache cargo registry
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Cache cargo index
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/git
           key: ${{ runner.os }}-cargo-git-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Cache cargo build
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: target
           key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
@@ -67,6 +67,10 @@ jobs:
         run: ./scripts/verify-workflow-crates.sh
         if: matrix.rust == 'stable'
 
+      - name: Verify provider publication schedule
+        run: python3 scripts/test-publish-order.py
+        if: matrix.rust == 'stable'
+
       - name: Verify discovery CI sharding
         run: python3 scripts/verify-discovery-ci-sharding.py
         if: matrix.rust == 'stable'
@@ -75,16 +79,41 @@ jobs:
         run: |
           echo "==> Regenerating structural catalog"
           cargo run -p amari-discovery --example generate_catalog -- .
-          echo "==> Checking for drift in catalog/generated.json"
-          if ! git diff --exit-code amari-discovery/catalog/generated.json; then
+          echo "==> Checking for drift in amari-discovery/catalog/"
+          if ! git diff --exit-code -- amari-discovery/catalog/; then
             echo ""
-            echo "ERROR: catalog/generated.json is out of sync. Run:"
+            echo "ERROR: amari-discovery/catalog/ is out of sync. Run:"
             echo "  cargo run -p amari-discovery --example generate_catalog -- ."
-            echo "and commit the updated catalog/generated.json."
+            echo "and commit the updated catalog files (manifest.json, crates/, index.rs)."
             exit 1
           fi
           echo "==> Structural catalog is up to date"
         if: matrix.rust == 'stable'
+
+  h1-shader-parity:
+    name: Holographic Shader Parity
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1 libgmp-dev libmpfr-dev
+          icd=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          test -f "$icd"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+      - name: Verify basis products through CPU and WGSL readback (adapter required)
+        run: |
+          cargo test -p amari-gpu --features holographic --lib holographic::tests::test_batch_bundle_cpu -- --exact --ignored --nocapture
+          cargo test -p amari-gpu --features holographic --test h1_shader_parity -- --ignored --nocapture | tee "$RUNNER_TEMP/parity.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/parity.log"
+          cargo test -p amari-gpu --features holographic --test h4_optical_parity -- --nocapture | tee "$RUNNER_TEMP/optical.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/optical.log"
+        shell: bash
 
   test-wasm-compat:
     name: Test Suite (WASM-Compatible Precision)
@@ -100,7 +129,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache cargo registry
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-cargo-wasm-compat-${{ hashFiles('**/Cargo.lock') }}
@@ -134,7 +163,7 @@ jobs:
           rustup show
 
       - name: Cache cargo registry
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -184,7 +213,7 @@ jobs:
           echo "🏗️ Building WASM package with wasm-pack..."
 
           # Try standard build first
-          if wasm-pack build --target web --out-dir pkg --scope amari --verbose; then
+          if wasm-pack build --target web --out-dir pkg --scope industrialalgebra --verbose; then
             echo "✅ Standard WASM build succeeded"
           else
             echo "⚠️ Standard build failed, trying alternative approaches..."
@@ -201,7 +230,7 @@ jobs:
             rustup target list --installed | grep wasm32-unknown-unknown
 
             # Try build again
-            if wasm-pack build --target web --out-dir pkg --scope amari --verbose; then
+            if wasm-pack build --target web --out-dir pkg --scope industrialalgebra --verbose; then
               echo "✅ WASM build succeeded after target reinstall"
             else
               echo "❌ WASM build failed even after target reinstall"
@@ -213,10 +242,25 @@ jobs:
             fi
           fi
 
+      - name: Verify WASM package identity
+        run: |
+          cd amari-wasm
+          node - <<'JS'
+          const fs = require('fs');
+          const source = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
+          const pkg = JSON.parse(fs.readFileSync('./pkg/package.json', 'utf8'));
+          if (pkg.name !== '@industrialalgebra/amari-wasm' || pkg.version !== source.version) {
+            throw new Error(`Unexpected package identity: ${pkg.name}@${pkg.version}`);
+          }
+          JS
+
       - name: Test WASM package
         run: |
           cd amari-wasm
           wasm-pack test --node
+          node ../scripts/test-h1-wasm.mjs pkg
+          node ../scripts/test-h3-wasm.mjs pkg
+          node ../scripts/test-h4-wasm.mjs pkg
 
       - name: Upload WASM artifacts
         uses: actions/upload-artifact@v7
@@ -237,6 +281,63 @@ jobs:
             exit 1
           fi
           echo "==> WASM surface catalog is up to date"
+
+  msrv:
+    name: MSRV Check (1.89)
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.89.0
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-cargo-msrv-${{ hashFiles('**/Cargo.lock') }}
+
+      # Compile-only floor: nalgebra 0.35 / safe_arch 1.1 / wide 1.6.1 require
+      # rustc 1.89, so the workspace rust-version is 1.89 (raised from the
+      # unenforced 1.75 declaration in the 0.25 rewrite baseline). Fresh
+      # resolution otherwise selects wide 1.8.0, which requires rustc 1.90.
+      - name: Select MSRV-compatible wide
+        run: cargo update --package wide --precise 1.6.1
+
+      - name: Check workspace at MSRV
+        run: cargo check --workspace
+
+  test-z3-vendored:
+    name: Rewrite SMT (Vendored Z3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-cargo-z3-${{ hashFiles('**/Cargo.lock') }}
+
+      # Vendored Z3 compiles the solver from source via CMake into target/;
+      # cache the full build output keyed by compiler and lockfile so only
+      # lockfile changes rebuild Z3 (cold build ~4-5 min on hosted runners).
+      - name: Cache vendored Z3 build
+        uses: actions/cache@v6
+        with:
+          path: target
+          key: ${{ runner.os }}-z3-vendored-${{ hashFiles('**/Cargo.lock') }}-v1
+
+      - name: Test rewrite smt feature
+        run: cargo test -p amari-rewrite --features smt
 
   benchmark:
     name: Performance Benchmarks

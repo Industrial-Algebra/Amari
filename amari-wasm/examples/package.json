@@ -1,6 +1,6 @@
 {
   "name": "amari-wasm-examples",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "description": "Comprehensive examples for Amari v0.24.0 WebAssembly mathematical computing library",
   "type": "module",
   "scripts": {
@@ -38,7 +38,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/justinelliottcobb/Amari.git",
+    "url": "https://github.com/Industrial-Algebra/Amari",
     "directory": "amari-wasm/examples"
   }
 }

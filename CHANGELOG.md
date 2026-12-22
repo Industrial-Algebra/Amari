@@ -5,6 +5,79 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.25.0] — 2026-12-22 (Thue)
+
+### Holographic binding domains and numerical policy (breaking)
+
+Rust retrieval keys now distinguish certified keys, general inversion and correlation. Norms and cosines return typed errors; signed Clifford metric pairing is a separate operation. Empty specializations and invalid permutations are rejected. FHRR rotations reindex bins, not time. Recompute cached attention bundles from the original ordered operands: whole-list weighting is not a binary fold, and hard ties follow the first input. Replace `logsumexp` with the checked `log_sum_exp` or `log_mean_exp`; only the latter has a finite arithmetic-mean limit at zero. See `amari-holographic/README.md` for migration examples. No release inclusion is implied.
+
+### Holographic additive memory (breaking behavior)
+
+Rebuild stored attention traces from the original ordered key/value pairs in a new namespace; no rescaling of the compressed trace recovers the additive contributions. Memory operations now report failures instead of fabricating zero or advancing the record count. Tracked membership is exact key evidence; nearest-key similarity is a separate optional readout, not confidence. The discovery recall probe moves to v2. Split resonator cleanup into nearest selection and weighted updates; accept reconstruction only against the observed coefficients. See the [H3 migration and verification notes](docs/plans/holo-h3-impl-notes.md).
+
+### Holographic Clifford correction (breaking behavior)
+
+`Cl3`/`ProductCliffordAlgebra` binding, including WASM and GPU, now uses the Euclidean product. For example, `e13 * e2` changes from `+e123` to `−e123`. Raw coefficient slots do not move. Rebuild derived bindings, indexes and memory traces from their original inputs in a new cache namespace; old compressed traces alone cannot be converted. WASM rejects singular or nonfinite keys. See the [crate migration notes](amari-holographic/README.md#0250-clifford-migration).
+
+### Added
+
+#### Amari 0.25.0 — Thue npm cutover
+
+- Future WebAssembly releases publish only as `@industrialalgebra/amari-wasm`; Thue targets `@industrialalgebra/amari-wasm@0.25.0`
+- The existing `@justinelliottcobb/amari-wasm@0.24.1` package remains unchanged and unsupported for later releases; later-release version synchronization does not advance legacy pins
+- Package builds, artifact identity checks, registry preflight, and publication documentation now use the new scope; no npm publication has occurred
+
+#### Amari 0.25.0 — Thue dependency restoration
+
+- `amari-rewrite` now resolves `borsalino-tensor 0.1.0` and optimizer-capable `katakuri 0.3.0` from crates.io instead of their former Git sources; both neural configurations pass 696 tests
+- Z3-provider publication blockers are unchanged. Full rewrite package verification now reaches the internal `amari-rewrite-macros` publish-order dependency; it no longer stops at an external neural Git dependency
+
+#### Amari 0.25.0 — Provider-first release schedule
+
+- The publication workflow now schedules **11 tiers / 30 crates**: exactly `amari-z3-sys`, then `amari-z3`, then the original nine tiers with `amari` last
+- Provider vendor paths and independent versions are preserved, vendored checks unset `Z3_SRC_SOURCE_DIR`, and a shared exact-record classifier gates preflight, skip, and polling decisions
+- Combined publication is gated through validation and npm-after-crates dependencies, with explicit npm-only dispatch and cancellation preserved. This schedules providers only; no provider or aggregate release has been published
+
+#### `amari-rewrite` analysis and completion (0.25.0 Cohort 6)
+
+- Metered critical-pair enumeration with typed evidence (`analysis::critical_pairs`): trivial-overlap accounting and non-left-linear rule reporting
+- Bounded joinability and local-confluence certification (`analysis::{joinable, local_confluence}`) with per-pair outcomes and certification blockers
+- Lexicographic path-order termination proofs (`analysis::{Precedence, lpo_greater, prove_terminating}`): validated strict-total-order precedences, `ProvedTerminating` only when every rule strictly decreases, `NotDecreasing` with the failing rule index
+- Bounded Knuth–Bendix completion behind the non-default `completion` feature (`completion::complete`): `Complete` is reported only after termination, left-linearity, and local-confluence postchecks (Newman); RHS-only simplification preserves orientation; limit exhaustion is always a typed `Partial`
+- Completion-assisted inverse search (`completion::inverse`): a convergent completion proposes predecessor candidates, the original system alone certifies witnesses via per-candidate bounded derivability with exact variable identity, and truncated search is `Inconclusive`, never a negative claim; cross-system `verify_equivalence` issues certificates only on two-sided bounded derivability
+- `Sha256Digest::canonical_terms` joint alpha-canonical fingerprints for multi-term structures
+- `amari-discovery` probes `rewrite:analysis` and `rewrite:completion` with semantic capability wiring, plus an engine-level iterative request-JSON bounds guard shared by all probes and typed domain-failure outcomes carrying resource observations
+
+#### `amari-rewrite` examples and inverse documentation (0.25.0 Task 54)
+
+- Runnable examples for every safe inverse capability: macros, symbolic predecessors and existential holes, residual round trips, backward/bidirectional outcomes, automata and grammar extraction, exact/bounded/approximate preimages, completion, neural ranking, Z3 equivalence/refutation/residual/unknown, Z3 completion/synthesis evidence, and four-lane hybrid guidance. Each feature-gated example declares exact `[[example]] required-features`, and every file records its run command
+- Doctests for stable contracts: relational (not functional) predecessor semantics, the existential-hole distinction, residual replay authority, exact/exhaustive/partial/approximate search authority, three-valued membership, and solver outcome distinction
+- New [inverse guide](docs/guide/amari-rewrite-inverse.md) covering the closure matrix, replay certificates, completion/synthesis evidence, guidance boundaries, solver initialization, and resource/security limits; expanded crate README with the feature/example matrix, MSRV, build costs, and authority vocabulary
+- Discovery guide and executable shell examples for `amari discover` search/detail/graph/recommendation plus bounded rewrite probes; solver remains metadata-only with no discovery probe or runtime-Z3 claim
+- Scope note: Tasks 55 and 56 completed the publication audit and full feature-branch acceptance matrix. Registry publication remains blocked by the external dependencies recorded in the Task 55 audit; no release or publication is claimed
+
+#### Amari 0.25.0 — Thue documentation and examples
+
+- Named the 0.25.0 rewrite/inverse cycle **Thue** for Axel Thue's foundational rewriting work, and refreshed the root README and release-facing navigation around the completed feature branch
+- Added a dedicated `/rewrite` examples-suite page with eight real Rust examples, exact Cargo commands, recorded outputs, and accessible step-through backward-search and residual-replay traces
+- The suite explicitly presents recorded Rust execution; it does not emulate rewriting in TypeScript or claim live WebAssembly bindings
+- Feature-branch audit and acceptance evidence is complete in [the Task 55 gate audit](docs/releases/v0.25.0-rewrite-feature-gates.md) and [Task 56 acceptance record](docs/releases/v0.25.0-rewrite-feature-acceptance.md). External registry blockers and aggregate release gates remain separate
+
+### Fixed
+
+#### `amari-core` exact-zero arithmetic (CORE-02)
+
+- Fundamental `Multivector` operations no longer apply an implicit `1e-14` approximate-zero prune: the geometric product, inner/outer products, left/right contractions, Hodge coefficient transport, and `grade()` now skip only coefficients that are exactly zero
+- Small-but-finite coefficients (e.g. `2^-50` scaled blades) are preserved through products, contractions, and duality; scale-dependent associativity loss from dropped intermediates is removed
+- `grade()` reports the highest grade with an exactly-nonzero coefficient, matching its documented contract
+- Public approximate queries (`is_zero()` and the `num_traits::Zero` impl) are unchanged; their contract remains a separate numerical-policy decision (CORE-D01/W02)
+- Added `amari-core/tests/basis_word_oracle.rs` (independent basis-word product oracle, 4,589 blade pairs across 35 signatures through dimension 4) and `amari-core/tests/arithmetic_regressions.rs` (exact dyadic regressions for the corrected semantics)
+
+> Result changes relative to 0.24.1 in operations that previously dropped
+> sub-threshold coefficients are corrections, not compatibility breaks.
+
 ## [0.24.1] - 2026-08-04
 
 ### Added

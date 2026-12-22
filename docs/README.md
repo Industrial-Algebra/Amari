@@ -10,14 +10,20 @@ This directory contains comprehensive documentation for the Amari mathematical c
 - **[Changelog](../CHANGELOG.md)** - Version history and changes
 - **[Version Management](../VERSION_MANAGEMENT.md)** - Version synchronization procedures
 - **[Amari Discovery Guide](guide/amari-discovery.md)** - Human and agent discovery, planning, probes, protocol, privacy, and contributor workflows
+- **[Amari Rewrite Inverse Guide](guide/amari-rewrite-inverse.md)** - Thue 0.25.0 predecessor, replay, preimage, completion, synthesis, guidance, and solver contracts
+- **[Thue Rewrite Examples Source](../examples-suite/src/pages/Rewrite.tsx)** - Real Rust source, exact commands, recorded outputs, and step-through traces
 
 ### 📘 Guides
 
 - **[Amari Discovery](guide/amari-discovery.md)** - Complete `amari` command workflow and safety model for the 0.24.0 discovery runtime
+- **[Amari Rewrite Inverse](guide/amari-rewrite-inverse.md)** - Complete Thue rewrite/inverse source contract and runnable-example links
 
 ### 📦 Releases
 
 Current release process documentation:
+
+- **[v0.25.0 Thue Feature-Gate Audit](releases/v0.25.0-rewrite-feature-gates.md)** - Dependency, packaging, and CI audit with explicit registry blockers
+- **[v0.25.0 Thue Feature-Branch Acceptance](releases/v0.25.0-rewrite-feature-acceptance.md)** - Full Rust 1.89 feature, workspace, property, catalog, and discovery evidence
 
 - **[v0.9.8 Release Process](releases/RELEASE_PROCESS_v0.9.8.md)** - Current release procedures and lessons learned
 - **[v0.24.0 Aggregate Release Gates](releases/v0.24.0-aggregate-release-gates.md)** - Feature-branch evidence, hold conditions, publication order, verified packaging, and post-publication acceptance
@@ -28,6 +34,7 @@ Current release process documentation:
 Current planning and release-roadmap documentation:
 
 - **[0.20.0 → 0.26.0 Release Sequence](roadmap/V0_20_0_TO_V0_26_0_RELEASE_SEQUENCE.md)** - 0.24 discovery/holographic release, 0.25 comprehensive rewrite/inverse research, and 0.26 GPU/Borsalino modernization
+- **[0.25.0 → 1.0.0 Release Sequence](roadmap/V0_25_0_TO_V1_0_0_RELEASE_SEQUENCE.md)** - 0.25.x relativistic fixes, 0.26 GPU/catalog, 0.27 wasm decomposition + symplectic, 0.28 discovery-on-Lonis, 0.29 audit, 1.0.0 stable
 - **[v0.24.0 amari-discovery Design](plans/2026-07-09-amari-discovery-design.md)** - Agent-first discovery, planning, and bounded probe runtime installed as the `amari` command
 - **[v0.25.0 amari-rewrite Decision Record](plans/2026-07-24-amari-rewrite-0.25-decisions.md)** - Approved comprehensive bounded rewrite and inverse-rewrite scope
 - **[v0.25.0 amari-rewrite/Inverse Design](plans/2026-07-24-amari-rewrite-inverse-expansion-design.md)** - Relational inverses, residual reversibility, language preimages, analysis, learned guidance, SMT, and discovery boundaries

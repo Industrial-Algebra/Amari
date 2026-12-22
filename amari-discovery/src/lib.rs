@@ -47,6 +47,9 @@ pub use catalog::generator::wasm::{
     WasmInterface, WasmInterfaceMember, WasmMethod, WasmSurface, WasmSurfaceWarning, WasmTypeAlias,
 };
 pub use catalog::generator::{generate_workspace_catalog, verify_checked_in};
+pub use catalog::split::{
+    compose_structural, manifest_bytes, render_index_rs, split_catalog, CatalogManifest,
+};
 pub use catalog::{
     AssociatedItemRecord, CapabilityRecord, CapabilityRelation, Catalog, CfgGateRecord, CostHint,
     CrateRecord, DependencyEdgeRecord, DependencyRecord, ExampleRecord, FeatureRecord, FieldRecord,
@@ -97,17 +100,32 @@ pub use planner::{
 };
 pub use probes::{
     CgtNimSumOutput, CgtNimSumRequest, Cl3ProductOutput, Cl3ProductRequest, DecimalRational,
-    DecimalSurcomplex, HolographicAttribution, HolographicCapacity, HolographicEntry,
+    DecimalSurcomplex, HolographicCapacity, HolographicEntry, HolographicMembership,
     HolographicRecallOutput, HolographicRecallRequest, HolographicSuperpositionOutput,
     HolographicSuperpositionRequest, NetworkPath, NetworkShortestPathOutput,
     NetworkShortestPathRequest, ObjectiveDirection, ParetoFrontOutput, ParetoFrontRequest,
     ParetoPoint, PolynomialDerivativeOutput, PolynomialDerivativeRequest, ProbeEngine,
     ProbeEngineLimits, ProbeExecution, ProbeIsolation, RationalSurcomplexDivisionOutput,
     RationalSurcomplexDivisionRequest, RationalSurrealArithmeticOutput,
-    RationalSurrealArithmeticRequest, RewriteExample, RewriteInferRuleOutput,
-    RewriteInferRuleRequest, RewriteNormalizeOutput, RewriteNormalizeRequest,
-    RewritePredecessorsOutput, RewritePredecessorsRequest, RewriteRule, RewriteTerm,
-    TropicalViterbiOutput, TropicalViterbiRequest,
+    RationalSurrealArithmeticRequest, RewriteAnalysisOutput, RewriteAnalysisPair,
+    RewriteAnalysisRequest, RewriteAutomaton, RewriteAutomatonTransition,
+    RewriteBackwardSearchOutput, RewriteBackwardSearchRequest, RewriteBidirectionalSearchOutput,
+    RewriteBidirectionalSearchRequest, RewriteBranchingEstimate, RewriteCompletionOutput,
+    RewriteCompletionRequest, RewriteCompletionTraceStep, RewriteCoverageEntry,
+    RewriteErasedBinding, RewriteExample, RewriteForwardStep, RewriteGuidance,
+    RewriteInferRuleOutput, RewriteInferRuleRequest, RewriteInverseAnalysisOutput,
+    RewriteInverseAnalysisRequest, RewriteInverseClause, RewriteInverseEvidence,
+    RewriteInverseRefutation, RewriteInverseRuleReport, RewriteInverseSynthesisOutput,
+    RewriteInverseSynthesisRequest, RewriteInverseUnknown, RewriteLanguagesOutput,
+    RewriteLanguagesRequest, RewriteNormalizeOutput, RewriteNormalizeRequest,
+    RewritePrecedenceSymbol, RewritePredecessorsOutput, RewritePredecessorsRequest,
+    RewritePreimagesOutput, RewritePreimagesRequest, RewriteRankedSymbol, RewriteResidualAuthority,
+    RewriteResidualReplayOutput, RewriteResidualReplayRequest, RewriteResidualSchemaBinding,
+    RewriteRule, RewriteSearchMode, RewriteSpecializeOutput, RewriteSpecializeRequest,
+    RewriteSymbolicPredecessor, RewriteSymbolicPredecessorsOutput,
+    RewriteSymbolicPredecessorsRequest, RewriteSymbolicProvenance, RewriteSynthesisExample,
+    RewriteTerm, RewriteTermConstraint, RewriteTerminationSummary, TropicalViterbiOutput,
+    TropicalViterbiRequest,
 };
 pub use protocol::{
     CandidatePlan, CapabilityId, CatalogIdentity, Compatibility, DiscoveryOutcome, Envelope,

@@ -29,6 +29,7 @@ import { Relativistic } from './pages/Relativistic'
 import { Network } from './pages/Network'
 import { Measure } from './pages/Measure'
 import { Holographic } from './pages/Holographic'
+import { Rewrite } from './pages/Rewrite'
 import { Optimization } from './pages/Optimization'
 import { Topology } from './pages/Topology'
 import { Dynamics } from './pages/Dynamics'
@@ -62,7 +63,7 @@ const theme = createTheme({
   },
 })
 
-const router = createBrowserRouter([
+export const router = createBrowserRouter([
   {
     path: "/",
     element: <App />,
@@ -102,6 +103,10 @@ const router = createBrowserRouter([
       {
         path: "fusion",
         element: <Fusion />,
+      },
+      {
+        path: "rewrite",
+        element: <Rewrite />,
       },
       {
         path: "automata",
@@ -177,7 +182,7 @@ const router = createBrowserRouter([
 
 const shikiAdapter = createShikiAdapter(async () => {
   const highlighter = await createHighlighter({
-    langs: ['javascript', 'typescript', 'rust'],
+    langs: ['javascript', 'typescript', 'rust', 'bash', 'text'],
     themes: [],
   })
   return highlighter

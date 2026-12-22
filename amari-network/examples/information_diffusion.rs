@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut node_indices = Vec::new();
     for (name, x, y, personality, receptivity) in individuals {
         let node = network.add_node_with_metadata(
-            Vector::from_components(x, y, 0.0).mv,
+            Vector::from_components(x, y, 0.0).into_multivector(),
             NodeMetadata::with_label(name)
                 .with_property("receptivity", receptivity)
                 .with_property("x_position", x)
@@ -172,8 +172,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Compute geometric similarity (using the private method indirectly)
         let product = pos1.geometric_product(pos2);
         let scalar_part = product.scalar_part();
-        let norm1 = pos1.norm();
-        let norm2 = pos2.norm();
+        let norm1 = pos1.coefficient_norm();
+        let norm2 = pos2.coefficient_norm();
 
         let similarity = if norm1 > 0.0 && norm2 > 0.0 {
             (scalar_part / (norm1 * norm2)).abs()

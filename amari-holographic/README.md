@@ -2,9 +2,21 @@
 
 Holographic Reduced Representations and Vector Symbolic Architectures for the Amari mathematical computing library.
 
+## Supported targets and features
+
+Rust std is required on native hosts and JS-hosted `wasm32-unknown-unknown`.
+`default-features = false` does **not** provide a freestanding build. `std` is
+only a compatibility marker. `serialize` enables serde; `parallel` enables native
+Rayon; `full` enables both. Web execution is serial, with JS entropy; compiling
+`parallel` for wasm is not a claim of browser multiworker support.
+
 ## Overview
 
 `amari-holographic` provides implementations of various binding algebras for holographic memory and vector symbolic architectures (VSA). These high-dimensional distributed representations enable storing and retrieving associations through algebraic operations.
+
+## 0.25.0 Clifford migration
+
+Raw `Cl3` coefficients remain `[1,e1,e2,e3,e12,e13,e23,I]` in each of the 32 blocks of a 256-coefficient key. The kernel has changed: `e13 * e2` formerly produced `+I`, but Euclidean anticommutation gives `−I`. Keep original raw operands; invalidate all previously computed bindings (including derived keys), indexes and traces. Replay from those operands, in dependency order, into a new versioned cache namespace before switching readers. Do not import an old lossy trace without the source records. Update WASM callers to handle a JS error when a key has a singular factor or nonfinite coefficients; values need not be invertible. Select the named right Clifford dual, metric Hodge star or formal complement according to the intended operation rather than blindly renaming an old `dual()` call.
 
 ## Key Concepts
 
@@ -48,7 +60,7 @@ let bound = key.bind(&value);
 
 // Retrieve
 let retrieved = key.unbind(&bound)?;
-assert!(retrieved.similarity(&value) > 0.9);
+assert!(retrieved.similarity(&value)? > 0.9);
 ```
 
 **Advantages:**
@@ -215,7 +227,7 @@ println!("Factor B similarity: {}", result.factor_b.similarity(&original_b));
 
 ## Optical Field Operations
 
-The `optical` module provides GA-native optical field operations for Lee hologram encoding, enabling seamless integration with DMD-based optical systems.
+The `optical` module provides GA-native optical field operations for Lee hologram encoding, enabling integration with DMD-based optical systems. Optical components use `f32`, not the `f64` blade coefficients of the binding kernel, so their tolerances and error contract are separate.
 
 ### Mathematical Background
 
@@ -231,93 +243,116 @@ Isomorphism:
     |z|² ↔ R·R† (norm squared)
 ```
 
-An optical field at position (x,y) is represented as a rotor field:
+An optical field at position (x,y) is represented as a unit direction times a separate nonnegative envelope:
+
 ```
 E(x,y) = A(x,y) · exp(φ(x,y) · e₁₂)
        = A(x,y) · (cos(φ) + sin(φ)·e₁₂)
 ```
 
+The envelope is stored apart from the rotor and is not limited to one. A zero-envelope pixel keeps a valid unit rotor even though its phase need not be observable.
+
 ### OpticalRotorField
 
-Grade-separated rotor field for SIMD-optimized operations:
+Every shape-bearing constructor is checked and returns `Result<_, OpticalError>`. The shape is admitted before any size-dependent allocation, indexing or flattening:
 
 ```rust
-use amari_holographic::optical::{OpticalRotorField, OpticalFieldAlgebra};
+use amari_holographic::optical::OpticalRotorField;
 
-// Create from phase array
 let phases = vec![0.0, std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_2];
-let field = OpticalRotorField::from_phase(phases, (3, 1));
+let mut field = OpticalRotorField::from_phase(phases, (3, 1))?;
 
-// Random field with deterministic seed
-let random_field = OpticalRotorField::random((64, 64), 42);
+let random_field = OpticalRotorField::random((64, 64), 42)?;
+let uniform = OpticalRotorField::uniform(0.0, 0.5, (64, 64))?;
+let grid = OpticalRotorField::new(
+    vec![0.0, 0.0, 0.0, 0.0],
+    vec![0.5, 0.5, 0.5, 0.5],
+    (2, 2),
+)?;
 
-// Access components
-let phase = field.phase_at(1, 0);      // π/4
-let amplitude = field.amplitude_at(1, 0); // 1.0
+// Access components: indices are checked, and results are fallible.
+let phase = field.phase_at(1, 0)?;      // π/4
+let amplitude = field.amplitude_at(1, 0)?; // 1.0
+field.set_pixel(0, 0, 0.25, 0.5)?;
 ```
+
+Each factory validates the exact `(width, height)` grid: both axes must be positive (`EmptyDimension`), the area and storage layout must be representable (`SizeOverflow`), and component vector lengths must equal the area (`LengthMismatch`). `x < w && y < h` is checked before `y*w + x` (`OutOfBounds`). Equal area is not equal shape: a `(1, 4)` field is rejected by a `(2, 2)` receiver (`ShapeMismatch`).
+
+All phases and envelopes must be finite (`NonFinite`) and envelopes nonnegative (`NegativeAmplitude`); stored rotors satisfy `abs(hypot(s, b) - 1) <= 2e-7`, otherwise `InvalidRotor`. A failed write leaves the field unchanged. The coefficient accessors `scalars()`, `bivectors()` and `amplitudes()` are read-only; there are no writable coefficient slices.
+
+`total_energy()` is `Σ A²` in `f64`. `normalize()`/`normalized()` scale envelopes by `sqrt(total_energy)` and fail atomically on zero energy (`ZeroNorm`).
 
 ### OpticalFieldAlgebra
 
-VSA operations on optical rotor fields:
+VSA operations on optical rotor fields. The receiver shape is checked against every argument before arithmetic:
 
 ```rust
 use amari_holographic::optical::{OpticalFieldAlgebra, OpticalRotorField};
 
-let algebra = OpticalFieldAlgebra::new((64, 64));
+let algebra = OpticalFieldAlgebra::new((64, 64))?;
 
-let a = OpticalRotorField::random((64, 64), 1);
-let b = OpticalRotorField::random((64, 64), 2);
+let a = OpticalRotorField::random((64, 64), 1)?;
+let b = OpticalRotorField::random((64, 64), 2)?;
 
-// Binding = phase addition (rotor product)
-let bound = algebra.bind(&a, &b);
+// Binding = rotor multiplication (phase addition, envelopes multiply).
+let bound = algebra.bind(&a, &b)?;
 
-// Inverse = phase negation (rotor reverse)
-let inv = algebra.inverse(&a);
+// Conjugate is the phase adjoint; it does not invert the envelope.
+let adjoint = algebra.conjugate(&a)?;
 
-// bind(a, inverse(a)) ≈ identity
-let identity = algebra.bind(&a, &inv);
+// checked_inverse is the certified reciprocal: conj(u) / A.
+let inv = algebra.checked_inverse(&a)?;
 
-// Similarity (normalized inner product)
-let sim = algebra.similarity(&a, &a); // 1.0
+// unbind(key, bound) = bind(checked_inverse(key)?, bound)
+let recovered = algebra.unbind(&a, &bound)?;
 
-// Bundling (weighted superposition)
-let bundled = algebra.bundle(&[a.clone(), b.clone()], &[0.5, 0.5]);
+// Similarity over the represented complex coefficients.
+let sim = algebra.similarity(&a, &a)?; // exactly 1.0 for nonzero a
+
+// Bundling (weighted complex superposition); empty input is rejected.
+let bundled = algebra.bundle(&[a.clone(), b.clone()], &[0.5, 0.5])?;
 ```
 
 | VSA Operation | Complex Form | GA Form |
 |---------------|--------------|---------|
 | Binding | z₁ · z₂ | R₁ · R₂ (rotor product) |
-| Unbinding | z₁ · z₂* | R₁ · R₂† (product with reverse) |
+| Conjugation | z* | R† (reverse) |
+| Reciprocal | 1 / z | conj(u) / A (certified) |
 | Bundling | Σ wᵢzᵢ | Σ wᵢRᵢ (weighted sum) |
-| Similarity | Re(z₁*z₂)/\|z₁\|\|z₂\| | ⟨R₁†R₂⟩₀ / (\|R₁\|\|R₂\|) |
+| Similarity | Re Σ conj(z₁)z₂ / (‖z₁‖‖z₂‖) | f64 normalized inner product |
+
+`unbind` propagates every arithmetic failure instead of silently renormalizing. Any exactly-zero key envelope is `SingularEnvelope` (there is no epsilon singularity cutoff); overflow or a nonzero envelope that rounds to zero is `Unrepresentable`; a reciprocal whose full identity products exceed the `5e-7` per-pixel residual is `InverseResidual`. `similarity` rejects zero-norm inputs (`ZeroNorm`) and returns a finite value in `[-1, 1]`; identical nonzero representations give exactly 1, antipodes -1 and quadrature 0. `scale` supports negative factors by rotating the direction by π and scaling the envelope by `|factor|`. `add_phase` binds a uniform unit field. `mean_phase` fails with `UndefinedPhase` when the rotor resultant is exactly zero.
 
 ### GeometricLeeEncoder
 
-Lee hologram encoding for DMD display:
+A binary amplitude mask is not a complex field. The encoder encodes a normalized amplitude `A ∈ [0, 1]` as the narrow pulse width `D = asin(A)/π`, or takes independently supplied duty widths. The carrier is a separate, checked rotor field:
 
 ```rust
 use amari_holographic::optical::{GeometricLeeEncoder, OpticalRotorField};
 
-// Create encoder with carrier frequency
-let encoder = GeometricLeeEncoder::with_frequency((256, 256), 0.25);
+// Carrier frequency and angle are validated; frequency is finite and in [0, 0.5].
+let encoder = GeometricLeeEncoder::with_frequency((1024, 1), 8.0 / 1024.0)?;
 
-// Create optical field (use amplitude 0.5 for optimal encoding)
-let mut field = OpticalRotorField::random((256, 256), 42);
-for i in 0..field.len() {
-    field.amplitudes_mut()[i] = 0.5;
-}
+let field = OpticalRotorField::uniform(0.37, 0.5, (1024, 1))?;
 
-// Encode to binary hologram
-let hologram = encoder.encode(&field);
+// Amplitude mode: normalized field amplitude, positive-order gain 1/π.
+let hologram = encoder.encode_amplitude(&field)?;
 
-// Check encoding quality
+// Duty mode: independent widths, envelope ignored.
+let widths = vec![0.5_f32; 1024];
+let duty_mask = encoder.encode_duty(&field, &widths)?;
+
+// Pixel mean of local ideal one-order power relative to incident intensity.
+let power = encoder.ideal_order_power_amplitude(&field)?;
+let duty_power = encoder.ideal_order_power_duty(&widths)?;
+
 println!("Fill factor: {}", hologram.fill_factor());
-println!("Theoretical efficiency: {}", encoder.theoretical_efficiency(&field));
+println!("Ideal order power: {power:.8}");
 ```
 
-The Lee encoding process:
-1. Multiply signal by carrier (rotor product = phase addition)
-2. Threshold based on scalar part: `B(x,y) = 1 if ⟨Modulated⟩₀ > cos(π·A)`
+`LeeEncoderConfig::new`/`with_angle` validate the shape and the carrier domain (`InvalidCarrier` for a finite out-of-range frequency, `NonFinite` for NaN/∞). Fields are private with read-only accessors. `encode_amplitude` rejects envelopes outside `[0, 1]` (`AmplitudeOutOfRange`); `encode_duty` rejects non-finite or out-of-range widths and a wrong length. A width of exactly 0 is all off and exactly 1 is all on. The transmitted arc `[-πD, πD]` of one period gives DC `D` and `c₁ = sin(πD)/π`, so a phase advance multiplies the positive order by `exp(+iφ)` and the negative order is its conjugate. `ideal_order_power_amplitude`/`ideal_order_power_duty` report the pixel mean of the local ideal `sin²(πD)/π²` (or `A²/π²`) for one order under unit incident intensity; this is not squared mean power, measured Fourier-bin power, or power divided by transmitted power.
+
+The encoder is not a decoder. Avoiding DC and Nyquist requires `W < min(f, 0.5 - f)` for baseband half-width `W`, and finite apertures, bias/DC modulation, binary harmonics, off-bin leakage, oblique carriers and aliasing can still mix orders. A carrier-range check promises no recoverability, and CPU/GPU bitwise agreement at floating threshold ties is not guaranteed. Encoding at DC or Nyquist is permitted only as a diagnostic sampling case.
 
 ### BinaryHologram
 
@@ -326,75 +361,150 @@ Bit-packed binary pattern for hardware interface:
 ```rust
 use amari_holographic::optical::BinaryHologram;
 
-// Create from boolean pattern
 let pattern = vec![true, false, true, false, true, true, false, false];
-let hologram = BinaryHologram::from_bools(&pattern, (8, 1));
+let mut hologram = BinaryHologram::from_bools(&pattern, (8, 1))?;
 
-// Access pixels
-assert!(hologram.get(0, 0));
-assert!(!hologram.get(1, 0));
+assert!(hologram.get(0, 0)?);
+assert!(!hologram.get(1, 0)?);
 
-// Statistics
 println!("Fill factor: {}", hologram.fill_factor());
 println!("Popcount: {}", hologram.popcount());
 
-// Hamming distance between holograms
-let other = BinaryHologram::from_bools(&vec![true; 8], (8, 1));
-println!("Hamming distance: {}", hologram.hamming_distance(&other));
+// Hamming distance between equally shaped holograms.
+let other = BinaryHologram::ones((8, 1))?;
+println!("Hamming distance: {}", hologram.hamming_distance(&other)?);
+
+// Restore from packed bytes; padding bits must be zero.
+let restored = BinaryHologram::from_packed(hologram.as_bytes().to_vec(), (8, 1))?;
 ```
+
+`from_bools`, `zeros`, `ones` and `from_packed` are checked. `get`/`set`/`toggle`/`xor`/`hamming_distance`/`normalized_hamming_distance` check the receiver shape and pixel bounds and return `Result`. The packed length is exactly `n/8 + usize::from(n%8 != 0)`, bit `i%8` of byte `i/8` is pixel `i`, and unused high bits must be zero (`NonZeroPadding`) after construction and after `invert`. Empty grids are never valid.
 
 ### OpticalCodebook
 
-Seed-based symbol mapping for compact serialization:
+Seed-based symbol mapping for compact serialization. A new book derives
+portable v1 seeds; a restored legacy book stays explicit-only until it opts
+in:
 
 ```rust
 use amari_holographic::optical::{OpticalCodebook, CodebookConfig, SymbolId};
 
-let config = CodebookConfig::new((64, 64), 12345);
-let mut codebook = OpticalCodebook::new(config);
+let config = CodebookConfig::new((64, 64), 12345)?;
+let mut codebook = OpticalCodebook::new(config)?;
 
-// Register symbols (deterministic from seed)
-codebook.register("AGENT".into());
-codebook.register("ACTION".into());
-codebook.register("OBJECT".into());
+// New books derive portable FNV-1a-64 v1 seeds from the base seed.
+codebook.register(SymbolId::new("AGENT"))?;
+codebook.register(SymbolId::new("ACTION"))?;
 
-// Get field for symbol (generated on first access, cached)
-let agent_field = codebook.get(&"AGENT".into()).unwrap();
+// Explicit seeds are authoritative in both modes and never re-derived.
+codebook.register_with_seed(SymbolId::new("CUSTOM"), 99999);
 
-// Export seeds for persistence (compact!)
+// Portable derivation: base_seed.to_le_bytes() || exact UTF-8 || 0xff,
+// folded with FNV-1a-64. No Rust Hash, no native-endian integer write.
+let seed = OpticalCodebook::derive_seed_v1(12345, &SymbolId::new("AGENT"));
+
+// Get field for symbol (generated on first access, cached).
+let agent_field = codebook.get(&SymbolId::new("AGENT"));
+
+// Export the actual seed map for persistence (compact!).
 let seeds = codebook.export_seeds();
 
-// Restore from seeds
-let mut restored = OpticalCodebook::new(CodebookConfig::new((64, 64), 12345));
+// Restore: import replaces the whole map without re-derivation.
+let mut restored = OpticalCodebook::new(CodebookConfig::new((64, 64), 12345)?)?;
 restored.import_seeds(seeds);
 ```
 
-### TropicalOpticalAlgebra
+`CodebookConfig::new` and `OpticalCodebook::new` are checked; dimensions and
+base seed are private with accessors, and an empty codebook is valid.
+`register`/`register_all` derive the v1 seed and overwrite that symbol's
+entry (deliberate re-registration can change a restored explicit seed); on a
+restored explicit-only book they fail with `SeedProtocolRequired` without
+mutation until `enable_v1_registration()` is called, which changes only
+future derivations. The wire format (feature `serialize`) records
+`seed_derivation`: `"fnv1a64-le-utf8-ff-v1"` for a book deriving v1 seeds or
+`"explicit-only"` for a restored legacy book; a missing tag on legacy input
+means explicit-only, an unknown tag is `UnsupportedSeedVersion`, and a
+duplicate symbol is `DuplicateSymbol`. Import replaces the entire seed map,
+clears the cache and preserves the mode; register, update and remove
+invalidate the affected cache entry. Saved seeds are authoritative but are
+not a portability guarantee for fields: replay requires the same dimensions
+and a compatible generator, and FNV-1a is not collision-resistant, so the
+symbol, never the seed, identifies an entry.
 
-Tropical semiring operations for attractor dynamics:
+### PhaseSelector
+
+Phase selectors rank stored unit directions pixelwise by angular distance to
+identity, and scan a book for the nearest complete codeword relative to a
+query. They are phase heuristics, not a min-plus semiring: there is no
+shortest-path cost algebra, and selection does not distribute over `bind`
+(binding a selector result differs from selecting bound operands).
 
 ```rust
-use amari_holographic::optical::{TropicalOpticalAlgebra, OpticalRotorField};
+use amari_holographic::optical::{PhaseSelector, OpticalRotorField};
 
-let tropical = TropicalOpticalAlgebra::new((64, 64));
+let selector = PhaseSelector::new((64, 64))?;
 
-let a = OpticalRotorField::random((64, 64), 1);
-let b = OpticalRotorField::random((64, 64), 2);
+let a = OpticalRotorField::random((64, 64), 1)?;
+let b = OpticalRotorField::random((64, 64), 2)?;
 
-// Tropical add: point-wise minimum phase magnitude
-let min_phase = tropical.tropical_add(&a, &b);
+// Hard selection: copy the pixelwise winner, first index on equal scores.
+let nearest_identity = selector.min_abs_phase(&[a.clone(), b.clone()])?;
+let farthest_identity = selector.max_abs_phase(&[a.clone(), b.clone()])?;
 
-// Soft tropical add with temperature
-let soft = tropical.soft_tropical_add(&a, &b, 10.0);
+// Coherent mixture of the two complex fields, weighted by phase distance.
+// beta = +infinity is a hard minimum; negative or NaN beta is InvalidBeta.
+let soft = selector.soft_min_pair(&a, &b, 10.0)?;
 
-// Attractor convergence
-let attractors = vec![
-    OpticalRotorField::uniform(0.0, 1.0, (64, 64)),
-    OpticalRotorField::uniform(std::f32::consts::FRAC_PI_4, 1.0, (64, 64)),
-];
-let initial = OpticalRotorField::random((64, 64), 42);
-let (final_state, iterations) = tropical.attractor_converge(&initial, &attractors, 100, 1e-6);
+// Mean unsigned angular separation in radians per pixel. For a sum distance
+// multiply the mean by the valid pixel count.
+let distance = selector.mean_phase_distance(&a, &b)?;
+
+// Exact nearest-codeword scan relative to the query: one supplied field,
+// never a pixelwise mosaic.
+let query = OpticalRotorField::random((64, 64), 42)?;
+let book = vec![a, b];
+let phase_match = selector.nearest_codeword(&query, &book)?;
+println!("index {} at {} rad/pixel", phase_match.index, phase_match.mean_distance);
 ```
+
+Selection compares `atan2(|b|, s)` on stored phase metadata (dark pixels
+included, so it is not optical-intensity distinguishability) and copies the
+winner's full `(s, b, A)` exactly. `min_abs_phase`/`max_abs_phase` validate
+every element's shape before returning a winner and reject an empty list
+(`EmptyInput`); a singleton returns itself. `soft_min_pair` evaluates the
+exponents in `f64` and returns the polar form of the weighted complex sum,
+which can cancel: exact zero is `(1, 0, 0)`, and a unit envelope need not
+survive coherent addition. `nearest_codeword` requires a nonempty book and
+returns `PhaseMatch { index, mean_distance }`; duplicate entries keep the
+first index, an identical query matches exactly, and every book entry is
+validated even when an earlier entry already wins. A match is not evidence
+of successful reconstruction, denoising, memory membership or a phase-space
+evolution. The selector is separate from H2's attention/majority reducer
+and H3's reconstruction certificate.
+
+### Migration notes (H4)
+
+Names for the new masks and derived artifacts are versioned: `lee-amplitude-v1` for `encode_amplitude` masks, `lee-duty-v1` for `encode_duty` masks, and an optical-field law version for caches. Preserve pre-migration masks only as historical artifacts; do not relabel them as current output. Regenerate masks by replaying the original phase, envelope or width, shape and carrier. Rebuild derived recalls by replaying the original keys and values, because a thresholded mask does not retain its operands and a bad wire shape does not determine missing pixels. If the originals are unavailable, quarantine the artifact rather than reinterpreting it. A signed envelope needs its original meaning: for a known signed real scale use `abs(A)` and add π for negative `A`; never silently repair an unknown snapshot. For an adjoint use `conjugate`; for recovery use `checked_inverse`/`unbind` and handle zero or unrepresentable keys. Do not claim external application or display-hardware validation from these results.
+
+### Migration notes (H5: selectors, seeds, targets)
+
+* `tropical_add`/`tropical_sum` → `min_abs_phase(&[...])?`; the max analog → `max_abs_phase`. `tropical_mul` → ordinary optical `bind`. Old `soft_tropical_add` → `soft_min_pair(a, b, beta)` only if the intended operands were coherent complex fields: the mixture weights full amplitudes and can cancel, so a new mixed output is not legacy interpolation.
+* `attractor_converge(initial, book, budget, tol)` → `let m = selector.nearest_codeword(&initial, &book)?; let selected = &book[m.index];`. Do not infer acceptance, convergence or zero iterations from `m.index` or the distance.
+* Version selector results and discard old convergence flags and rank caches; rebuild from the original ordered fields, query, book, scales and β. A saved winner cannot recover the losers or the initial query.
+* Before upgrading a book, export the **actual explicit seeds**, dimensions, generator provenance and base seed. Restore them without re-registration (explicit seeds are never rehashed). Base seed plus symbol names cannot generally recover historical seeds of unknown origin; use the original environment or archive the fields. To extend a legacy book deliberately, call `enable_v1_registration()` and then register **new** symbols. Quarantine derived bindings lacking sufficient provenance instead of mixing namespaces.
+* `default-features = false` now means fewer optional dependencies, **not** a `no_std` build: native and JS-hosted wasm32 deployments still use Rust std, and no alloc-only drop-in port is promised. Do not advertise an unsupported embedded target.
+
+## Binding-domain migration
+
+Use `TypedKey::try_new(element)?` for retrieval keys (bipolar MAP, unitary FHRR, or certified ProductClifford factors). `bind_key` and `unbind_key` preserve the distinction between a key and an arbitrary value. `unbind_general(&element, &bound)?` is left division by a certified general inverse; `correlation` is not division. Do not silently project stored keys into a new class.
+
+`similarity` and `norm` now return `AlgebraResult<f64>`. Coefficient cosine is Euclidean-only; use `normalized_metric_pairing` for a signed Clifford pairing. A zero lane has no cosine. For identical valid nonzero operands, cosine returns exactly 1. Neither a signed metric value nor a load heuristic establishes key membership.
+
+FHRR `cyclic_shift(s)` is now `rotate_bins(s)`; it moves whole complex bins, not time samples. `permute_bins` and Product `shuffle_components` require bijections. Use `try_new` for checked shapes. The rewrite encoder calls trait `permute` and keeps the same positional meaning.
+
+Replace pairwise attention folds with `A::bundle_all(&ordered_items, beta)?`. Do not merge pre-bundled chunks: at β=0 `[0,0,4]` averages to 4/3 globally, not 2. Binding distributes over additive superposition, not over voting or other nonlinear cleanup. A hard tie follows the first input, so reversing the inputs can change it. Version stored scores and cached bundles and replay original ordered inputs; neither compressed aggregates nor nonunit keys have a generic migration.
+
+Replace `algebra::logsumexp` with `algebra::log_sum_exp(a,b,beta)?` for an unnormalized sum (undefined at β=0), or `algebra::log_mean_exp(a,b,beta)?` for the continuous mean limit. Neither accepts a negative inverse temperature.
 
 ## API Reference
 
@@ -409,8 +519,8 @@ pub trait BindingAlgebra: Clone + Send + Sync {
     fn inverse(&self) -> AlgebraResult<Self>;
     fn unbind(&self, other: &Self) -> AlgebraResult<Self>;
     fn bundle(&self, other: &Self, beta: f64) -> AlgebraResult<Self>;
-    fn similarity(&self, other: &Self) -> f64;
-    fn norm(&self) -> f64;
+    fn similarity(&self, other: &Self) -> AlgebraResult<f64>;
+    fn norm(&self) -> AlgebraResult<f64>;
     fn normalize(&self) -> AlgebraResult<Self>;
     fn permute(&self, shift: usize) -> Self;
     fn dimension(&self) -> usize;
@@ -527,9 +637,10 @@ amari-holographic = { version = "0.15", features = ["parallel"] }
 
 | Feature | Description |
 |---------|-------------|
-| `std` | Standard library (default) |
-| `parallel` | Parallel operations via rayon |
+| `std` | Compatibility marker only; Rust std is always required |
 | `serialize` | Serde serialization support |
+| `parallel` | Native Rayon parallelism (a compile gate on wasm, not a browser multiworker claim) |
+| `full` | `parallel` + `serialize` |
 
 The `optical` module is always available and uses `rand` and `rand_chacha` for deterministic random generation.
 

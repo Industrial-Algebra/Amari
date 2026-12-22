@@ -21,9 +21,9 @@ fn main() {
     type Cl3 = Multivector<3, 0, 0>;
 
     // 2. Create basis vectors e1, e2, e3
-    let e1: Cl3 = Basis::e1();
-    let e2: Cl3 = Basis::e2();
-    let e3: Cl3 = Basis::e3();
+    let e1: Cl3 = Basis::e1().expect("Cl(3,0,0) has basis vector e1");
+    let e2: Cl3 = Basis::e2().expect("Cl(3,0,0) has basis vector e2");
+    let e3: Cl3 = Basis::e3().expect("Cl(3,0,0) has basis vector e3");
 
     println!("Basis vectors:");
     println!(
@@ -92,7 +92,8 @@ fn main() {
 
     // 4. Create a rotor for 90-degree rotation in the e1-e2 plane
     let angle = std::f64::consts::PI / 2.0; // 90 degrees
-    let rotor = Rotor::from_multivector_bivector(&e12, angle);
+    let rotor = Rotor::from_multivector_bivector(&e12, angle)
+        .expect("bounded Euclidean bivector exponential");
 
     println!("Rotor for 90° rotation in e1-e2 plane:");
     let rotor_mv = rotor.as_multivector();
@@ -107,13 +108,16 @@ fn main() {
         rotor_mv.get(6),
         rotor_mv.get(7)
     );
-    println!("Rotor norm: {:.6}\n", rotor_mv.norm());
+    println!(
+        "Rotor coefficient norm: {:.6}\n",
+        rotor_mv.coefficient_norm()
+    );
 
     // 5. Apply rotor to rotate vectors
     println!("Rotation examples:");
 
     // Rotate e1 (should become e2)
-    let rotated_e1 = rotor.apply(&e1);
+    let rotated_e1 = rotor.apply(&e1).expect("certified rotor acts");
     println!(
         "R · e1 · R† = [{:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}]",
         rotated_e1.get(0),
@@ -127,11 +131,11 @@ fn main() {
     );
     println!(
         "This should be approximately e2: {:.6}",
-        (rotated_e1.clone() - e2.clone()).norm()
+        (rotated_e1.clone() - e2.clone()).coefficient_norm()
     );
 
     // Rotate e2 (should become -e1)
-    let rotated_e2 = rotor.apply(&e2);
+    let rotated_e2 = rotor.apply(&e2).expect("certified rotor acts");
     println!(
         "R · e2 · R† = [{:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}]",
         rotated_e2.get(0),
@@ -145,11 +149,11 @@ fn main() {
     );
     println!(
         "This should be approximately -e1: {:.6}",
-        (rotated_e2.clone() + e1).norm()
+        (rotated_e2.clone() + e1).coefficient_norm()
     );
 
     // e3 should be unchanged (rotation is in e1-e2 plane)
-    let rotated_e3 = rotor.apply(&e3);
+    let rotated_e3 = rotor.apply(&e3).expect("certified rotor acts");
     println!(
         "R · e3 · R† = [{:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}]",
         rotated_e3.get(0),
@@ -163,12 +167,13 @@ fn main() {
     );
     println!(
         "This should be approximately e3: {:.6}\n",
-        (rotated_e3 - e3).norm()
+        (rotated_e3 - e3).coefficient_norm()
     );
 
     // Demonstrate composition of rotations
     println!("Rotor composition:");
-    let half_rotor = Rotor::from_multivector_bivector(&e12, angle / 2.0); // 45 degrees
+    let half_rotor = Rotor::from_multivector_bivector(&e12, angle / 2.0)
+        .expect("bounded Euclidean bivector exponential"); // 45 degrees
     let composed = half_rotor.compose(&half_rotor); // 45 + 45 = 90 degrees
 
     let composed_mv = composed.as_multivector();
@@ -185,7 +190,7 @@ fn main() {
         composed_mv.get(7)
     );
 
-    let difference = (composed_mv - rotor_mv).norm();
+    let difference = (composed_mv - rotor_mv).coefficient_norm();
     println!("Difference from 90° rotor: {:.6}\n", difference);
 
     // Demonstrate using the builder pattern
@@ -209,7 +214,7 @@ fn main() {
         vector.get(7)
     );
 
-    let rotated_vector = rotor.apply(&vector);
+    let rotated_vector = rotor.apply(&vector).expect("certified rotor acts");
     println!("Rotated vector R·v·R†:");
     println!(
         "R·v·R† = [{:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}, {:.3}]",

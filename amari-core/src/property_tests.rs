@@ -7,9 +7,6 @@
 use crate::*;
 use proptest::prelude::*;
 
-#[cfg(not(feature = "std"))]
-use alloc::format;
-
 #[cfg(feature = "std")]
 use std::f64::consts;
 
@@ -258,14 +255,14 @@ proptest! {
         let e1 = Multivector::<3, 0, 0>::basis_vector(0);
         let e2 = Multivector::<3, 0, 0>::basis_vector(1);
         let bivector = e1.outer_product(&e2) * (angle / 2.0);
-        let rotor = bivector.exp();
+        let rotor = bivector.exp().expect("bounded half-angle bivector");
 
         // Apply rotation
         let rotated = rotor.geometric_product(&v).geometric_product(&rotor.reverse());
 
         // Norms should be equal
-        let original_norm = v.norm();
-        let rotated_norm = rotated.norm();
+        let original_norm = v.coefficient_norm();
+        let rotated_norm = rotated.coefficient_norm();
 
         prop_assert!((original_norm - rotated_norm).abs() < 1e-6);
     }

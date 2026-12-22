@@ -50,6 +50,20 @@ export function Home() {
               </Button>
             </Card.Section>
           </Card>
+          <Card withBorder>
+            <Card.Section withBorder inheritPadding py="sm">
+              <Title order={3}>Amari 0.25.0 — Thue</Title>
+            </Card.Section>
+            <Card.Section inheritPadding py="md">
+              <Text mb="md">
+                Explore the completed rewrite/inverse feature branch through real
+                Rust examples and recorded execution traces.
+              </Text>
+              <Button component={Link} to="/rewrite">
+                Explore Thue rewriting
+              </Button>
+            </Card.Section>
+          </Card>
         </SimpleGrid>
 
         <Card withBorder>

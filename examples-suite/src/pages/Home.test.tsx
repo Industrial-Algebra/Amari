@@ -40,8 +40,14 @@ describe('Home Page', () => {
   it('renders navigation links to examples', () => {
     render(<Home />);
 
-    // The home page should have links to explore examples
     const exploreLinks = screen.getAllByRole('link');
     expect(exploreLinks.length).toBeGreaterThan(0);
+  });
+
+  it('links to the Thue rewrite showcase', () => {
+    render(<Home />);
+
+    const link = screen.getByRole('link', { name: 'Explore Thue rewriting' });
+    expect(link).toHaveAttribute('href', '/rewrite');
   });
 });

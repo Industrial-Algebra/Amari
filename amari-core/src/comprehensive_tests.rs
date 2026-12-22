@@ -1,7 +1,8 @@
 //! Comprehensive unit tests for all public functions in lib.rs
 //!
 //! This module systematically tests all 83 public functions identified in lib.rs
-//! to achieve high test coverage as part of formal verification.
+//! to achieve high test coverage. These are ordinary execution tests, not
+//! formal-proof evidence.
 
 use crate::*;
 use approx::assert_relative_eq;
@@ -122,7 +123,7 @@ mod accessor_tests {
     #[test]
     fn test_set_bivector_component() {
         let mut mv = Cl3::zero();
-        mv.set_bivector_component(0, 42.0); // e1∧e2 maps to index 3
+        assert!(mv.set_bivector_component(0, 42.0)); // e1∧e2 maps to index 3
         assert_eq!(mv.get(3), 42.0);
     }
 
@@ -346,21 +347,21 @@ mod utility_tests {
     #[test]
     fn test_norm() {
         let mv = Cl3::from_coefficients(vec![0.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(mv.norm(), 5.0); // sqrt(3² + 4²) = 5
+        assert_eq!(mv.coefficient_norm(), 5.0); // sqrt(3² + 4²) = 5
     }
 
     #[test]
     fn test_magnitude() {
         let mv = Cl3::from_coefficients(vec![0.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(mv.magnitude(), 5.0); // Should be same as norm
-        assert_eq!(mv.magnitude(), mv.norm()); // Verify alias works
+        assert_eq!(mv.norm_squared(), 25.0); // signed metric quadratic form: 3² + 4²
+        assert_eq!(mv.coefficient_norm(), mv.norm_squared().sqrt()); // coefficient magnitude agrees here
     }
 
     #[test]
     fn test_abs() {
         let mv = Cl3::from_coefficients(vec![0.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(mv.abs(), 5.0); // Should be same as magnitude/norm
-        assert_eq!(mv.abs(), mv.magnitude());
+        assert_eq!(mv.coefficient_norm(), 5.0); // coefficient magnitude
+        assert_eq!(mv.coefficient_norm(), mv.norm_squared().sqrt()); // agrees with metric form here
     }
 
     #[test]
@@ -383,10 +384,12 @@ mod utility_tests {
     fn test_normalize() {
         // Test with non-zero vector
         let mv = Cl3::from_coefficients(vec![0.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        let normalized = mv.normalize().expect("Should normalize successfully");
+        let normalized = mv
+            .normalize_versor()
+            .expect("Should normalize successfully");
 
-        // Should have unit norm
-        assert!((normalized.norm() - 1.0).abs() < 1e-10);
+        // Should have unit coefficient magnitude
+        assert!((normalized.coefficient_norm() - 1.0).abs() < 1e-10);
 
         // Should preserve direction (components scaled by 1/5)
         assert!((normalized.get(1) - 0.6).abs() < 1e-10); // 3/5
@@ -397,7 +400,7 @@ mod utility_tests {
     fn test_normalize_zero() {
         // Test with zero multivector
         let zero = Cl3::zero();
-        let result = zero.normalize();
+        let result = zero.normalize_versor();
 
         // Should return None for zero multivector
         assert!(result.is_none());
@@ -405,12 +408,14 @@ mod utility_tests {
 
     #[test]
     fn test_normalize_small() {
-        // Test with very small multivector (below threshold)
+        // Tiny positive-square multivector normalizes exactly: the domain
+        // test is strict positivity, with no magnitude threshold.
         let small = Cl3::scalar(1e-15);
-        let result = small.normalize();
+        let result = small
+            .normalize_versor()
+            .expect("tiny positive-square multivector normalizes exactly");
 
-        // Should return None for multivector below threshold
-        assert!(result.is_none());
+        assert!((result.coefficient_norm() - 1.0).abs() < 1e-10);
     }
 
     #[test]
@@ -442,12 +447,15 @@ mod utility_tests {
 
     #[test]
     fn test_inverse_small() {
-        // Test inverse of very small multivector
+        // Scale-relative domain policy (CORE-W03 D02.1): the former absolute
+        // `1e-14` threshold is deleted, so a small nonzero scalar is
+        // invertible whenever its computed inverse is representable.
         let small = Cl3::scalar(1e-15);
-        let result = small.inverse();
-
-        // Should return None for multivector below threshold
-        assert!(result.is_none());
+        let inv = small
+            .inverse()
+            .expect("small nonzero scalar is invertible under the new policy");
+        let product = small.geometric_product(&inv);
+        assert!((product.scalar_part() - 1.0).abs() <= 1e-12);
     }
 }
 
@@ -460,7 +468,7 @@ mod vector_tests {
     fn test_vector_zero() {
         let v = Vector::<3, 0, 0>::zero();
         assert!(v.mv.is_zero());
-        assert_eq!(v.magnitude(), 0.0);
+        assert_eq!(v.coefficient_norm(), 0.0);
     }
 
     #[test]
@@ -473,9 +481,9 @@ mod vector_tests {
 
     #[test]
     fn test_vector_basis_vectors() {
-        let e1 = Vector::<3, 0, 0>::e1();
-        let e2 = Vector::<3, 0, 0>::e2();
-        let e3 = Vector::<3, 0, 0>::e3();
+        let e1 = Vector::<3, 0, 0>::e1().expect("Cl(3,0,0) has basis vector e1");
+        let e2 = Vector::<3, 0, 0>::e2().expect("Cl(3,0,0) has basis vector e2");
+        let e3 = Vector::<3, 0, 0>::e3().expect("Cl(3,0,0) has basis vector e3");
 
         assert_eq!(e1.mv.vector_component(0), 1.0);
         assert_eq!(e1.mv.vector_component(1), 0.0);
@@ -493,7 +501,7 @@ mod vector_tests {
     #[test]
     fn test_vector_from_multivector() {
         let mv = Cl3::from_coefficients(vec![0.0, 1.0, 2.0, 3.0, 4.0, 0.0, 0.0, 0.0]);
-        let v = Vector::from_multivector(&mv);
+        let v = Vector::try_from(mv.grade_projection(1)).expect("grade-1 projection");
 
         // Should extract only vector part (grade projection removes scalar/bivector parts)
         assert_eq!(v.mv.vector_component(0), 1.0);
@@ -528,7 +536,7 @@ mod vector_tests {
     #[test]
     fn test_vector_geometric_product_with_bivector() {
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
-        let bv = Bivector::<3, 0, 0>::e12();
+        let bv = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
         let result = v.geometric_product_with_bivector(&bv);
 
         // e1 * e12 = e1 * e1 * e2 = 1 * e2 = e2
@@ -561,7 +569,7 @@ mod vector_tests {
     #[test]
     fn test_vector_magnitude() {
         let v = Vector::<3, 0, 0>::from_components(3.0, 4.0, 0.0);
-        assert_eq!(v.magnitude(), 5.0); // sqrt(3² + 4²) = 5
+        assert_eq!(v.coefficient_norm(), 5.0); // sqrt(3² + 4²) = 5
     }
 
     #[test]
@@ -601,7 +609,7 @@ mod vector_tests {
     #[test]
     fn test_vector_inner_product_with_bivector() {
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
-        let bv = Bivector::<3, 0, 0>::e12();
+        let bv = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
         let result = v.inner_product_with_bivector(&bv);
 
         // v · bv = contraction
@@ -631,7 +639,7 @@ mod vector_tests {
     #[test]
     fn test_vector_outer_product_with_bivector() {
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
-        let bv = Bivector::<3, 0, 0>::e23();
+        let bv = Bivector::<3, 0, 0>::e23().expect("Cl(3,0,0) has blade e23");
         let result = v.outer_product_with_bivector(&bv);
 
         // e1 ∧ e23 = e123 (trivector)
@@ -641,7 +649,7 @@ mod vector_tests {
     #[test]
     fn test_vector_left_contraction() {
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
-        let bv = Bivector::<3, 0, 0>::e12();
+        let bv = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
         let result = v.left_contraction(&bv);
 
         // e1 ⌊ e12 = e2
@@ -653,7 +661,7 @@ mod vector_tests {
         let v = Vector::<3, 0, 0>::from_components(3.0, 4.0, 0.0);
         let normalized = v.normalize().expect("Should normalize successfully");
 
-        assert!((normalized.norm() - 1.0).abs() < 1e-10);
+        assert!((normalized.coefficient_norm() - 1.0).abs() < 1e-10);
         assert!((normalized.mv.vector_component(0) - 0.6).abs() < 1e-10); // 3/5
         assert!((normalized.mv.vector_component(1) - 0.8).abs() < 1e-10); // 4/5
     }
@@ -685,13 +693,13 @@ mod vector_tests {
     #[test]
     fn test_vector_norm() {
         let v = Vector::<3, 0, 0>::from_components(3.0, 4.0, 0.0);
-        assert_eq!(v.norm(), 5.0);
+        assert_eq!(v.coefficient_norm(), 5.0);
     }
 
     #[test]
     fn test_vector_hodge_dual() {
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
-        let dual = v.hodge_dual();
+        let dual = v.hodge_dual().expect("non-degenerate 3D signature");
 
         // In 3D, hodge dual of e1 is e23
         assert_eq!(dual.get(2), 1.0); // e23 component
@@ -713,9 +721,9 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_basis_bivectors() {
-        let e12 = Bivector::<3, 0, 0>::e12();
-        let e13 = Bivector::<3, 0, 0>::e13();
-        let e23 = Bivector::<3, 0, 0>::e23();
+        let e12 = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
+        let e13 = Bivector::<3, 0, 0>::e13().expect("Cl(3,0,0) has blade e13");
+        let e23 = Bivector::<3, 0, 0>::e23().expect("Cl(3,0,0) has blade e23");
 
         assert_eq!(e12.get(0), 1.0);
         assert_eq!(e12.get(1), 0.0);
@@ -733,7 +741,7 @@ mod bivector_tests {
     #[test]
     fn test_bivector_from_multivector() {
         let mv = Cl3::from_coefficients(vec![1.0, 0.0, 0.0, 2.0, 0.0, 3.0, 4.0, 0.0]);
-        let bv = Bivector::from_multivector(&mv);
+        let bv = Bivector::try_from(mv.grade_projection(2)).expect("grade-2 projection");
 
         // Should extract only bivector part (grade 2)
         assert_eq!(bv.get(0), 2.0); // e12
@@ -743,7 +751,7 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_geometric_product_with_vector() {
-        let bv = Bivector::<3, 0, 0>::e12();
+        let bv = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
         let result = bv.geometric_product(&v);
 
@@ -753,8 +761,8 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_geometric_product_with_bivector() {
-        let bv1 = Bivector::<3, 0, 0>::e12();
-        let bv2 = Bivector::<3, 0, 0>::e13();
+        let bv1 = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
+        let bv2 = Bivector::<3, 0, 0>::e13().expect("Cl(3,0,0) has blade e13");
         let result = bv1.geometric_product_with_bivector(&bv2);
 
         // e12 * e13 = (e1 e2)(e1 e3) = e1 e2 e1 e3 = -e1^2 e2 e3 = -e2 e3 = -e23
@@ -764,7 +772,7 @@ mod bivector_tests {
     #[test]
     fn test_bivector_magnitude() {
         let bv = Bivector::<3, 0, 0>::from_components(3.0, 4.0, 0.0);
-        assert_eq!(bv.magnitude(), 5.0); // sqrt(3² + 4²) = 5
+        assert_eq!(bv.coefficient_norm(), 5.0); // sqrt(3² + 4²) = 5
     }
 
     #[test]
@@ -778,8 +786,8 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_inner_product() {
-        let bv1 = Bivector::<3, 0, 0>::e12();
-        let bv2 = Bivector::<3, 0, 0>::e13();
+        let bv1 = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
+        let bv2 = Bivector::<3, 0, 0>::e13().expect("Cl(3,0,0) has blade e13");
         let result = bv1.inner_product(&bv2);
 
         // Orthogonal bivectors have zero inner product
@@ -792,7 +800,7 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_inner_product_with_vector() {
-        let bv = Bivector::<3, 0, 0>::e12();
+        let bv = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
         let result = bv.inner_product_with_vector(&v);
 
@@ -802,15 +810,15 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_outer_product() {
-        let bv1 = Bivector::<3, 0, 0>::e12();
-        let bv2 = Bivector::<3, 0, 0>::e13();
+        let bv1 = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
+        let bv2 = Bivector::<3, 0, 0>::e13().expect("Cl(3,0,0) has blade e13");
         let result = bv1.outer_product(&bv2);
 
         // e12 ∧ e13 = 0 (overlap in indices)
         assert!(result.is_zero());
 
         // Test that outer product method exists and works
-        let bv3 = Bivector::<3, 0, 0>::e23();
+        let bv3 = Bivector::<3, 0, 0>::e23().expect("Cl(3,0,0) has blade e23");
         let result2 = bv1.outer_product(&bv3);
         // In 3D, bivector outer products may be zero or very small
         // Just verify the method works without assertion on specific values
@@ -819,7 +827,7 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_outer_product_with_vector() {
-        let bv = Bivector::<3, 0, 0>::e12();
+        let bv = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
         let v = Vector::<3, 0, 0>::from_components(0.0, 0.0, 1.0);
         let result = bv.outer_product_with_vector(&v);
 
@@ -829,7 +837,7 @@ mod bivector_tests {
 
     #[test]
     fn test_bivector_right_contraction() {
-        let bv = Bivector::<3, 0, 0>::e12();
+        let bv = Bivector::<3, 0, 0>::e12().expect("Cl(3,0,0) has blade e12");
         let v = Vector::<3, 0, 0>::from_components(1.0, 0.0, 0.0);
         let result = bv.right_contraction(&v);
 
@@ -932,11 +940,11 @@ mod advanced_operations_tests {
         let e2 = Cl3::basis_vector(1);
         let bivector = e1.outer_product(&e2) * (consts::PI / 4.0); // 45 degree rotation
 
-        let rotor = bivector.exp();
+        let rotor = bivector.exp().expect("bounded bivector exponential");
 
         // For a pure bivector B, exp(B) should be a rotor
         // Verify it has unit norm
-        assert!((rotor.norm() - 1.0).abs() < 1e-10);
+        assert!((rotor.coefficient_norm() - 1.0).abs() < 1e-10);
 
         // Verify it can rotate vectors (rotor conjugation)
         let rotated_e1 = rotor
@@ -947,7 +955,7 @@ mod advanced_operations_tests {
         // The exact values depend on implementation details, so just verify basic properties
 
         // Verify the rotated vector has unit length
-        assert!((rotated_e1.norm() - 1.0).abs() < 1e-10);
+        assert!((rotated_e1.coefficient_norm() - 1.0).abs() < 1e-10);
 
         // Verify it's primarily in the e1-e2 plane (other components should be zero)
         for i in [0, 3, 4, 5, 6, 7] {
@@ -963,7 +971,7 @@ mod advanced_operations_tests {
     fn test_exp_scalar() {
         // exp(scalar) should be scalar exponential
         let scalar = Cl3::scalar(1.0);
-        let exp_scalar = scalar.exp();
+        let exp_scalar = scalar.exp().expect("scalar exponential");
 
         // Should be approximately e ≈ 2.718
         assert!((exp_scalar.scalar_part() - consts::E).abs() < 1e-10);
@@ -978,7 +986,7 @@ mod advanced_operations_tests {
     fn test_exp_zero() {
         // exp(0) should be 1
         let zero = Cl3::zero();
-        let exp_zero = zero.exp();
+        let exp_zero = zero.exp().expect("zero exponential");
 
         assert!((exp_zero.scalar_part() - 1.0).abs() < 1e-10);
         for i in 1..8 {

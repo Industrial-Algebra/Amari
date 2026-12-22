@@ -7,6 +7,7 @@ use crate::{Path, Rewritable, RewriteError, RewriteResult};
 
 /// A first-order pattern variable.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
 pub struct Variable(String);
 
 impl Variable {
@@ -41,6 +42,7 @@ impl From<String> for Variable {
 
 /// A first-order function or constant symbol.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
 pub struct Symbol(String);
 
 impl Symbol {
@@ -75,6 +77,7 @@ impl From<String> for Symbol {
 
 /// A first-order term.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
 pub enum Term {
     /// Pattern variable.
     Var(Variable),
@@ -121,6 +124,18 @@ impl Term {
         <Self as Rewritable>::subterm(self, path)
     }
 
+    /// Borrow a mutable subterm by path for one in-place replacement.
+    pub(crate) fn subterm_mut(&mut self, path: &Path) -> Option<&mut Self> {
+        let mut current = self;
+        for &index in path.as_slice() {
+            let Self::Sym(_, args) = current else {
+                return None;
+            };
+            current = args.get_mut(index)?;
+        }
+        Some(current)
+    }
+
     /// Return a new term with a subterm replaced.
     pub fn replace_at(&self, path: &Path, replacement: Self) -> RewriteResult<Self> {
         <Self as Rewritable>::replace_at(self, path, replacement)
@@ -135,13 +150,29 @@ impl Term {
         vars
     }
 
+    /// Every `(variable, path)` occurrence in preorder, with repeats.
+    ///
+    /// Unlike [`Term::variables`], occurrences are NOT deduplicated —
+    /// left-linearity and overlap analysis need the repeated positions.
+    pub fn variable_occurrences(&self) -> Vec<(Variable, Path)> {
+        let mut occurrences = Vec::new();
+        for path in self.positions() {
+            if let Some(Self::Var(variable)) = self.subterm(&path) {
+                occurrences.push((variable.clone(), path));
+            }
+        }
+        occurrences
+    }
+
     fn collect_variables(&self, vars: &mut Vec<Variable>) {
-        match self {
-            Self::Var(var) => vars.push(var.clone()),
-            Self::Sym(_, args) => {
-                for arg in args {
-                    arg.collect_variables(vars);
-                }
+        // Iterative (explicit worklist): callers sort and dedup, so
+        // traversal order is irrelevant, but depth must not depend on
+        // the call stack.
+        let mut stack = alloc::vec::Vec::from([self]);
+        while let Some(term) = stack.pop() {
+            match term {
+                Self::Var(var) => vars.push(var.clone()),
+                Self::Sym(_, args) => stack.extend(args.iter()),
             }
         }
     }

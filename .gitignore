@@ -24,3 +24,8 @@ wasm-pack.log
 # Allow checked-in .d.ts test fixtures (overrides *.d.ts above)
 !amari-discovery/tests/fixtures/wasm-surface/*.d.ts
 
+.z3-trace
+docs/audits/holographic-repro/target/
+# pi-superpowers-plus workflow-monitor runtime state — moment sessions must not
+# inherit a phase-gate dialog from a previous session's tracked workflow.
+.pi/superpowers-state.json

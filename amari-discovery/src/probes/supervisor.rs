@@ -161,12 +161,66 @@ fn send_worker_request(child: &mut Child, request: &WorkerRequest) -> DiscoveryR
     Ok(())
 }
 
+/// Reconstructs a typed domain error from the worker's stderr marker
+/// line (PR #286 round 1). Recovery is gated on the marker parsing
+/// AND the process exit code agreeing with the kind's stable code.
+///
+/// Privacy contract (PR #286 round 2): stderr content that is NOT
+/// explicitly marked is never surfaced. The marker itself is an
+/// opt-in protocol channel — any worker emitting a well-formed marker
+/// with a matching exit code (including a foreign worker) has chosen
+/// to publish that message, so consistency, not authenticity, is what
+/// the gate checks. Recovered messages are additionally hardened:
+/// single-line (control characters and the Unicode line/paragraph
+/// separators U+2028/U+2029 rejected) and length-bounded.
+/// `InvalidId` carries structured fields a flat message cannot
+/// reconstruct, so it is intentionally not recovered.
+/// The maximum length of a recovered worker error message.
+const MAX_RECOVERED_MESSAGE_BYTES: usize = 256;
+
+fn recover_worker_error(stderr: &[u8], code: i32) -> Option<DiscoveryError> {
+    let text = std::str::from_utf8(stderr).ok()?;
+    let line = text
+        .lines()
+        .find(|line| line.starts_with(worker::WORKER_ERROR_MARKER))?;
+    let payload: serde_json::Value =
+        serde_json::from_str(&line[worker::WORKER_ERROR_MARKER.len()..]).ok()?;
+    let kind = payload.get("kind")?.as_str()?;
+    let message = payload.get("message")?.as_str()?;
+    // Hygiene: the message must be single-line and bounded, so a
+    // marked payload cannot smuggle extra output lines or unbounded
+    // text through the recovered error. Single-line rejects control
+    // characters AND the Unicode line/paragraph separators
+    // U+2028/U+2029 (category Zl/Zp, not covered by `is_control`)
+    // (PR #286 rounds 2-3).
+    if message.len() > MAX_RECOVERED_MESSAGE_BYTES
+        || message
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return None;
+    }
+    let message = message.to_owned();
+    let error = match kind {
+        "invalid_input" => DiscoveryError::InvalidInput(message),
+        "limit_exceeded" => DiscoveryError::LimitExceeded(message),
+        "probe_unavailable" => DiscoveryError::ProbeUnavailable(message),
+        "catalog_corruption" => DiscoveryError::CatalogCorruption(message),
+        "inspection_failure" => DiscoveryError::InspectionFailure(message),
+        _ => return None,
+    };
+    (i32::from(error.exit_code()) == code).then_some(error)
+}
+
 fn map_worker_outcome(
     captured: CapturedOutput,
     expected_provenance: &Provenance,
 ) -> DiscoveryResult<WorkerResponse> {
     if !captured.status.success() {
         if let Some(code) = captured.status.code() {
+            if let Some(error) = recover_worker_error(&captured.stderr, code) {
+                return Err(error);
+            }
             return Err(DiscoveryError::ProbeWorkerExited { code });
         }
         return Err(DiscoveryError::ProbeWorkerCrashed {
@@ -370,9 +424,54 @@ impl TestWorkerLauncher {
 }
 
 #[cfg(test)]
+fn resolve_python3_in(path_value: &std::ffi::OsStr) -> DiscoveryResult<std::path::PathBuf> {
+    // `spawn_restricted` clears the child environment before exec (removing
+    // PATH) and sets a neutral working directory — so a relative program name
+    // OR a candidate built from a relative PATH entry would resolve against
+    // the wrong basis after the spawn. Resolve against the CURRENT
+    // environment: absolutize each PATH entry against the parent's cwd, then
+    // hand spawn an absolute path.
+    let parent_cwd = std::env::current_dir()?;
+    for dir in std::env::split_paths(path_value) {
+        let dir = if dir.is_absolute() {
+            dir
+        } else {
+            parent_cwd.join(dir)
+        };
+        let candidate = dir.join("python3");
+        let is_executable = candidate
+            .metadata()
+            .map(|meta| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    meta.permissions().mode() & 0o111 != 0
+                }
+                #[cfg(not(unix))]
+                {
+                    meta.is_file()
+                }
+            })
+            .unwrap_or(false);
+        if is_executable {
+            return Ok(candidate);
+        }
+    }
+    Err(crate::DiscoveryError::Io(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "python3 not found on PATH (required by probe supervisor tests)",
+    )))
+}
+
+#[cfg(test)]
+fn resolve_python3() -> DiscoveryResult<std::path::PathBuf> {
+    resolve_python3_in(&std::env::var_os("PATH").unwrap_or_default())
+}
+
+#[cfg(test)]
 impl WorkerLauncher for TestWorkerLauncher {
     fn command(&self) -> DiscoveryResult<Command> {
-        let mut command = Command::new("python3");
+        let mut command = Command::new(resolve_python3()?);
         command
             .arg(&self.fixture)
             .arg(&self.mode)
@@ -478,9 +577,18 @@ mod tests {
         assert_eq!(context["argv"], serde_json::json!(["context"]));
         assert_eq!(context["cwd"], neutral.to_string_lossy().as_ref());
         let environment = context["environment"].as_object().unwrap();
+        // The invariant under test is that NO project context survives the
+        // restricted launch. The two permitted entries are interpreter-side
+        // only: CPython's process-local locale normalization (LC_CTYPE) and
+        // PYTHONNOUSERSITE, which CPython/wrapper distributions (pyenv,
+        // mise, nix) set to isolate the user site-packages dir. Neither can
+        // carry project state.
+        const INTERPRETER_SIDE_VARS: [&str; 2] = ["LC_CTYPE", "PYTHONNOUSERSITE"];
         assert!(
-            environment.keys().all(|key| key == "LC_CTYPE"),
-            "only CPython's process-local locale normalization is permitted: {environment:?}"
+            environment
+                .keys()
+                .all(|key| INTERPRETER_SIDE_VARS.contains(&key.as_str())),
+            "only interpreter-side variables are permitted: {environment:?}"
         );
         let encoded = serde_json::to_string(&context).unwrap();
         assert!(!encoded.contains(PROJECT_POISON));
@@ -579,6 +687,87 @@ mod tests {
             matches!(error, crate::DiscoveryError::LimitExceeded(message) if message.contains("stderr"))
         );
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn resolve_python3_never_returns_a_relative_path() {
+        // A relative PATH entry must not yield a relative candidate: the
+        // spawned worker changes cwd before exec, so a relative interpreter
+        // path would resolve against the wrong directory (R1 P2 regression).
+        // Unique per execution: a fixed path made two concurrent runs
+        // collide with ETXTBSY (one process executing the shim while the
+        // other truncates it). Atomic counter + pid.
+        static EXECUTION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let unique = EXECUTION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let tmp = std::env::temp_dir().join(format!(
+            "amari-supervisor-relpath-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let shim = tmp.join("python3");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&shim, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(not(unix))]
+        std::fs::write(&shim, b"").unwrap();
+
+        // PATH containing ONLY a relative entry that reaches `tmp` from the
+        // CURRENT cwd (this is exactly the R1 reproduction shape).
+        let cwd = std::env::current_dir().unwrap();
+        let relative = pathdiff_of(&cwd, &tmp);
+        let path_value = std::ffi::OsString::from(relative);
+        let resolved = resolve_python3_in(&path_value).expect("relative PATH entry must resolve");
+        assert!(
+            resolved.is_absolute(),
+            "resolved interpreter must be absolute, got {resolved:?}"
+        );
+        assert!(
+            resolved.ends_with("python3"),
+            "resolved to the shim: {resolved:?}"
+        );
+
+        // End-to-end under spawn_restricted's exact conditions: cleared
+        // environment AND a different cwd. A relative candidate fails here;
+        // the absolutized one must execute.
+        #[cfg(unix)]
+        {
+            let neutral = neutral_working_directory();
+            let status = std::process::Command::new(&resolved)
+                .arg("-c")
+                .arg("exit 0")
+                .env_clear()
+                .current_dir(&neutral)
+                .status()
+                .expect("spawn absolutized interpreter");
+            assert!(status.success());
+        }
+        std::fs::remove_dir_all(&tmp).ok();
+    }
+
+    /// Relative path from `from` to `to` ("./a/b"), used to build relative
+    /// PATH entries in tests without global env mutation.
+    fn pathdiff_of(from: &Path, to: &Path) -> PathBuf {
+        // Both are absolute here (cwd and temp_dir); walk common ancestors.
+        let from_iter: Vec<_> = from.components().collect();
+        let to_vec: Vec<_> = to.components().collect();
+        let mut common = 0;
+        while common < from_iter.len()
+            && common < to_vec.len()
+            && from_iter[common] == to_vec[common]
+        {
+            common += 1;
+        }
+        let mut result = PathBuf::from(".");
+        for _ in common..from_iter.len() {
+            result.push("..");
+        }
+        for component in &to_vec[common..] {
+            result.push(component.as_os_str());
+        }
+        result
     }
 
     #[test]
@@ -683,6 +872,96 @@ mod tests {
             crate::DiscoveryError::ProbeWorkerExited { code: 17 }
         ));
         assert!(!error.to_string().contains("SECRET_DIAGNOSTIC"));
+    }
+
+    #[test]
+    fn worker_error_marker_recovers_typed_domain_error() {
+        let error = run_fixture("typed-error").unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::DiscoveryError::InvalidInput(ref message)
+                    if message == "fixture typed failure"
+            ),
+            "marker should recover the typed error: {error}"
+        );
+    }
+
+    #[test]
+    fn marker_with_mismatched_exit_code_falls_back_to_exit_mapping() {
+        let error = run_fixture("marker-mismatch").unwrap_err();
+        assert!(matches!(
+            error,
+            crate::DiscoveryError::ProbeWorkerExited { code: 3 }
+        ));
+    }
+
+    #[test]
+    fn malformed_marker_falls_back_to_exit_mapping() {
+        let error = run_fixture("marker-malformed").unwrap_err();
+        assert!(matches!(
+            error,
+            crate::DiscoveryError::ProbeWorkerExited { code: 2 }
+        ));
+    }
+
+    #[test]
+    fn foreign_worker_marker_is_the_documented_opt_in_channel() {
+        // A worker that emits a well-formed marker with a matching
+        // exit code has OPTED IN to the protocol channel: the marked
+        // message is surfaced (PR #286 round 2). The privacy guarantee
+        // covers only stderr content that is NOT so marked.
+        let error = run_fixture("foreign-marker").unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::DiscoveryError::InvalidInput(ref message)
+                    if message == "FOREIGN_SECRET"
+            ),
+            "opt-in marker should surface: {error}"
+        );
+    }
+
+    #[test]
+    fn unmarked_stderr_never_surfaces_even_with_a_domain_exit_code() {
+        let error = run_fixture("code2-no-marker").unwrap_err();
+        assert!(matches!(
+            error,
+            crate::DiscoveryError::ProbeWorkerExited { code: 2 }
+        ));
+        assert!(!error.to_string().contains("SECRET_DIAGNOSTIC"));
+    }
+
+    #[test]
+    fn marker_message_with_control_characters_falls_back() {
+        // A marker message cannot smuggle extra output lines through
+        // JSON escapes (PR #286 round 2).
+        let error = run_fixture("marker-multiline-message").unwrap_err();
+        assert!(matches!(
+            error,
+            crate::DiscoveryError::ProbeWorkerExited { code: 2 }
+        ));
+    }
+
+    #[test]
+    fn marker_message_with_unicode_line_separators_falls_back() {
+        // U+2028/U+2029 are category Zl/Zp, not control characters;
+        // the single-line hygiene rejects them explicitly
+        // (PR #286 round 3).
+        let error = run_fixture("marker-unicode-separator").unwrap_err();
+        assert!(matches!(
+            error,
+            crate::DiscoveryError::ProbeWorkerExited { code: 2 }
+        ));
+    }
+
+    #[test]
+    fn marker_message_over_the_bound_falls_back() {
+        let error = run_fixture("marker-oversized-message").unwrap_err();
+        assert!(matches!(
+            error,
+            crate::DiscoveryError::ProbeWorkerExited { code: 2 }
+        ));
     }
 
     #[test]

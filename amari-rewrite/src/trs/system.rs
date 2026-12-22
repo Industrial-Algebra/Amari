@@ -23,6 +23,13 @@ impl TermSystem {
         &self.rules
     }
 
+    /// Consume the system without cloning its rules. Crate-internal bounded
+    /// rejection cleanup uses this to dismantle deep terms iteratively.
+    #[cfg(feature = "smt")]
+    pub(crate) fn into_rules(self) -> Vec<Rule> {
+        self.rules
+    }
+
     /// Enumerate one-step successors for every rule at every position.
     pub fn successors(&self, term: &Term) -> RewriteResult<Vec<Term>> {
         let mut out = Vec::new();
@@ -36,6 +43,27 @@ impl TermSystem {
                     if rewritten != *term {
                         out.push(rewritten);
                     }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// One-step successors under the application relation (ADR 0001,
+    /// finding R1): a rule whose replacement equals the source still
+    /// contributes that (equal) successor. This is the relation the
+    /// exact preimage constructions certify; the strict
+    /// [`Self::successors`] — which filters identity instances — is
+    /// unchanged and remains the enumeration-oriented API.
+    pub fn application_successors(&self, term: &Term) -> RewriteResult<Vec<Term>> {
+        let mut out = Vec::new();
+        for path in term.positions() {
+            let Some(subterm) = term.subterm(&path) else {
+                return Err(RewriteError::InvalidPath);
+            };
+            for rule in &self.rules {
+                if let Some(replacement) = rule.apply_root(subterm) {
+                    out.push(term.replace_at(&path, replacement)?);
                 }
             }
         }

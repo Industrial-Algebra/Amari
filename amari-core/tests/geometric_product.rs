@@ -9,17 +9,17 @@ mod geometric_product_tests {
     #[test]
     fn test_basis_vector_squared_positive_signature() {
         // In Cl(3,0,0), e1² = 1
-        let e1 = Vector::<3, 0, 0>::e1();
+        let e1 = Vector::<3, 0, 0>::e1().expect("Cl(3,0,0) has basis vector e1");
         let result = e1.geometric_product(&e1);
 
         assert_relative_eq!(result.scalar_part(), 1.0);
-        assert_relative_eq!(result.vector_part().magnitude(), 0.0);
+        assert_relative_eq!(result.vector_part().coefficient_norm(), 0.0);
     }
 
     #[test]
     fn test_basis_vector_squared_negative_signature() {
         // In Cl(0,1,0), e1² = -1
-        let e1 = Vector::<0, 1, 0>::e1();
+        let e1 = Vector::<0, 1, 0>::e1().expect("Cl(0,1,0) has basis vector e1");
         let result = e1.geometric_product(&e1);
 
         assert_relative_eq!(result.scalar_part(), -1.0);
@@ -28,7 +28,7 @@ mod geometric_product_tests {
     #[test]
     fn test_basis_vector_squared_null_signature() {
         // In Cl(0,0,1), e1² = 0
-        let e1 = Vector::<0, 0, 1>::e1();
+        let e1 = Vector::<0, 0, 1>::e1().expect("Cl(0,0,1) has basis vector e1");
         let result = e1.geometric_product(&e1);
 
         assert_relative_eq!(result.scalar_part(), 0.0);
@@ -37,8 +37,8 @@ mod geometric_product_tests {
     #[test]
     fn test_orthogonal_basis_vectors_anticommute() {
         // e1 * e2 = -e2 * e1 = e12
-        let e1 = Vector::<3, 0, 0>::e1();
-        let e2 = Vector::<3, 0, 0>::e2();
+        let e1 = Vector::<3, 0, 0>::e1().expect("Cl(3,0,0) has basis vector e1");
+        let e2 = Vector::<3, 0, 0>::e2().expect("Cl(3,0,0) has basis vector e2");
 
         let e1_e2 = e1.geometric_product(&e2);
         let e2_e1 = e2.geometric_product(&e1);
@@ -48,7 +48,7 @@ mod geometric_product_tests {
 
         // And both should be pure bivectors (no scalar/vector parts)
         assert_relative_eq!(e1_e2.scalar_part(), 0.0);
-        assert_relative_eq!(e1_e2.vector_part().magnitude(), 0.0);
+        assert_relative_eq!(e1_e2.vector_part().coefficient_norm(), 0.0);
     }
 
     // ============ Associativity ============
@@ -109,7 +109,7 @@ mod geometric_product_tests {
         let result = one.geometric_product(&mv);
         assert_relative_eq!(result.as_slice(), mv.as_slice());
 
-        let result = mv.geometric_product(&one.mv);
+        let result = mv.geometric_product(one.as_multivector());
         assert_relative_eq!(result.as_slice(), mv.as_slice());
     }
 
@@ -118,23 +118,23 @@ mod geometric_product_tests {
     #[test]
     fn test_vector_bivector_product() {
         // Test e1 * e23 = e123 (in 3D)
-        let e1 = Vector::<3, 0, 0>::e1();
-        let e23 = Bivector::<3, 0, 0>::e23();
+        let e1 = Vector::<3, 0, 0>::e1().expect("Cl(3,0,0) has basis vector e1");
+        let e23 = Bivector::<3, 0, 0>::e23().expect("Cl(3,0,0) has blade e23");
 
         let result = e1.geometric_product_with_bivector(&e23);
 
         // Should be pure trivector
         assert_relative_eq!(result.scalar_part(), 0.0);
-        assert_relative_eq!(result.vector_part().magnitude(), 0.0);
-        assert_relative_eq!(result.bivector_part().magnitude(), 0.0);
+        assert_relative_eq!(result.vector_part().coefficient_norm(), 0.0);
+        assert_relative_eq!(result.bivector_part().coefficient_norm(), 0.0);
         assert_relative_eq!(result.trivector_part(), 1.0);
     }
 
     #[test]
     fn test_bivector_vector_product() {
         // Test e23 * e1 = -e123 (anticommutation)
-        let e1 = Vector::<3, 0, 0>::e1();
-        let e23 = Bivector::<3, 0, 0>::e23();
+        let e1 = Vector::<3, 0, 0>::e1().expect("Cl(3,0,0) has basis vector e1");
+        let e23 = Bivector::<3, 0, 0>::e23().expect("Cl(3,0,0) has blade e23");
 
         let e1_e23 = e1.geometric_product_with_bivector(&e23);
         let e23_e1 = e23.geometric_product(&e1);
@@ -153,20 +153,20 @@ mod geometric_product_tests {
         let mut mv1 = Multivector::<3, 0, 0>::zero();
         mv1.set_scalar(1.0);
         mv1.set_vector_component(0, 1.0); // e1
-        mv1.set_bivector_component(0, 1.0); // e12
+        assert!(mv1.set_bivector_component(0, 1.0)); // e12
 
         let mut mv2 = Multivector::<3, 0, 0>::zero();
         mv2.set_scalar(2.0);
         mv2.set_vector_component(1, 1.0); // e2
-        mv2.set_bivector_component(2, 1.0); // e23
+        assert!(mv2.set_bivector_component(2, 1.0)); // e23
 
         let result = mv1.geometric_product(&mv2);
 
         // Verify specific components based on multiplication table
         // This test drives implementation of the full Cayley table
         assert!(result.scalar_part().abs() > 0.0);
-        assert!(result.vector_part().magnitude() > 0.0);
-        assert!(result.bivector_part().magnitude() > 0.0);
+        assert!(result.vector_part().coefficient_norm() > 0.0);
+        assert!(result.bivector_part().coefficient_norm() > 0.0);
         assert!(result.trivector_part().abs() > 0.0);
     }
 
@@ -180,8 +180,8 @@ mod geometric_product_tests {
         let result1 = zero.geometric_product(&mv);
         let result2 = mv.geometric_product(&zero);
 
-        assert_relative_eq!(result1.norm(), 0.0);
-        assert_relative_eq!(result2.norm(), 0.0);
+        assert_relative_eq!(result1.coefficient_norm(), 0.0);
+        assert_relative_eq!(result2.coefficient_norm(), 0.0);
     }
 
     #[test]
@@ -191,7 +191,7 @@ mod geometric_product_tests {
 
         // |v|² should equal v * v for vectors in positive signature
         assert_relative_eq!(result.scalar_part(), 25.0); // 3² + 4² = 25
-        assert_relative_eq!(result.vector_part().magnitude(), 0.0);
+        assert_relative_eq!(result.vector_part().coefficient_norm(), 0.0);
     }
 
     // ============ Grade Mixing ============
@@ -207,7 +207,7 @@ mod geometric_product_tests {
         // e1 * e13 = e3 (vector grade)
         assert_relative_eq!(result.scalar_part(), 0.0);
         assert_relative_eq!(result.vector_component(2), 1.0); // e3 component
-        assert_relative_eq!(result.bivector_part().magnitude(), 0.0);
+        assert_relative_eq!(result.bivector_part().coefficient_norm(), 0.0);
         assert_relative_eq!(result.trivector_part(), 0.0);
     }
 }

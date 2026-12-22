@@ -231,13 +231,28 @@ mod tests {
                 "amari-probe:cgt:nim-sum:v1".parse().unwrap(),
                 "amari-probe:core:geometric-product:v1".parse().unwrap(),
                 "amari-probe:dual:polynomial-derivative:v1".parse().unwrap(),
-                "amari-probe:holographic:recall:v1".parse().unwrap(),
+                "amari-probe:holographic:recall:v2".parse().unwrap(),
                 "amari-probe:holographic:superposition:v1".parse().unwrap(),
                 "amari-probe:network:shortest-path:v1".parse().unwrap(),
                 "amari-probe:optimization:pareto-front:v1".parse().unwrap(),
+                "amari-probe:rewrite:analysis:v1".parse().unwrap(),
+                "amari-probe:rewrite:backward-search:v1".parse().unwrap(),
+                "amari-probe:rewrite:bidirectional-search:v1"
+                    .parse()
+                    .unwrap(),
+                "amari-probe:rewrite:completion:v1".parse().unwrap(),
                 "amari-probe:rewrite:infer-rule:v1".parse().unwrap(),
+                "amari-probe:rewrite:inverse-analysis:v1".parse().unwrap(),
+                "amari-probe:rewrite:languages:v1".parse().unwrap(),
                 "amari-probe:rewrite:normalize:v1".parse().unwrap(),
                 "amari-probe:rewrite:predecessors:v1".parse().unwrap(),
+                "amari-probe:rewrite:preimages:v1".parse().unwrap(),
+                "amari-probe:rewrite:residual-replay:v1".parse().unwrap(),
+                "amari-probe:rewrite:specialize:v1".parse().unwrap(),
+                "amari-probe:rewrite:symbolic-predecessors:v1"
+                    .parse()
+                    .unwrap(),
+                "amari-probe:rewrite:synthesize-inverse:v1".parse().unwrap(),
                 "amari-probe:surcomplex:rational-division:v1"
                     .parse()
                     .unwrap(),

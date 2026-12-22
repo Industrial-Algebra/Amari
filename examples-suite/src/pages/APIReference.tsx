@@ -2554,7 +2554,7 @@ const bound = key.bind(value);`
   {
     id: "holographic",
     title: "Holographic Memory & Optical Fields",
-    description: "Distributed memory, VSA operations, and Lee hologram encoding using geometric algebra",
+    description: "Distributed memory, VSA operations, and Lee hologram encoding using geometric algebra. Optical calls are checked and throw a JS Error with a `code` equal to the Rust OpticalError variant.",
     icon: "⊗",
     classes: [
       {
@@ -2589,9 +2589,14 @@ const bound = key.bind(value);`
             description: "Retrieve value by key"
           },
           {
-            name: "retrieveConfidence",
-            signature: "retrieveConfidence(key: Float64Array): number",
-            description: "Get retrieval confidence for a key"
+            name: "membershipEvidence",
+            signature: "membershipEvidence(key: Float64Array): {kind: string, indices?: number[]}",
+            description: "Exact tracked key evidence: present, absent, or unknown without tracking"
+          },
+          {
+            name: "nearestKeySimilarity",
+            signature: "nearestKeySimilarity(key: Float64Array): number | undefined",
+            description: "Closest tracked-key coefficient cosine; not a membership test"
           },
           {
             name: "clear",
@@ -2630,14 +2635,14 @@ const bound = key.bind(value);`
             description: "Create from flat codebook array"
           },
           {
-            name: "cleanup",
-            signature: "cleanup(input: Float64Array): Float64Array",
-            description: "Clean up noisy input to find closest codebook item"
+            name: "cleanupNearest",
+            signature: "cleanupNearest(input: Float64Array)",
+            description: "Closest codeword with a residual and explicit acceptance status"
           },
           {
-            name: "cleanupWithInfo",
-            signature: "cleanupWithInfo(input: Float64Array): any",
-            description: "Cleanup with metadata"
+            name: "cleanupWeighted",
+            signature: "cleanupWeighted(input: Float64Array, maxIterations: number, initialBeta: number, finalBeta: number)",
+            description: "Iterated soft mixture; stopping reason is separate from acceptance"
           },
           {
             name: "codebookSize",
@@ -2649,12 +2654,12 @@ const bound = key.bind(value);`
       // Optical Field Operations (v0.15.1)
       {
         name: "WasmOpticalRotorField",
-        description: "Optical wavefront as a grid of Cl(2,0) rotors. Each point stores phase (rotor angle) and amplitude.",
+        description: "Optical wavefront as a grid of Cl(2,0) rotors. Each point stores a unit direction and a separate nonnegative envelope. Constructors and accessors are checked; failures throw with a `code` such as EmptyDimension, SizeOverflow, LengthMismatch, OutOfBounds, NonFinite or NegativeAmplitude.",
         methods: [
           {
             name: "constructor",
             signature: "new WasmOpticalRotorField(phase: Float32Array, amplitude: Float32Array, width: number, height: number)",
-            description: "Create from phase and amplitude arrays",
+            description: "Create from phase and amplitude arrays (validated shape and envelope)",
             parameters: [
               { name: "phase", type: "Float32Array", description: "Phase values in radians" },
               { name: "amplitude", type: "Float32Array", description: "Amplitude values" },
@@ -2687,12 +2692,17 @@ const field = new WasmOpticalRotorField(phases, amps, 64, 64);`
           {
             name: "phaseAt",
             signature: "phaseAt(x: number, y: number): number",
-            description: "Get phase at point (radians, range [-π, π])"
+            description: "Get phase at point (radians, range [-π, π]); out-of-bounds throws"
           },
           {
             name: "amplitudeAt",
             signature: "amplitudeAt(x: number, y: number): number",
-            description: "Get amplitude at point"
+            description: "Get envelope at point; out-of-bounds throws"
+          },
+          {
+            name: "setPixel",
+            signature: "setPixel(x: number, y: number, phase: number, amplitude: number): void",
+            description: "Checked write; a rejected write leaves the field unchanged"
           },
           {
             name: "getScalars",
@@ -2717,7 +2727,7 @@ const field = new WasmOpticalRotorField(phases, amps, 64, 64);`
           {
             name: "normalized",
             signature: "normalized(): WasmOpticalRotorField",
-            description: "Create normalized copy (total energy = 1)"
+            description: "Create normalized copy (total energy = 1); zero energy throws ZeroNorm"
           }
         ]
       },
@@ -2728,7 +2738,7 @@ const field = new WasmOpticalRotorField(phases, amps, 64, 64);`
           {
             name: "constructor",
             signature: "new WasmBinaryHologram(pattern: Uint8Array, width: number, height: number)",
-            description: "Create from boolean array (0 = off, non-zero = on)"
+            description: "Create from binary bytes; any byte other than 0 or 1 throws InvalidBit"
           },
           {
             name: "zeros",
@@ -2745,17 +2755,17 @@ const field = new WasmOpticalRotorField(phases, amps, 64, 64);`
           {
             name: "get",
             signature: "get(x: number, y: number): boolean",
-            description: "Get pixel value"
+            description: "Get pixel value; out-of-bounds throws OutOfBounds"
           },
           {
             name: "set",
             signature: "set(x: number, y: number, value: boolean): void",
-            description: "Set pixel value"
+            description: "Set pixel value; out-of-bounds throws and leaves the mask unchanged"
           },
           {
             name: "toggle",
             signature: "toggle(x: number, y: number): void",
-            description: "Toggle pixel at (x, y)"
+            description: "Toggle pixel at (x, y); out-of-bounds throws"
           },
           {
             name: "asBytes",
@@ -2775,7 +2785,7 @@ const field = new WasmOpticalRotorField(phases, amps, 64, 64);`
           {
             name: "hammingDistance",
             signature: "hammingDistance(other: WasmBinaryHologram): number",
-            description: "Number of differing pixels"
+            description: "Number of differing pixels; a shape mismatch throws ShapeMismatch"
           },
           {
             name: "xor",
@@ -2791,12 +2801,12 @@ const field = new WasmOpticalRotorField(phases, amps, 64, 64);`
       },
       {
         name: "WasmGeometricLeeEncoder",
-        description: "Lee hologram encoder using geometric algebra. Encodes optical rotor fields to binary patterns.",
+        description: "Lee hologram encoder using geometric algebra. Amplitude mode maps normalized A in [0, 1] to duty asin(A)/π; duty mode takes independent widths. One signed order, incident-power denominator; this is an encoder, not a decoder.",
         methods: [
           {
             name: "constructor",
             signature: "new WasmGeometricLeeEncoder(width: number, height: number, frequency: number, angle: number)",
-            description: "Create encoder with carrier frequency and angle",
+            description: "Create encoder with carrier frequency and angle; frequency must be in [0, 0.5]",
             parameters: [
               { name: "width", type: "number", description: "Grid width" },
               { name: "height", type: "number", description: "Grid height" },
@@ -2812,27 +2822,37 @@ const field = new WasmOpticalRotorField(phases, amps, 64, 64);`
             example: `const encoder = WasmGeometricLeeEncoder.withFrequency(64, 64, 0.25);`
           },
           {
-            name: "encode",
-            signature: "encode(field: WasmOpticalRotorField): WasmBinaryHologram",
-            description: "Encode rotor field to binary hologram",
-            example: `const hologram = encoder.encode(field);
+            name: "encodeAmplitude",
+            signature: "encodeAmplitude(field: WasmOpticalRotorField): WasmBinaryHologram",
+            description: "Encode normalized amplitude; envelopes outside [0, 1] throw AmplitudeOutOfRange",
+            example: `const hologram = encoder.encodeAmplitude(field);
 console.log(\`Fill: \${hologram.fillFactor()}\`);`
+          },
+          {
+            name: "encodeDuty",
+            signature: "encodeDuty(phase: WasmOpticalRotorField, duty: Float32Array): WasmBinaryHologram",
+            description: "Encode independent widths; the envelope is ignored. 0 is all off, 1 is all on"
+          },
+          {
+            name: "idealOrderPowerAmplitude",
+            signature: "idealOrderPowerAmplitude(field: WasmOpticalRotorField): number",
+            description: "Pixel mean of local ideal A²/π² for one order, relative to incident intensity"
+          },
+          {
+            name: "idealOrderPowerDuty",
+            signature: "idealOrderPowerDuty(duty: Float32Array): number",
+            description: "Pixel mean of local ideal sin²(πD)/π²; not a measured Fourier-bin power"
           },
           {
             name: "modulate",
             signature: "modulate(field: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Get modulated field (before thresholding)"
-          },
-          {
-            name: "theoreticalEfficiency",
-            signature: "theoreticalEfficiency(field: WasmOpticalRotorField): number",
-            description: "Compute theoretical diffraction efficiency"
+            description: "Get modulated field (before thresholding); wrong shape throws ShapeMismatch"
           }
         ]
       },
       {
         name: "WasmOpticalFieldAlgebra",
-        description: "VSA operations on optical rotor fields: bind, bundle, similarity, inverse.",
+        description: "VSA operations on optical rotor fields: bind, certified inverse, conjugate, bundle, similarity. Every operation checks the receiver shape.",
         methods: [
           {
             name: "constructor",
@@ -2860,7 +2880,7 @@ console.log(\`Fill: \${hologram.fillFactor()}\`);`
           {
             name: "unbind",
             signature: "unbind(key: WasmOpticalRotorField, bound: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Retrieve associated field: key⁻¹ ⊗ bound",
+            description: "Retrieve associated field: bind(checkedInverse(key), bound)",
             example: `const retrieved = algebra.unbind(role, bound);
 // retrieved ≈ filler`
           },
@@ -2877,19 +2897,24 @@ console.log(\`Fill: \${hologram.fillFactor()}\`);`
           {
             name: "similarity",
             signature: "similarity(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
-            description: "Normalized inner product. Range [-1, 1].",
+            description: "Normalized inner product. Finite in [-1, 1]; zero norm throws ZeroNorm.",
             example: `const sim = algebra.similarity(field1, field2);
 console.log(\`Self-similarity: \${algebra.similarity(f, f)}\`); // 1.0`
           },
           {
-            name: "inverse",
-            signature: "inverse(field: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Rotor reverse (phase negation)"
+            name: "checkedInverse",
+            signature: "checkedInverse(field: WasmOpticalRotorField): WasmOpticalRotorField",
+            description: "Certified reciprocal conj(u)/A; zero envelope throws SingularEnvelope, with Unrepresentable and InverseResidual for arithmetic failure"
+          },
+          {
+            name: "conjugate",
+            signature: "conjugate(field: WasmOpticalRotorField): WasmOpticalRotorField",
+            description: "Phase adjoint (rotor reverse); does not invert the envelope"
           },
           {
             name: "scale",
             signature: "scale(field: WasmOpticalRotorField, factor: number): WasmOpticalRotorField",
-            description: "Scale amplitude by factor"
+            description: "Scale envelope; a negative factor rotates the direction by π"
           },
           {
             name: "addPhase",
@@ -2910,28 +2935,33 @@ console.log(\`Self-similarity: \${algebra.similarity(f, f)}\`); // 1.0`
       },
       {
         name: "WasmOpticalCodebook",
-        description: "Maps symbols to deterministically-generated rotor fields. Enables compact checkpointing.",
+        description: "Maps symbols to deterministically-generated rotor fields with portable, versioned seeds. Enables compact checkpointing.",
         methods: [
           {
             name: "constructor",
             signature: "new WasmOpticalCodebook(width: number, height: number, baseSeed: bigint)",
-            description: "Create codebook",
+            description: "Create codebook; baseSeed is an exact 64-bit BigInt",
             example: `const codebook = new WasmOpticalCodebook(64, 64, 12345n);`
           },
           {
             name: "register",
             signature: "register(symbol: string): void",
-            description: "Register symbol with auto-generated seed"
+            description: "Register symbol with a portable FNV-1a-64 v1 seed derived from the base seed; throws SeedProtocolRequired on a restored explicit-only book"
           },
           {
             name: "registerWithSeed",
             signature: "registerWithSeed(symbol: string, seed: bigint): void",
-            description: "Register symbol with specific seed"
+            description: "Register with an explicit seed; authoritative in both modes and never re-derived"
           },
           {
             name: "registerAll",
             signature: "registerAll(symbols: string[]): void",
-            description: "Register multiple symbols"
+            description: "Register multiple symbols with v1 seeds"
+          },
+          {
+            name: "enableV1Registration",
+            signature: "enableV1Registration(): void",
+            description: "Opt in to v1 derivation for future registrations only; no existing seed or field changes"
           },
           {
             name: "get",
@@ -2951,7 +2981,7 @@ console.log(\`Self-similarity: \${algebra.similarity(f, f)}\`); // 1.0`
           {
             name: "getSeed",
             signature: "getSeed(symbol: string): bigint | undefined",
-            description: "Get seed for registered symbol"
+            description: "Get seed for registered symbol as an exact 64-bit bigint"
           },
           {
             name: "symbols",
@@ -2971,52 +3001,41 @@ console.log(\`Self-similarity: \${algebra.similarity(f, f)}\`); // 1.0`
         ]
       },
       {
-        name: "WasmTropicalOpticalAlgebra",
-        description: "Tropical (min, +) operations on optical fields for attractor dynamics.",
+        name: "WasmPhaseSelector",
+        description: "Pixelwise phase selectors and an exact nearest-codeword scan on optical fields. Phase heuristics, not a min-plus semiring: selection does not distribute over bind and there is no shortest-path cost algebra.",
         methods: [
           {
             name: "constructor",
-            signature: "new WasmTropicalOpticalAlgebra(width: number, height: number)",
-            description: "Create tropical algebra",
-            example: `const tropical = new WasmTropicalOpticalAlgebra(32, 32);`
+            signature: "new WasmPhaseSelector(width: number, height: number)",
+            description: "Create selector for fields of the given dimensions",
+            example: `const selector = new WasmPhaseSelector(32, 32);`
           },
           {
-            name: "tropicalAdd",
-            signature: "tropicalAdd(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Pointwise minimum phase magnitude"
+            name: "minAbsPhase",
+            signature: "minAbsPhase(fields: WasmOpticalRotorField[]): WasmOpticalRotorField",
+            description: "Pixelwise winner closest to identity; first index on equal scores; empty list throws EmptyInput"
           },
           {
-            name: "tropicalMax",
-            signature: "tropicalMax(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Pointwise maximum phase magnitude"
+            name: "maxAbsPhase",
+            signature: "maxAbsPhase(fields: WasmOpticalRotorField[]): WasmOpticalRotorField",
+            description: "Pixelwise winner farthest from identity; first index on ties"
           },
           {
-            name: "tropicalMul",
-            signature: "tropicalMul(a: WasmOpticalRotorField, b: WasmOpticalRotorField): WasmOpticalRotorField",
-            description: "Tropical multiplication (binding/phase addition)"
+            name: "softMinPair",
+            signature: "softMinPair(a: WasmOpticalRotorField, b: WasmOpticalRotorField, beta: number): WasmOpticalRotorField",
+            description: "Coherent complex mixture weighted by phase distance; +Infinity is a hard minimum, negative or NaN beta throws InvalidBeta"
           },
           {
-            name: "softTropicalAdd",
-            signature: "softTropicalAdd(a: WasmOpticalRotorField, b: WasmOpticalRotorField, beta: number): WasmOpticalRotorField",
-            description: "Soft minimum with temperature parameter"
+            name: "meanPhaseDistance",
+            signature: "meanPhaseDistance(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
+            description: "Mean unsigned angular separation in radians per pixel"
           },
           {
-            name: "phaseDistance",
-            signature: "phaseDistance(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
-            description: "Sum of absolute phase differences"
-          },
-          {
-            name: "normalizedPhaseDistance",
-            signature: "normalizedPhaseDistance(a: WasmOpticalRotorField, b: WasmOpticalRotorField): number",
-            description: "Average phase difference per pixel"
-          },
-          {
-            name: "attractorConverge",
-            signature: "attractorConverge(initial: WasmOpticalRotorField, attractors: WasmOpticalRotorField[], maxIter: number, tolerance: number): WasmOpticalRotorField",
-            description: "Iterate until convergence to attractor",
-            example: `const result = tropical.attractorConverge(
-  initial, attractors, 100, 0.001
-);`
+            name: "nearestCodeword",
+            signature: "nearestCodeword(query: WasmOpticalRotorField, book: WasmOpticalRotorField[]): { index: number, meanDistance: number }",
+            description: "Exact nearest complete codeword relative to the query; duplicate entries keep the first index; input handles stay usable",
+            example: `const match = selector.nearestCodeword(query, book);
+console.log(match.index, match.meanDistance);`
           }
         ]
       }

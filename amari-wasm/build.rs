@@ -137,6 +137,8 @@ pub(crate) fn dispatch_magnitude(
 
 // ---- exp ----
 
+/// Returns `Ok(())` when the exponential succeeded; propagates the
+/// `amari_core::ExpError` produced by the fallible `Multivector::exp()`.
 #[inline]
 pub(crate) fn dispatch_exp(
     p: usize,
@@ -144,7 +146,7 @@ pub(crate) fn dispatch_exp(
     r: usize,
     a: &[f64],
     result: &mut [f64],
-) {{
+) -> Result<(), amari_core::ExpError> {{
     match (p, q, r) {{
 {arms_exp}        _ => unreachable!("signature not in match table"),
     }}
@@ -188,9 +190,9 @@ pub(crate) fn dispatch_inverse(
         arms_inner = arms.replace("__OP__", "inner_product"),
         arms_outer = arms.replace("__OP__", "outer_product"),
         arms_scalar = generate_scalar_arms(&sigs),
-        arms_mag = generate_unary_f64_arms(&sigs, "magnitude"),
+        arms_mag = generate_unary_f64_arms(&sigs, "coefficient_norm"),
         arms_exp = generate_unary_arms(&sigs, "exp"),
-        arms_norm = generate_unary_option_arms(&sigs, "normalize"),
+        arms_norm = generate_normalize_arms(&sigs),
         arms_inv = generate_unary_option_arms(&sigs, "inverse"),
     );
 
@@ -234,10 +236,34 @@ fn generate_unary_arms(sigs: &[(usize, usize, usize)], method: &str) -> String {
         arms.push_str(&format!(
             "            ({p}, {q}, {r}) => {{\n\
                       let mv = amari_core::Multivector::<{p}, {q}, {r}>::from_coefficients(a.to_vec());\n\
-                      let mv_r = mv.{method}();\n\
+                      let mv_r = mv.{method}()?;\n\
                       for (i, r) in result.iter_mut().enumerate() {{ *r = mv_r.get(i); }}\n\
+                      Ok(())\n\
              }}\n",
             p = p, q = q, r = r, method = method,
+        ));
+    }
+    arms
+}
+
+fn generate_normalize_arms(sigs: &[(usize, usize, usize)]) -> String {
+    let mut arms = String::new();
+    for &(p, q, r) in sigs {
+        arms.push_str(&format!(
+            "            ({p}, {q}, {r}) => {{\n\
+                      let mv = amari_core::Multivector::<{p}, {q}, {r}>::from_coefficients(a.to_vec());\n\
+                      let n = mv.coefficient_norm();\n\
+                      if n > 0.0 {{\n\
+                          let mv_r = mv / n;\n\
+                          for (i, r) in result.iter_mut().enumerate() {{ *r = mv_r.get(i); }}\n\
+                          true\n\
+                      }} else {{\n\
+                          false\n\
+                      }}\n\
+             }}\n",
+            p = p,
+            q = q,
+            r = r,
         ));
     }
     arms

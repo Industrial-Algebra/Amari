@@ -1,4 +1,4 @@
-catalog_version = "0.24.1"
+catalog_version = "0.25.0"
 
 [[probes]]
 id = "amari-probe:core:geometric-product:v1"
@@ -91,10 +91,10 @@ max_operations = 100000
 timeout_millis = 2000
 
 [[probes]]
-id = "amari-probe:holographic:recall:v1"
+id = "amari-probe:holographic:recall:v2"
 capability_id = "amari:amari-holographic:memory:retrieval"
-input_schema = "amari.discovery/probe/holographic-recall/input/v1"
-output_schema = "amari.discovery/probe/holographic-recall/output/v1"
+input_schema = "amari.discovery/probe/holographic-recall/input/v2"
+output_schema = "amari.discovery/probe/holographic-recall/output/v2"
 required_features = ["standard-probes"]
 cost = "moderate"
 deterministic = true
@@ -200,6 +200,171 @@ id = "amari-probe:rewrite:infer-rule:v1"
 capability_id = "amari:amari-rewrite:synthesis:infer-rule"
 input_schema = "amari.discovery/probe/rewrite-infer-rule/input/v1"
 output_schema = "amari.discovery/probe/rewrite-infer-rule/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:backward-search:v1"
+capability_id = "amari:amari-rewrite:inverse:backward-search"
+input_schema = "amari.discovery/probe/rewrite-backward-search/input/v1"
+output_schema = "amari.discovery/probe/rewrite-backward-search/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:bidirectional-search:v1"
+capability_id = "amari:amari-rewrite:inverse:bidirectional-search"
+input_schema = "amari.discovery/probe/rewrite-bidirectional-search/input/v1"
+output_schema = "amari.discovery/probe/rewrite-bidirectional-search/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:symbolic-predecessors:v1"
+capability_id = "amari:amari-rewrite:inverse:symbolic-predecessors"
+input_schema = "amari.discovery/probe/rewrite-symbolic-predecessors/input/v1"
+output_schema = "amari.discovery/probe/rewrite-symbolic-predecessors/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:inverse-analysis:v1"
+capability_id = "amari:amari-rewrite:inverse:analysis"
+input_schema = "amari.discovery/probe/rewrite-inverse-analysis/input/v1"
+output_schema = "amari.discovery/probe/rewrite-inverse-analysis/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:residual-replay:v1"
+capability_id = "amari:amari-rewrite:reversible:residual-replay"
+input_schema = "amari.discovery/probe/rewrite-residual-replay/input/v1"
+output_schema = "amari.discovery/probe/rewrite-residual-replay/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:languages:v1"
+capability_id = "amari:amari-rewrite:language:automata"
+input_schema = "amari.discovery/probe/rewrite-languages/input/v1"
+output_schema = "amari.discovery/probe/rewrite-languages/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:preimages:v1"
+capability_id = "amari:amari-rewrite:language:preimages"
+input_schema = "amari.discovery/probe/rewrite-preimages/input/v1"
+output_schema = "amari.discovery/probe/rewrite-preimages/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:analysis:v1"
+capability_id = "amari:amari-rewrite:analysis:local-confluence"
+input_schema = "amari.discovery/probe/rewrite-analysis/input/v1"
+output_schema = "amari.discovery/probe/rewrite-analysis/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:completion:v1"
+capability_id = "amari:amari-rewrite:completion:knuth-bendix"
+input_schema = "amari.discovery/probe/rewrite-completion/input/v1"
+output_schema = "amari.discovery/probe/rewrite-completion/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:specialize:v1"
+capability_id = "amari:amari-rewrite:synthesis:specialize"
+input_schema = "amari.discovery/probe/rewrite-specialize/input/v1"
+output_schema = "amari.discovery/probe/rewrite-specialize/output/v1"
+required_features = ["standard-probes"]
+cost = "moderate"
+deterministic = true
+side_effects = "none"
+[probes.limits]
+max_input_bytes = 65536
+max_output_bytes = 65536
+max_operations = 100000
+timeout_millis = 2000
+
+[[probes]]
+id = "amari-probe:rewrite:synthesize-inverse:v1"
+capability_id = "amari:amari-rewrite:synthesis:inverse"
+input_schema = "amari.discovery/probe/rewrite-synthesize-inverse/input/v1"
+output_schema = "amari.discovery/probe/rewrite-synthesize-inverse/output/v1"
 required_features = ["standard-probes"]
 cost = "moderate"
 deterministic = true
