@@ -67,6 +67,8 @@ After the Gate A-approved production merge, record:
 - exact `master` commit and the 0.25.0 version;
 - default/scoped registry settings and exact npmjs.com E404 absence evidence;
 - exact tarball filename and SHA-256;
+- successful `python3 scripts/verify-publish-order.py --registry-preflight`
+  output on the exact `master` checkout, before the manual npm write;
 - pack-report name/version/filename and actual archive contents;
 - manual 2FA publication and the subsequent tag on the same approved commit.
 
@@ -81,6 +83,7 @@ EXPECTED_SHA256="RECORD_EXACT_64_HEX_TARBALL_SHA256"
 REPO_ROOT=$(pwd)
 git switch --detach "$APPROVED_COMMIT"
 test "$(git rev-parse HEAD)" = "$APPROVED_COMMIT"
+python3 scripts/verify-publish-order.py --registry-preflight
 
 cd "$REPO_ROOT/amari-wasm"
 wasm-pack build --target web --out-dir pkg --scope industrialalgebra
@@ -189,13 +192,32 @@ manual bootstrap tarball. There is no `NPM_TOKEN` fallback.
 
 ## Rust registry order and external blockers
 
-Use Cargo metadata and `scripts/verify-publish-order.py` for the current crate
-schedule. Z3-provider publication blockers recorded in
-`docs/releases/v0.25.0-rewrite-feature-gates.md` must be resolved independently
-before an aggregate crates.io release. `katakuri 0.3.0` and
-`borsalino-tensor 0.1.0` are registry dependencies. Full rewrite package
-verification also requires internal crates such as `amari-rewrite-macros` in
-the verified dependency order. The npm cutover removes none of these steps.
+Use Cargo metadata and `scripts/verify-publish-order.py` for the current
+**11-tier / 30-crate** schedule. The first two tiers are exactly
+`amari-z3-sys` then `amari-z3`; the original nine tiers follow with `amari`
+last. Provider directories come from `scripts/publish-crate-dir.sh`, provider
+versions stay independent of the workspace bump, and provider dry-runs use
+`--features vendored` with `Z3_SRC_SOURCE_DIR` unset.
+
+`python3 scripts/verify-publish-order.py --registry-preflight` is mandatory on
+the exact release checkout before any crates.io write and before approving the
+manual npm bootstrap. It shares one exact sparse-index classifier with skip
+and polling decisions, treats 404/valid absence as missing, and fails on
+yanked versions or lookup errors. An already-present provider version also
+requires explicit operator confirmation against approved prior publication
+evidence; only then may `PROVIDER_RECOVERY_APPROVED=true` permit a recovery
+skip. Presence alone is not provenance.
+
+On combined workflow runs, `validate` performs the crates preflight and npm
+waits for successful crates publication. Actual tag pushes are distinguished
+from manual tag-ref dispatches. Explicit npm-only dispatch skips the crates
+preflight and still runs when the crates job is skipped. `!cancelled()` allows
+operator cancellation to stop publication.
+
+Katakuri 0.3.0 and `borsalino-tensor 0.1.0` are registry dependencies. Full
+rewrite package verification also requires internal crates such as
+`amari-rewrite-macros` in the verified dependency order. The npm cutover
+removes none of these steps.
 
 ## Consumer migration
 
