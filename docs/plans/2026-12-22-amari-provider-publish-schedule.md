@@ -2,140 +2,132 @@
 
 > **REQUIRED SUB-SKILL:** Use the executing-plans skill to implement this plan task-by-task.
 
-**Goal:** Add both Z3 providers to a verified 11-tier / 30-crate publication schedule with independent versions, vendor paths, vendored package checks, and a fail-closed registry preflight.
+**Goal:** Add both Z3 providers to a verified 11-tier / 30-crate publication schedule with independent versions, vendor paths, vendored checks, and one fail-closed registry classifier shared by preflight, skip, and polling.
 
-**Architecture:** Use Cargo metadata as the package/dependency authority and the existing tiered publish workflow. Keep provider manifests outside the root workspace. Add only a small exact sparse-index JSONL preflight; do not build a release framework or protocol parser.
+**Architecture:** Use Cargo metadata and the existing tiered workflow. A small exact sparse-index reader is the only registry-state authority. Combined publication is gated through `validate`; npm-only dispatch remains independent. No release framework or general registry protocol.
 
-**Tech Stack:** Bash, Python 3 standard library (`json`, `urllib`, `subprocess`), Cargo metadata/publish dry-run, GitHub Actions YAML.
+**Tech Stack:** Bash, Python 3 standard library, Cargo metadata/publish dry-run, GitHub Actions.
 
 **Design:** `docs/plans/2026-12-22-amari-provider-publish-schedule-design.md`
 
 ---
 
-### Task 1: Provider-aware static verifier and preflight tests
+### Task 1: Exact classifier and provider-aware static checks
 
 **Files:**
+- Create: `scripts/crates_index.py`
+- Create: `scripts/publish-crate-dir.sh`
 - Modify: `scripts/verify-publish-order.py`
 - Create: `scripts/test-publish-order.py`
-- Create: `scripts/publish-crate-dir.sh`
 
-**Step 1: Add provider-aware checks before changing the workflow**
+**Step 1: Write failing offline controls**
 
-Load these metadata sets:
+Require these exact tiers: `[amari-z3-sys]`, `[amari-z3]`, then the original
+nine tiers with `amari` last. Load root and provider manifests through Cargo
+`metadata --no-deps`; require root packages except `amari-wasm` plus both
+providers and all normal/build dependency edges valid. Compare directory
+mapping with Cargo `manifest_path`.
 
-```text
-cargo metadata --no-deps --format-version 1
-cargo metadata --no-deps --format-version 1 --manifest-path vendor/z3-sys/Cargo.toml
-cargo metadata --no-deps --format-version 1 --manifest-path vendor/z3/Cargo.toml
-```
+Classifier fixtures must cover:
 
-Require the scheduled set to equal root packages except `amari-wasm`, plus
-both providers. Check all normal/build dependency tier edges and compare each
-crate's directory from `publish-crate-dir.sh` with Cargo's `manifest_path`.
-Refactor the script into callable static-verification and preflight functions
-with `main()` guarded by `__main__`.
+- HTTP 404 and valid HTTP 200 JSONL without the version → `missing`;
+- exact record with boolean `yanked: false` → `published`;
+- exact record with `yanked: true` → error;
+- HTTP 403/429/500, `URLError`, malformed JSON, wrong crate name, missing
+  `yanked`, and non-boolean `yanked` → error.
 
-**Step 2: Add the failing controls**
-
-`scripts/test-publish-order.py` must:
-
-- invoke the static verifier and require 11 tiers / 30 crates with sys before
-  z3 before `amari-rewrite`;
-- assert directory mapping for root, ordinary crate, and both vendor crates;
-- use fake sparse-index responses to accept missing and non-yanked versions,
-  reject yanked versions, and fail on malformed JSON or `URLError`;
-- prove preflight runs only after static tier validation.
-
-**Step 3: Observe RED**
+**Step 2: Observe RED**
 
 Run `python3 scripts/test-publish-order.py` and
-`python3 scripts/verify-publish-order.py`.
+`python3 scripts/verify-publish-order.py`. The current 28-crate schedule and
+missing directory mapping must fail. Also reproduce the existing
+`curl -sf | grep` loop treating a curl failure as missing and a yanked record as
+published; do not carry that behavior forward.
 
-Expected: the current 28-crate workflow is rejected for missing providers and
-missing directory mapping. This is the intended baseline failure.
+**Step 3: Implement minimal support**
 
-**Step 4: Implement minimal static support**
+`crates_index.py` uses standard `json` + `urllib`, a 10-second timeout, no
+retries, and exact name/version/boolean validation. It prints only `missing` or
+`published` on valid results and exits nonzero on yanked/error.
 
-Add `publish-crate-dir.sh` with exact root/ordinary/vendor outputs and make it
-executable. Add sparse-index preflight using standard `json` + `urllib` with a
-10-second per-record timeout, no retries, and explicit missing/published/
-yanked/lookup-failure outcomes. Do not run the live preflight yet.
+`verify-publish-order.py` loads root and provider metadata separately and
+exposes `--registry-preflight` after static validation. `publish-crate-dir.sh`
+maps root, ordinary crates, and both vendor directories. No live network call
+is needed for the fixture GREEN.
 
-**Step 5: Observe the remaining RED and commit the verifier state**
+**Step 4: Verify helper fixtures and commit**
 
-The static verifier remains red until Task 2 updates the workflow. Fixture
-unit tests for the preflight helper pass independently. Commit only when the
-intended failure is captured and `git diff --check` passes.
+Fixture classifier tests pass; the static schedule remains RED until Task 2.
+Run `git diff --check` before committing this intermediate state.
 
-### Task 2: Provider-first workflow and policy wiring
+### Task 2: Provider-first workflow and shared loop classifier
 
 **Files:**
 - Modify: `.github/workflows/publish.yml`
+- Modify: `.github/workflows/ci.yml`
 - Modify: `scripts/verify-workflow-crates.sh`
 - Modify: `scripts/verify-publish-test-scope.py`
 
-**Step 1: Add provider tiers and directory/version authority**
+**Step 1: Add exact provider tiers and directory/version authority**
 
-Prepend these tiers:
+Prepend singleton `amari-z3-sys` and `amari-z3` tiers. Resolve directories via
+`scripts/publish-crate-dir.sh`. After any workspace bump, use
+`TARGET_VERSION="$ACTUAL_VERSION"`; remove input-version fallback.
 
-```bash
-"amari-z3-sys"
-"amari-z3"
+Provider dry-run and publish commands use `--features vendored` and
+`env -u Z3_SRC_SOURCE_DIR`. Apply the environment guard to the release compile
+check and subsequent local evidence.
+
+**Step 2: Replace the fail-open loop classifier**
+
+Remove `curl -sf | grep`. Skip decisions and `wait_for_index` call
+`crates_index.py` through one shell `version_state` function. Capture classifier
+failure explicitly with `|| return`/`|| exit` so `set -e` conditions cannot
+convert it into absence. Poll only `missing`, retain the 300-second bound, and
+abort yanked/error immediately, including changes after preflight.
+
+After any workspace bump and before the first dry-run/write, run
+`python3 scripts/verify-publish-order.py --registry-preflight`.
+
+**Step 3: Gate combined publication and preserve npm-only dispatch**
+
+In `validate`, run the same preflight immediately after static tier validation
+with this exact condition:
+
+```yaml
+if: ${{ github.event.inputs.publish_crates == 'true' || startsWith(github.ref, 'refs/tags/v') }}
 ```
 
-Use `scripts/publish-crate-dir.sh "$crate"` for each package directory. Replace
-input-version fallback with `TARGET_VERSION="$ACTUAL_VERSION"` after the
-optional workspace bump. Keep the existing sparse-index polling and per-crate
-dry-runs.
+Both publish jobs already depend on `validate`, so combined runs cannot write
+npm or crates after a failed preflight. Explicit npm-only dispatch with
+`publish_crates == 'false'` skips the crates preflight.
 
-Add provider-specific `--features vendored` to dry-run and actual Cargo publish
-arguments without changing other crates or introducing another provider.
+**Step 4: Make policy and CI controls provider-aware**
 
-**Step 2: Add write-blocking registry preflight**
+Update `verify-workflow-crates.sh` for expected vendor extras. Extend
+`verify-publish-test-scope.py` to require exact provider-first schedule,
+actual-version handling, vendored/environment guards, shared classifier, and
+conditional validate preflight. Add `python3 scripts/test-publish-order.py` to
+PR CI beside the existing shell coverage check.
 
-After any workspace bump and before the publish loop, run:
+**Step 5: Observe GREEN**
 
-```bash
-python3 scripts/verify-publish-order.py --registry-preflight
-```
+Run the offline fixture, static verifier, workflow coverage/policy, version
+sync, release metadata, fmt, and whitespace controls. Static output must be
+**11 tiers / 30 crates**. Include a bounded loop harness or exact reproduction
+proving a post-preflight yank/error cannot select publish or polling success.
 
-A yanked scheduled version or lookup failure must prevent the first registry
-write. Existing absent versions remain allowed.
-
-**Step 3: Update existing policy checks**
-
-Make `verify-workflow-crates.sh` explicitly expect providers outside the root
-workspace. Make `verify-publish-test-scope.py` require provider tiers, actual
-version authority, provider vendored arguments, and the preflight before the
-publish loop while retaining all existing smoke/toolchain/npm policies.
-
-**Step 4: Observe GREEN**
-
-Run:
+**Step 6: Commit**
 
 ```bash
-python3 scripts/test-publish-order.py
-python3 scripts/verify-publish-order.py
-scripts/verify-workflow-crates.sh
-python3 scripts/verify-publish-test-scope.py
-python3 scripts/verify-release-metadata.py 0.24.1
-scripts/version-sync.sh verify 0.24.1
-cargo +stable fmt --all -- --check
-git diff --check
-```
-
-Expected: static schedule is 11 tiers / 30 crates; all controls pass.
-
-**Step 5: Commit**
-
-```bash
-git add scripts/verify-publish-order.py scripts/test-publish-order.py \
-  scripts/publish-crate-dir.sh .github/workflows/publish.yml \
+git add scripts/crates_index.py scripts/publish-crate-dir.sh \
+  scripts/verify-publish-order.py scripts/test-publish-order.py \
+  .github/workflows/publish.yml .github/workflows/ci.yml \
   scripts/verify-workflow-crates.sh scripts/verify-publish-test-scope.py
 git commit --no-verify -m "feat: schedule Z3 providers before workspace crates"
 ```
 
-### Task 3: Release documentation and current evidence
+### Task 3: Gate B and release documentation
 
 **Files:**
 - Modify: `docs/development/PUBLISHING.md`
@@ -143,53 +135,68 @@ git commit --no-verify -m "feat: schedule Z3 providers before workspace crates"
 - Modify: `docs/releases/v0.25.0-rewrite-feature-gates.md`
 - Modify: `CHANGELOG.md`
 
-Document 11 tiers / 30 crates, provider order and independent versions, vendor
-paths, vendored dry-runs, actual-version handling, and the read-only preflight
-command for Gate B. Distinguish scheduling from publication. Preserve the
-unpublished provider state, internal `amari-rewrite-macros` ordering, npm
-bootstrap sequence, and all Gates A/B. Do not rewrite historical Task 55
-failures as if they had succeeded.
+Document exact 11-tier / 30-crate order, independent versions, vendor paths,
+vendored/environment checks, and shared classifier. Make a successful
+read-only `--registry-preflight` on the exact `master` checkout mandatory
+before approving the manual Thue npm bootstrap. Preserve npm-only dispatch and
+post-bump checks.
 
-Run all documentation Bash blocks through `bash -n`, and `git diff --check`.
-Commit with `docs: record provider-first publication schedule`.
+Require operator confirmation of any unexpected existing provider version
+against approved prior publication evidence before allowing a recovery skip;
+presence alone is not provenance. Preserve historical Task 55 failures,
+internal `amari-rewrite-macros` ordering, and Gates A/B. Scheduling is not
+publication.
+
+Run every changed documentation Bash block through `bash -n` and run
+`git diff --check`. Commit with `docs: record provider-first release gates`.
 
 ### Task 4: Read-only registry and provider package evidence
 
 **Step 1: Live registry preflight**
 
 Run `python3 scripts/verify-publish-order.py --registry-preflight`. Record exact
-published/missing/yanked/error states. Absent providers and internal
-`amari-rewrite-macros` are expected; a yanked scheduled version or lookup error
-is a stop, not something to bypass.
+published/missing/yanked/error states. Absent providers and
+`amari-rewrite-macros` are expected; any yank or lookup failure stops work.
+Unexpected existing provider versions are reported for operator confirmation,
+not silently accepted as compatible.
 
-**Step 2: Provider dry-runs**
+**Step 2: Required sys dry-run**
 
-With fresh target directories under `/home/elliotthall/tmp`:
+With a fresh target and environment override removed:
 
 ```bash
 cd vendor/z3-sys
-cargo +stable publish --dry-run --allow-dirty --features vendored
+env -u Z3_SRC_SOURCE_DIR cargo +stable publish --dry-run --allow-dirty --features vendored
 ```
 
-Record archive/build results exactly. Then attempt the same for `vendor/z3`.
-The latter is expected to stop at registry resolution until sys is published
-under Gate B. Do not use `--no-verify`, alternate providers, host solvers,
-manual archive copying, or actual `cargo publish`.
+Require package creation and extracted vendored verification to succeed. Any
+other outcome blocks the schedule PR.
 
-**Step 3: Final scope and static audit**
+**Step 3: Expected z3 resolution boundary**
 
-Rerun Task 2's controls, provider feature/default graph invariants, fmt, and
-whitespace. Require no Z3 source changes, no workspace membership change, no
-version bump, no tag/dispatch/publication, and no unrelated diffs. Open a PR to
-`develop` with the design, RED/GREEN controls, preflight state, provider dry-run
-evidence, and explicit remaining blockers.
+Attempt the corresponding `vendor/z3` dry-run with the same environment guard.
+It is expected to stop only at missing-sys registry resolution until Gate B.
+Distinguish that exact expected failure from all other failures. Do not use
+`--no-verify`, host solvers, archive copying, or actual `cargo publish`.
+
+**Step 4: Provider invariants and final static audit**
+
+Rerun default/no-default graph checks proving zero Z3/cc/CMake backend
+dependencies, SMT resolution of one provider pair and `z3-src 416.0.2`, single
+`links="z3"` provider behavior, root exclusion of both vendor crates, and no
+host fallback. Rerun all static/workflow controls, fmt, and whitespace. Require
+no Z3 source edits, workspace membership change, version bump, tag, dispatch,
+or publication.
+
+Open a PR to `develop` with the design, RED/GREEN controls, live preflight
+state, required sys dry-run success, exact z3 blocker, and remaining gates.
 
 ### Task 5: Independent review and handoff
 
 Dispatch a fresh `reviewer` on `openai-codex` / `gpt-6.3-astra`, thinking high.
-Review findings go inline first, summary second; convergence requires zero
-P1/P2 and the breaker is 12 rounds. Remediate directly with RED→GREEN controls.
-After convergence, rerun affected controls at final HEAD, require GitHub CI
-green, update the PR body through `gh api`, and hand the exact PR/head to the
-operator. Do not merge, tag, dispatch, or publish. Provider publication belongs
-only to the later approved Thue release sequence.
+Findings go inline first, summary second; convergence requires zero P1/P2 and
+the breaker is 12 rounds. Remediate directly with RED→GREEN controls. After
+convergence, rerun affected controls at final HEAD, require GitHub CI green,
+update the PR body through `gh api`, and hand the exact PR/head to the operator.
+Do not merge, tag, dispatch, or publish. Provider publication belongs only to
+the later approved Thue release sequence.
