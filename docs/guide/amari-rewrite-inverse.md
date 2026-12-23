@@ -2,8 +2,9 @@
 
 This guide describes the 0.25.0 Thue inverse-rewriting surface of
 `amari-rewrite`. Tasks 50–56 are merged and feature-branch acceptance is
-complete. The workspace version is 0.25.0 under `[0.25.0] — Unreleased (Thue)`;
-this document describes source-contract behavior, not a published release.
+complete. The workspace version is 0.25.0 with a dated **2026-12-22 Thue
+release candidate**; this document describes source-contract behavior, not a
+published release.
 `katakuri 0.3.0` and `borsalino-tensor 0.1.0` are resolved from crates.io;
 Z3-provider registry blockers remain under the operator's release gates.
 
