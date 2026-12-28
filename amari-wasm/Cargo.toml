@@ -64,7 +64,7 @@ features = [
 ]
 
 [dev-dependencies]
-wasm-bindgen-test = "=0.3.80"
+wasm-bindgen-test = "=0.3.81"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-O4"]
